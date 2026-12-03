@@ -393,7 +393,10 @@ h2 { font-size: 14px; }
 .drop-card { border: 2px dashed var(--accent); border-radius: var(--radius); padding: 40px 56px; display: grid; justify-items: center; gap: 10px; background: var(--bg-raised); font-weight: 600; }
 .drop-card .icon { width: 36px; height: 36px; color: var(--accent); }
 .toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 70; justify-items: center; }
-.toast { background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: var(--radius); box-shadow: var(--shadow); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.toast { background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: var(--radius); box-shadow: var(--shadow); font-size: 13px; display: flex; gap: 8px; align-items: center;
+  /* Toasts can carry phone text (a ping message, a file name): keep them inside the window. */
+  max-width: min(560px, calc(100vw - 32px)); overflow-wrap: anywhere; }
+.toast .spinner { flex: none; }
 .toast .spinner { width: 13px; height: 13px; border-width: 2px; border-color: color-mix(in srgb, var(--bg) 35%, transparent); border-top-color: var(--bg); }
 .toast.error { background: var(--danger); color: #fff; }
 
@@ -516,7 +519,7 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .app-tile .open-mark { font-size: 11px; color: var(--accent); margin-top: -4px; }
 .open-windows { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .open-windows .label { font-size: 12px; color: var(--text-3); margin-right: 2px; }
-.open-windows .chip { padding: 2px 2px 2px 9px; }
+.open-windows .chip { padding: 2px 2px 2px 9px; max-width: 280px; }
 .open-windows .chip .btn { padding: 3px; }
 .install-hint { display: grid; gap: 8px; }
 .install-hint code { font-size: 12px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); overflow-wrap: anywhere; user-select: all; }
