@@ -1,12 +1,44 @@
-# Handoff (live, 2026-12-03, branch `t3/ultra-dec3`)
+# Handoff: testing plan (live, 2026-12-03, branch `t3/ultra-dec3`)
 
-## 2026-12-03 session (branch `t3/ultra-dec3`, on top of `work/2026-11-26`, not pushed)
+Read first: `AGENTS.md`, `QUEUE.md`, `docs/README.md`. Branch `t3/ultra-dec3` sits on `work/2026-11-26`
+(draft PR #15, calls). Nothing is pushed.
 
-Parallel tracks, each checked against stand-ins only (no phone on this box): protocol core and
-reconnects (simulator edge tests), plugins audited against upstream KDE Connect, calls (fakes made closer
-to PipeWire), CLI and local API, window and tray polish, Flathub/apps/updates, interop against real KDE
-Connect 26.08 in Docker, and `docs/real-phone-checklist.md` (the owner's test script).
-Status per track: in progress (filled in as tracks land).
+**The owner's orders for 2026-12-03:** all development first, with only `cargo check` and one targeted unit
+test per change. **The next session is the testing session.** Everything below is untested unless a line
+says otherwise. Work through this file top to bottom, fix what fails, then tick items off in QUEUE.
+
+## How to run the test session
+
+1. Build once: `export CARGO_TARGET_DIR=<main checkout>/target; box heavy -- cargo build -p tether -p tether-app
+   && box heavy -- cargo build -p tether-core --example fake_phone` (in the background).
+2. Fast gates: `cargo fmt --check`, `box heavy -- cargo clippy --workspace --all-targets -- -D warnings`,
+   `box heavy -- cargo test --workspace`.
+3. Then each track's own plan below (simulator tests, stand-ins, window tests).
+4. Last, the owner's real-phone pass: `docs/real-phone-checklist.md`.
+
+## Changes and how to test each
+
+### Docs
+
+- `35364e1` docs: `docs/real-phone-checklist.md`, the owner's test script (5-minute smoke test, 24
+  sections, a results table, capture commands A-E). Check: read it against the window once it is built (the
+  button names must match the UI after this session's UI changes). The `## Calls` section comes from the
+  calls track.
+- `04e19f7` docs: README no longer says you can send picture messages. If the MMS branch below merges,
+  change the README back to say sending works.
+
+### Tracks still landing
+
+Protocol core and reconnects, plugins against upstream, calls, CLI and API, window and tray, Flathub /
+phone apps / updates, real KDE Connect interop script, send picture messages (own branch
+`t3/ultra-dec3-mms`). Each gets an entry above when it reports.
+
+## Still unverified on any real device
+
+Everything in QUEUE "Needs a real phone" and everything in this file. Bluetooth calls have never run
+against real PipeWire or a real phone.
+
+---
 
 # Earlier handoff (2026-11-26, branch `work/2026-11-26`)
 
