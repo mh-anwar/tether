@@ -2,6 +2,9 @@
 # Stand-in for WirePlumber's wpctl: just the two commands Tether's call mute uses, with the default
 # microphone's mute kept in $FAKE_WPCTL_STATE (1 or 0). Each call is appended to $FAKE_WPCTL_STATE.log.
 state=${FAKE_WPCTL_STATE:-${TMPDIR:-/tmp}/fake-wpctl-$(id -u)}
+# Reached through a symlink (the Rust tests): the state sits next to the link. A symlink rather than a
+# written wrapper script, which can fail with "Text file busy" while other test threads fork.
+if [ -z "$FAKE_WPCTL_STATE" ] && [ -L "$0" ]; then state="$(dirname "$0")/muted"; fi
 echo "$*" >> "$state.log"
 case "$1 $2" in
   "get-volume @DEFAULT_AUDIO_SOURCE@")
