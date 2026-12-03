@@ -359,8 +359,13 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "apps_menu" => Ok(crate::apps::menu_entries()),
         "apps_menu_set" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
-            let icon = p.get("icon").and_then(Value::as_str);
-            crate::apps::set_menu_entry(s(p, "package")?, s(p, "name")?, icon, on)
+            let icon = p.get("icon").and_then(Value::as_str).map(str::to_owned);
+            let (package, name) = (s(p, "package")?.to_owned(), s(p, "name")?.to_owned());
+            // In the Flatpak this waits on the desktop's portal dialog; keep it off the workers.
+            tokio::task::spawn_blocking(move || {
+                crate::apps::set_menu_entry(&package, &name, icon.as_deref(), on)
+            })
+            .await?
         }
         "apps_open" => {
             let package = p.get("package").and_then(Value::as_str);

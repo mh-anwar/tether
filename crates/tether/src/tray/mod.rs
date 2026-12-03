@@ -363,7 +363,7 @@ pub(crate) async fn open_window() -> bool {
     }
     // An AppImage opens its window when run without arguments; otherwise the window program
     // sits next to this one.
-    let program = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| {
+    let program = crate::update::own_appimage().or_else(|| {
         let sibling = std::env::current_exe().ok()?.with_file_name("tether-app");
         sibling.is_file().then_some(sibling)
     });
@@ -591,7 +591,9 @@ fn launcher_ids() -> Vec<String> {
     if let Ok(id) = std::env::var("FLATPAK_ID") {
         ids.push(format!("{id}.desktop"));
     }
-    let appimage = std::env::var("APPIMAGE").unwrap_or_default();
+    let appimage = crate::update::own_appimage()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     for dir in data_dirs() {
         let Ok(list) = std::fs::read_dir(dir.join("applications")) else {
             continue;

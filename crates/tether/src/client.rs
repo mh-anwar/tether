@@ -661,7 +661,7 @@ async fn call(c: &mut Client, args: &[String]) -> Result<()> {
     let word = args.first().map(|a| a.to_lowercase()).unwrap_or_default();
     if word.is_empty() {
         if let Some(b) = st.get("blocker").and_then(Value::as_str) {
-            println!("Calls from this computer aren't set up ({b}). Open Tether and press a Call button for the steps.");
+            println!("Calls through this computer aren't set up ({b}). Open Tether and press a Call button for the steps.");
             return Ok(());
         }
         if calls.is_empty() {

@@ -189,6 +189,17 @@ async fn call(daemon: State<'_, Daemon>, method: String, params: Value) -> Resul
     Ok(reply.get("result").cloned().unwrap_or(Value::Null))
 }
 
+/// The AppImage this window runs from. Any program started from inside another AppImage inherits
+/// `APPIMAGE`, so it only counts when this binary sits inside that image's mount (`APPDIR`); the same
+/// rule as `update::own_appimage` in the service.
+fn own_appimage() -> Option<PathBuf> {
+    let image = std::env::var_os("APPIMAGE").filter(|a| !a.is_empty())?;
+    let appdir = PathBuf::from(std::env::var_os("APPDIR").filter(|a| !a.is_empty())?);
+    let mount = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    let exe = std::env::current_exe().ok()?;
+    exe.starts_with(&mount).then(|| PathBuf::from(image))
+}
+
 /// After an update replaced the files: stop the old background service, start a fresh window (which
 /// starts the new service), and close this one. An AppImage is started through its file, since this
 /// binary lives in the old copy's mount.
@@ -197,9 +208,7 @@ async fn relaunch(app: tauri::AppHandle, daemon: State<'_, Daemon>) -> Result<()
     let _ = call(daemon, "shutdown".into(), json!({})).await;
     // Give the old service time to let go of its lock and socket.
     tokio::time::sleep(Duration::from_millis(600)).await;
-    let me = std::env::var_os("APPIMAGE")
-        .filter(|a| !a.is_empty())
-        .map(PathBuf::from)
+    let me = own_appimage()
         .or_else(|| {
             let exe = std::env::current_exe().ok()?;
             // Linux names a replaced binary "<path> (deleted)"; the new file is at <path>.
