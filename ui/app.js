@@ -127,6 +127,8 @@ function flushRender() {
 }
 
 // ---------- formatting ----------
+// Where a person finds the phone's IP address; the same words wherever Tether asks for it.
+const PHONE_ADDRESS_HINT = "It is in the phone's Wi-Fi settings, under the network's details.";
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
 // Names by full number and by the last 9 digits, rebuilt when the contact list is replaced. Looking
@@ -864,16 +866,12 @@ async function fetchAttachment(a) {
 
 // A picture in a dialog: `buttons` go in its bar, `load` resolves to the element to show.
 function openViewer(label, buttons, load, retry, waiting = 'Getting it from your phone') {
-  const root = $('#palette-root');
-  const back = document.activeElement;
-  const close = () => { root.replaceChildren(); back?.focus?.(); };
+  const close = () => closeModal();
   const body = h('div', { class: 'viewer-body', 'aria-live': 'polite' }, h('div', { class: 'spinner' }), h('p', { text: waiting }));
   const closeBtn = h('button', { class: 'btn ghost icon-only', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, icon('x'));
   for (const b of buttons) b.disabled = true;
-  root.replaceChildren(h('div', { class: 'palette-backdrop viewer-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); },
-    onkeydown: (e) => { if (e.key === 'Escape') close(); } },
-  h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
-    h('div', { class: 'viewer-bar' }, buttons, closeBtn), body)));
+  openModal(h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+    h('div', { class: 'viewer-bar' }, buttons, closeBtn), body), 'viewer-backdrop');
   closeBtn.focus();
   load().then((el) => {
     body.replaceChildren(el);
@@ -1067,7 +1065,7 @@ function settingsPanel(s, d, flatpak) {
       group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
       group('Files', '', settingText('downloads_dir', 'Save files from the phone in', flatpak ? 'The whole path of a folder inside Downloads.' : 'The whole path of a folder.'))];
     case 'connection': return [
-      group('Finding your phone', "Tether finds your phone by itself on the same Wi-Fi. On a network where it can't (a VPN, some office or guest Wi-Fi), add the phone's address. It is in the phone's Wi-Fi settings, under the network's details.",
+      group('Finding your phone', `Tether finds your phone by itself on the same Wi-Fi. On a network where it can't (a VPN, some office or guest Wi-Fi), add the phone's address. ${PHONE_ADDRESS_HINT}`,
         settingSwitch('mdns', 'Find phones with mDNS', 'Helps find phones on networks that block broadcast discovery.'),
         s.addresses.length ? h('ul', { class: 'addr-list' }, s.addresses.map((a) => h('li', {}, h('span', { text: a }),
           h('button', { class: 'btn ghost icon-only', 'aria-label': `Remove ${a}`, title: 'Remove', onclick: () => saveSettings({ addresses: s.addresses.filter((x) => x !== a) }, 'Removed') }, icon('trash', 'sm'))))) : null,
@@ -1696,16 +1694,15 @@ function transferProgress(u) {
   invalidate('feed');
 }
 function sendTextOrLink() {
-  const root = $('#palette-root');
   const text = h('textarea', { 'aria-label': 'Text or link', rows: 5, required: true });
   const send = h('button', { class: 'btn primary', type: 'submit' }, 'Send');
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) root.replaceChildren(); } },
-    h('form', { class: 'palette', role: 'dialog', 'aria-label': 'Send text or link', onsubmit: async (e) => {
-      e.preventDefault(); const value = text.value.trim(); if (!value) return; send.disabled = true;
-      const isUrl = /^https?:\/\/\S+$/i.test(value);
-      try { await api(isUrl ? 'share_url' : 'share_text', { device: state.deviceId, [isUrl ? 'url' : 'text']: value }); root.replaceChildren(); toast('Sent to your phone'); }
-      catch (e) { toast(String(e), 'error'); send.disabled = false; }
-    } }, h('h2', { text: 'Send text or link' }), text, send, h('button', { class: 'btn ghost', type: 'button', onclick: () => root.replaceChildren() }, 'Cancel'))));
+  openModal(h('form', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Send text or link', onsubmit: async (e) => {
+    e.preventDefault(); const value = text.value.trim(); if (!value) return; send.disabled = true;
+    const isUrl = /^https?:\/\/\S+$/i.test(value);
+    try { await api(isUrl ? 'share_url' : 'share_text', { device: state.deviceId, [isUrl ? 'url' : 'text']: value }); closeModal(); toast('Sent to your phone'); }
+    catch (e) { toast(String(e), 'error'); send.disabled = false; }
+  } }, h('h2', { text: 'Send text or link' }), text,
+  h('div', { class: 'row' }, send, h('button', { class: 'btn ghost', type: 'button', onclick: () => closeModal() }, 'Cancel'))));
   text.focus();
 }
 
@@ -1731,7 +1728,7 @@ function noteCard(n) {
     n.text ? h('div', { class: 'b', text: n.text }) : null);
   if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': 'Dismiss', title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
   const acts = [];
-  if (n.reply_id) acts.push(h('button', { class: 'btn', onclick: () => openReply(card, n) }, icon('reply', 'sm'), 'Reply'));
+  if (n.reply_id) acts.push(h('button', { class: 'btn', 'data-key': `${replyKey(n)}-open`, 'aria-expanded': String(replies.has(n.id)), onclick: () => (replies.has(n.id) ? closeReply(n) : openReply(n)) }, icon('reply', 'sm'), 'Reply'));
   const code = findCode(`${n.title} ${n.text}`);
   if (code) acts.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
   if (isScreenshot(n)) {
@@ -1740,25 +1737,45 @@ function noteCard(n) {
   }
   for (const a of n.actions || []) acts.push(h('button', { class: 'btn', onclick: () => noteAction(n, a) }, a));
   if (acts.length) card.append(h('div', { class: 'acts' }, acts));
+  if (n.reply_id && replies.has(n.id)) card.append(replyBox(n));
   return card;
 }
 
-function openReply(card, n) {
-  if ($('.reply-box', card)) return $('.reply-box input', card).focus();
-  const input = h('input', { 'data-key': `reply-${n.id}`, placeholder: `Reply in ${n.app}`, 'aria-label': `Reply to ${n.title}`,
-    onkeydown: (e) => { if (e.key === 'Enter') go(); if (e.key === 'Escape') box.remove(); } });
+// Open reply boxes and what is typed in them, by notification id. The feed is redrawn on every
+// notification, so the box lives here rather than only in the DOM, or it vanished mid-sentence.
+const replies = new Map();
+const replyKey = (n) => `reply-${n.id}`;
+
+function openReply(n) {
+  if (!replies.has(n.id)) replies.set(n.id, '');
+  renderFeed();
+  $(`[data-key="${CSS.escape(replyKey(n))}"]`)?.focus();
+}
+
+function closeReply(n) {
+  replies.delete(n.id);
+  renderFeed();
+  $(`[data-key="${CSS.escape(`${replyKey(n)}-open`)}"]`)?.focus();
+}
+
+function replyBox(n) {
   const go = async () => {
-    const message = input.value.trim();
+    const message = (replies.get(n.id) || '').trim();
     if (!message) return;
     try {
       await api('notification_reply', { device: state.deviceId, reply_id: n.reply_id, message });
-      box.remove();
+      closeReply(n);
       toast(`Reply handed to ${n.app} on your phone`);
     } catch (e) { toast(String(e), 'error'); }
   };
-  const box = h('div', { class: 'reply-box' }, input, h('button', { class: 'btn primary icon-only', 'aria-label': 'Send reply', onclick: go }, icon('send', 'sm')));
-  card.append(box);
-  input.focus();
+  const input = h('input', { 'data-key': replyKey(n), value: replies.get(n.id), placeholder: `Reply in ${n.app}`, 'aria-label': `Reply to ${n.title || n.app}`, dir: 'auto',
+    oninput: (e) => replies.set(n.id, e.target.value),
+    onkeydown: (e) => {
+      if (e.key === 'Enter') go();
+      // Only this box closes, not the notifications column around it.
+      else if (e.key === 'Escape') { e.stopPropagation(); closeReply(n); }
+    } });
+  return h('div', { class: 'reply-box' }, input, h('button', { class: 'btn primary icon-only', 'aria-label': 'Send reply', title: 'Send reply', onclick: go }, icon('send', 'sm')));
 }
 
 // Same test as the service's desktop popup (phonefiles::is_screenshot).
@@ -1823,16 +1840,22 @@ async function pairAction(action, id) {
 }
 
 function connectByAddress() {
-  const root = $('#palette-root');
-  const input = h('input', { placeholder: 'Phone address, like 192.168.1.23', 'aria-label': 'Phone address',
-    onkeydown: async (e) => {
-      if (e.key === 'Escape') root.replaceChildren();
-      if (e.key !== 'Enter') return;
-      try { await api('connect', { address: input.value.trim() }); root.replaceChildren(); toast('Contacting your phone', 'progress', 4000); } catch (err) { toast(String(err), 'error'); }
-    } });
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) root.replaceChildren(); } },
-    h('div', { class: 'palette' }, h('label', { class: 'search' }, icon('wifi', 'sm'), input),
-      h('p', { class: 'none', text: 'On the phone: KDE Connect, then About, shows its address under Wi-Fi settings. Useful on VPNs and guest networks where phones can\'t be found automatically.' }))));
+  const input = h('input', { placeholder: 'Phone address, like 192.168.1.23', 'aria-label': 'Phone address', autocomplete: 'off', spellcheck: 'false' });
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Connect');
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  openModal(h('form', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Connect by address', onsubmit: async (e) => {
+    e.preventDefault();
+    const address = input.value.trim();
+    if (!address) return input.focus();
+    go.disabled = true; error.hidden = true;
+    try { await api('connect', { address }); closeModal(); toast('Contacting your phone', 'progress', 4000); }
+    catch (err) { error.textContent = err.message || String(err); error.hidden = false; go.disabled = false; input.focus(); }
+  } },
+  h('h2', { text: 'Connect by address' }),
+  h('div', { class: 'field-row' }, input, go),
+  error,
+  h('p', { text: `For when Tether can't find your phone by itself, as on a VPN or guest Wi-Fi. ${PHONE_ADDRESS_HINT}` }),
+  h('div', { class: 'dialog-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => closeModal() }, 'Cancel'))));
   input.focus();
 }
 
@@ -1859,6 +1882,38 @@ function toast(text, kind = '', ms = 2600) {
   $('#toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 5000 : ms);
   return el;
+}
+
+
+// ---------- dialogs ----------
+// Every pop-up dialog goes through here, so they all behave alike: Escape and a click outside close
+// it, Tab stays inside it, and focus goes back to whatever opened it.
+const modal = { opener: null };
+function openModal(box, extraClass = '') {
+  const root = $('#palette-root');
+  // A dialog that replaces another (Try again, Check again) keeps the first one's opener.
+  if (!root.firstChild) modal.opener = document.activeElement;
+  root.replaceChildren(h('div', { class: `palette-backdrop ${extraClass}`, onclick: (e) => { if (e.target === e.currentTarget) closeModal(); },
+    onkeydown: modalKeys }, box));
+}
+/** `fallback`: where focus goes when the opener is gone (it was redrawn while the dialog was open). */
+function closeModal(fallback = null) {
+  const root = $('#palette-root');
+  if (!root.firstChild) return;
+  root.replaceChildren();
+  const back = modal.opener?.isConnected && modal.opener !== document.body ? modal.opener : fallback;
+  modal.opener = null;
+  back?.focus?.();
+}
+function modalKeys(e) {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal(); return; }
+  if (e.key !== 'Tab' || e.defaultPrevented) return;
+  const items = [...e.currentTarget.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !el.disabled && el.getClientRects().length);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !items.includes(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !items.includes(document.activeElement))) { e.preventDefault(); first.focus(); }
 }
 
 // ---------- command palette ----------
@@ -1912,15 +1967,14 @@ function openPalette() {
     'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false',
     oninput: () => { sel = 0; draw(); },
     onkeydown: (e) => {
-      if (e.key === 'Escape') close();
-      else if (e.key === 'ArrowDown') { e.preventDefault(); move(sel + 1); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); move(sel + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); move(sel - 1); }
       else if ((e.key === 'Home' || e.key === 'End') && e.ctrlKey) { e.preventDefault(); move(e.key === 'Home' ? 0 : shown.length - 1); }
       else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); close(); shown[sel].run(); }
       // Nothing else in the dialog takes focus; keep it here rather than behind the backdrop.
       else if (e.key === 'Tab') e.preventDefault();
     } });
-  const close = () => { root.replaceChildren(); };
+  const close = () => closeModal();
   let lastCount = -1;
   const draw = () => {
     const q = input.value.trim().toLowerCase();
@@ -1936,13 +1990,14 @@ function openPalette() {
       count.textContent = !shown.length ? 'No matches' : shown.length === 1 ? '1 command' : `${shown.length} commands`;
     }
   };
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Commands' }, h('label', { class: 'search' }, icon('search', 'sm'), input), ul, count)));
+  openModal(h('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Commands' }, h('label', { class: 'search' }, icon('search', 'sm'), input), ul, count));
   draw();
   input.focus();
 }
 
 document.addEventListener('keydown', (e) => {
+  // A file dialog (a native <dialog>) is open: its own keys only.
+  if (document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'p')) { e.preventDefault(); openPalette(); }
   else if (mod && e.key === 'n' && state.deviceId) { e.preventDefault(); openNew(); }
@@ -2032,7 +2087,7 @@ function onEvent(ev) {
     case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); renderRail(); break;
     case 'signal': state.signal = u.signal; renderRail(); break;
     case 'notification': state.notifications[u.id] = u; invalidate('feed', 'rail'); break;
-    case 'notification_removed': delete state.notifications[u.id]; invalidate('feed', 'rail'); break;
+    case 'notification_removed': delete state.notifications[u.id]; replies.delete(u.id); invalidate('feed', 'rail'); break;
     case 'messages':
       mergeMessages(u.messages);
       if (u.messages.some((m) => m.thread_id === state.selected)) {
@@ -2508,14 +2563,10 @@ function renderCallBanner() {
   }
 }
 
-function closeDialog() { $('#palette-root').replaceChildren(); }
+function closeDialog() { closeModal(); }
 
 function dialog(label, ...children) {
-  const root = $('#palette-root');
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) closeDialog(); },
-    onkeydown: (e) => { if (e.key === 'Escape') closeDialog(); } },
-  h('div', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, ...children)));
-  return root;
+  openModal(h('div', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, ...children));
 }
 
 /** Explains what's missing for calls, with a way to check again once it's done. */
@@ -2627,8 +2678,7 @@ function localInputValue(ms) {
 
 /** The schedule dialog: a new text from the composer, or `item` to change. */
 function openSchedule({ body = '', composer = null, item = null }) {
-  const root = $('#palette-root');
-  const close = () => { root.replaceChildren(); (composer || $('.composer textarea'))?.focus(); };
+  const close = () => closeModal(composer?.isConnected ? composer : $('.composer textarea'));
   let target = null;
   if (!item) {
     if (state.selected === 'new') {
@@ -2656,7 +2706,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
         : await api('schedule_add', { device: state.deviceId, ...target, body: value, at });
       scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }];
       if (composer) { composer.value = ''; composer.style.height = 'auto'; }
-      root.replaceChildren();
+      close();
       invalidate('thread');
       toast(`It will send ${whenLabel(saved.at)}`);
     } catch (e) {
@@ -2671,9 +2721,8 @@ function openSchedule({ body = '', composer = null, item = null }) {
   const submit = h('button', { class: 'btn primary', type: 'submit' }, item ? 'Save' : 'Schedule');
   const cancel = h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel');
   buttons.push(submit);
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('form', { class: 'palette schedule-dialog', role: 'dialog', 'aria-label': item ? 'Change scheduled text' : 'Send later',
-      onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } },
+  openModal(
+    h('form', { class: 'palette schedule-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': item ? 'Change scheduled text' : 'Send later',
       onsubmit: (e) => { e.preventDefault(); pick(new Date(custom.value).getTime()); } },
     h('h2', { text: item ? 'Change scheduled text' : 'Send later' }),
     text,
@@ -2682,7 +2731,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
     h('div', { class: 'field-row' }, custom, submit),
     error,
     h('p', { class: 'hint', text: 'Tether sends it from your phone, even with this window closed. If your phone is out of reach then, it goes out once it is back.' }),
-    h('div', { class: 'dialog-actions' }, cancel))));
+    h('div', { class: 'dialog-actions' }, cancel)));
   (buttons[0] || text).focus();
 }
 

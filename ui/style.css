@@ -680,7 +680,10 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .call-dialog p { margin: 0; color: var(--text-2); }
 .call-dialog .muted { color: var(--text-3); font-size: 12.5px; }
 .call-dialog form { display: grid; gap: 12px; }
-.call-dialog input { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); }
+.call-dialog input, .call-dialog textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); }
+.call-dialog textarea { resize: vertical; }
+.call-dialog input:focus-visible, .call-dialog textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+.call-dialog .field-row input { flex: 1; min-width: 0; }
 .call-dialog .row { display: flex; gap: 8px; }
 /* The dialog borrows the palette's frame; its list items are steps, not palette rows. */
 .call-dialog .steps { gap: 6px; line-height: 1.45; }
@@ -706,5 +709,5 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .later-choice span { font-size: 12px; color: var(--text-3); }
 .later-custom small { color: var(--text-2); font-size: 12.5px; }
 .schedule-dialog .hint { padding: 0; }
-.schedule-dialog .dialog-actions { display: flex; justify-content: flex-end; }
+.dialog-actions { display: flex; justify-content: flex-end; }
 .form-error { color: var(--danger); font-size: 12.5px; margin: 0; }
