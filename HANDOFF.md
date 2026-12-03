@@ -1,7 +1,8 @@
 # Handoff: testing plan (live, 2026-12-03, branch `t3/ultra-dec3`)
 
 Read first: `AGENTS.md`, `QUEUE.md`, `docs/README.md`. Branch `t3/ultra-dec3` sits on `work/2026-11-26`
-(draft PR #15, calls). Nothing is pushed.
+(draft PR #15, calls). Nothing is pushed. Two side branches wait to merge (see "Unmerged branches").
+The session was stopped by the owner; nothing is half-edited on `t3/ultra-dec3` itself.
 
 **The owner's orders for 2026-12-03:** all development first, with only `cargo check` and one targeted unit
 test per change. **The next session is the testing session.** Everything below is untested unless a line
@@ -9,6 +10,7 @@ says otherwise. Work through this file top to bottom, fix what fails, then tick 
 
 ## How to run the test session
 
+0. Merge `t3/ultra-dec3-mms`, finish and merge `t3/ultra-dec3-core-wip` (see below).
 1. Build once: `export CARGO_TARGET_DIR=<main checkout>/target; box heavy -- cargo build -p tether -p tether-app
    && box heavy -- cargo build -p tether-core --example fake_phone` (in the background).
 2. Fast gates: `cargo fmt --check`, `box heavy -- cargo clippy --workspace --all-targets -- -D warnings`,
@@ -280,11 +282,74 @@ Merge note: expect small conflicts in `api.rs`, `client.rs`, `main.rs` and `ui/a
   computer's clipboard on reconnect; `Service::send` not checking the peer's capabilities). See their
   entries.
 
-### Tracks still landing
+### Calls: fakes match real PipeWire
 
-Protocol core and reconnects, plugins against upstream, calls, CLI and API, window and tray, Flathub /
-phone apps / updates, real KDE Connect interop script, send picture messages (own branch
-`t3/ultra-dec3-mms`). Each gets an entry above when it reports.
+Commits `3a02d00` (calls.rs), `aaeda5b` (Python fake and e2e scripts), `a054923` (window strings),
+`10e3e16` (checklist `## Calls`, C1-C11). Ran: `cargo test -p tether --bin tether calls::tests::` (10 of
+10), a hand run of `fake_telephony.py` on a private bus. Not run: `cli_e2e.py`, `missed_e2e.py`,
+`test_calls.py`, `tray_e2e.sh`.
+PipeWire as read from master: methods reply on the phone's OK and state changes follow as signals;
+errors `org.pipewire.Telephony.Error.{Failed,NotSupported,InvalidFormat,InvalidState,InProgress,CME}`;
+Answer only on "incoming", SendTones only with "active"; Dial takes `0-9 A-D # * + ,` up to 80; HangupAll
+with no call never replies; a Bluetooth drop removes calls without "disconnected"; ids are reused.
+Fixes, each to test:
+1. One re-read of the calls at a time; an older read can't land last and bring back a ringing pop-up.
+   `stale_or_failed_reads_never_win` (fails without the fix).
+2. A slow or failed read keeps the last state instead of ending the call (which unmuted mid-call).
+3. The microphone is given back after a crash mid-call: marker `$XDG_STATE_HOME/tether/mic-muted-for-call`.
+   `mute_from_before_a_restart_is_given_back`. Risk: a failed unmute still deletes the marker.
+4. Hang up with no call says so at once (HangupAll would wait 5 s).
+5. Calls from every Bluetooth phone show; each action goes to its own phone.
+   `calls_from_every_phone_go_to_their_own_gateway`.
+6. PipeWire errors read as plain sentences. `bus_errors_read_plainly`.
+7. Dial limit 80, not 30. 8. The wpctl stand-in is a symlink (fixed "Text file busy" flakes).
+Fakes: replies 50 ms before changes, reused ids, link drop (`drop_link`), one slow or failed read,
+HangupAll that never replies. The 50 ms delay may expose window-test steps that assumed instant changes.
+Run next session: `box heavy -- cargo test -p tether --bin tether calls::tests::`, `python3
+testing/calls/cli_e2e.py`, `python3 testing/calls/missed_e2e.py`, `testing/ui/wd.sh testing/ui/test_calls.py`
+(look at the decline-with-text toast). Real phone: checklist C1-C11, especially C9 (`tether call hangup`
+with no call), C11.4 (quit Tether mid-call while muted, the microphone comes back), C11.5 (two phones).
+Open: `calls::rings_here()` hides KDE Connect's ringing pop-up whenever any phone is ready for calls, even
+if it isn't the KDE Connect phone (needs a matched-phone flag and a `notify.rs` change); a pop-up left over
+from before a restart has dead buttons; with calls on two phones, "Use this computer" moves the sound of the
+first call listed.
+
+### Last fixes (coordinator)
+
+- `49915c4` app: the tray's open-window, the launcher badge and the window's restart use the same APPDIR
+  check as `update::own_appimage` (they trusted `APPIMAGE`, which any program started from another
+  AppImage inherits); `apps_menu_set` runs on a blocking thread (the portal dialog blocked an API worker);
+  the CLI says "Calls through this computer". **Its `cargo check` was cancelled at the stop: check it
+  first** (`box heavy -- cargo check -p tether -p tether-app`). Test: run the tray's "Open Tether" from
+  an AppImage and from a plain install.
+- `04e19f7` docs: README no longer claims sending pictures (change it back if the MMS branch merges).
+
+### Unmerged branches
+
+- `t3/ultra-dec3-mms` (picture messages, entry above): merge into `t3/ultra-dec3` first in the test
+  session; expect small conflicts in `api.rs`, `client.rs`, `main.rs`, `ui/app.js`,
+  `docs/real-phone-checklist.md`. Its worktree is `.claude/worktrees/agent-adc5fc8ecada60025` in the main
+  checkout; remove it after merging.
+- `t3/ultra-dec3-core-wip` (`da62e1d`, one commit on top of `49915c4`, **never compiled**): the core
+  track's unfinished second round in `identity.rs`, `link.rs`, `service.rs`, `tls.rs` (per-IP
+  announcement rate limit as upstream, KDE 500 ms / Android 1 s; drop announcements from public
+  addresses; dials that can't starve handshake slots; redial matched on more than the IP so two devices
+  behind one NAT don't block each other; blank device names refused; contacts cache saved after uid-list
+  removals). Finish it, `cargo check`, add one test each, then merge. Problem it fixes today: 256 fake ids
+  in 5 s block UDP discovery, and about 8 announcements to unreachable addresses take all 8 handshake slots
+  for 10 s.
+
+### Left for development (small)
+
+- Contacts page: no loading or error state of its own. Narrow windows show the unread count only in the
+  nav button's spoken name.
+- Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop
+  (`state.me?.flatpak` checks on the Apps page).
+- `apps::close(package)` ignores which phone a window belongs to; no rollback after a failed update.
+- Simulator: add a `clipboard.connect` scenario; a paired simulator doesn't unpair on pair:true with a
+  timestamp as Android does.
+- QUEUE Q37: data says make the window CI job blocking (36 of 40 passed, the one failure fixed the same
+  day); owner to approve.
 
 ## Still unverified on any real device
 
