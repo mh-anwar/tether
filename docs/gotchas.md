@@ -66,6 +66,11 @@ Traps that already cost time. Add new ones here with the symptom first.
   next announcement. Run `connect` again.
 - Telephony `isCancel` is the string `"true"`; there is no request packet for battery or signal.
 - Sharing UDP 1716 with KDE Connect/Valent (SO_REUSEADDR) splits the phone's announcements; bind exclusively.
+- **Phone shows connected for minutes after it left Wi-Fi**: TCP keepalive only probes an idle socket; once we
+  sent something the phone never acknowledged, Linux retransmits for ~15 min. Link sockets set
+  `TCP_USER_TIMEOUT` (30 s), as upstream does (60 s).
+- **Phone reconnects only half a minute after its Wi-Fi came back**: we used to ignore UDP announcements from
+  devices with a link, but that link is already dead on the phone's side. Upstream dials on every announcement.
 
 ## Window
 - **Copied text vanishes on X11**: the clipboard owner must stay alive; keep one `arboard::Clipboard`.
@@ -82,12 +87,25 @@ Traps that already cost time. Add new ones here with the symptom first.
   path as `<path> (deleted)`; strip that suffix before re-running it (`update::exe_path`, `relaunch`).
 - **Restart starts the old version from an AppImage**: the window's own binary lives in the old AppImage's
   mount; re-run `$APPIMAGE`, the file that was replaced.
+- **An update overwrites some other AppImage, or start-at-login runs it**: every program started from
+  inside any AppImage (a terminal in an editor shipped as one) inherits `APPIMAGE`. Trust it only when
+  our own binary sits inside `$APPDIR`, that AppImage's mount (`update::own_appimage`).
+- **Restart after a failed update starts a new service next to an old window**: copying the two
+  binaries one by one could fail between them (a full disk). Both are copied in first, then renamed.
 
 ## Window
 - **Window freezes while texts arrive**: every phone update used to redraw whole lists at once. Updates now
   call `invalidate(part)` and are drawn once per frame; `swap` leaves nodes that are already in place;
   the conversation list reuses rows and draws 80 at a time. Calling `renderList()` straight from an event
   handler brings the freeze back. `nameFor` uses an index; don't search `state.contacts` per row.
+- **A dialog ignores Escape, lets Tab out, or leaves focus on nothing when closed**: it was built by hand
+  in `#palette-root`. Open every pop-up with `openModal(box)` and close it with `closeModal()`; they
+  handle Escape, a click outside, Tab wrapping and giving focus back to the opener.
+- **Something typed vanishes when a notification or the phone's connection changes**: the region was
+  rebuilt with fresh nodes. Keep the typed text in state (`replies`, the composer draft in
+  `renderThreadPane`) or give the field a `data-key` so `swap` carries it over.
+- **Phone text shows the wrong way round or runs out of its card**: give elements holding names,
+  texts or notifications from the phone `dir: 'auto'`, and wrap or ellipsize them in CSS.
 
 ## Tray
 - **No tray icon on GNOME**: GNOME has no tray without the "AppIndicator and KStatusNotifierItem Support"
@@ -141,6 +159,9 @@ Traps that already cost time. Add new ones here with the symptom first.
   `tether-app` compiles, Cargo only watched the `ui` folder's own mtime, and a rerun build script alone
   doesn't recompile the crate. `crates/tether-app/build.rs` now watches each file and passes a hash of
   their contents as `TETHER_UI_HASH`, which `main.rs` reads with `env!`, so any edit recompiles the window.
+- **Phone app windows stay open after Tether quits**: `shutdown`/`quit` end in `process::exit`,
+  which runs no destructors (`kill_on_drop` never fires), and a crash runs no code at all. scrcpy gets
+  a parent-death signal (`PR_SET_PDEATHSIG`) instead; it is per spawning thread, fine on Tokio workers.
 
 ## Calls (Bluetooth hands-free)
 - **Calls say "PipeWire 1.4 or newer" on a system that has it**: the telephony service only starts with
@@ -173,3 +194,18 @@ Traps that already cost time. Add new ones here with the symptom first.
   call, in order.
 - **Clicks on notification buttons arrive for every program's pop-ups**: `ActionInvoked` is broadcast.
   The calls pop-up acts only on ids it got back from its own `Notify` (calls/popup.rs).
+- **A call action succeeds but the call still shows its old state for a moment**: PipeWire replies to
+  Answer, Hangup, Dial and the rest when the phone sends `OK`, and the call changes only when the phone's
+  `+CIEV`/`+CLCC` follow (rfcomm_cmd_done, backend-native.c). Wait for the change; never assert it right
+  after the reply. Both fakes apply their changes 50 ms after replying.
+- **A phone error reads "The current state does not allow this method call"**: PipeWire's errors are
+  `org.pipewire.Telephony.Error.{Failed,NotSupported,InvalidFormat,InvalidState,InProgress,CME}` with
+  developer descriptions; only CME's text is the phone's own reason. `calls::friendly` words each one.
+- **`HangupAll` with no call hangs until the 5 s timeout**: PipeWire sends nothing to the phone and never
+  replies. Tether checks for a call first; the fakes never reply either.
+- **A new call has the path of one that just ended**: PipeWire numbers calls (and phones) one past the
+  highest live id, so `ag1/call1` comes back once every call ends. Don't key anything long-lived on a
+  call path.
+- **The microphone stays muted after Tether crashed or was restarted mid-call**: fixed by a marker,
+  `~/.local/state/tether/mic-muted-for-call`, written while Tether has it muted; the next Tether unmutes
+  once no call is live. Delete the marker to make Tether forget.
