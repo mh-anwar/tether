@@ -177,6 +177,10 @@ pub enum Update {
     },
     Clipboard {
         content: String,
+        /// Set for `kdeconnect.clipboard.connect`: when the phone's clipboard last changed (ms,
+        /// 0 = unknown). The receiver keeps its own clipboard when that is newer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<i64>,
     },
     SharedText {
         text: String,
@@ -270,7 +274,8 @@ pub fn handle(data: &mut DeviceData, p: &Packet) -> Outcome {
         }),
         BATTERY => {
             let b = Battery {
-                charge: p.i64("currentCharge").unwrap_or(-1),
+                // -1 = unknown (Android sends it before the first battery broadcast).
+                charge: p.i64("currentCharge").unwrap_or(-1).clamp(-1, 100),
                 charging: p.bool("isCharging").unwrap_or(false),
                 // thresholdEvent 1 = battery low (kdeconnect-android BatteryPlugin).
                 low: p.i64("thresholdEvent") == Some(1),
@@ -281,7 +286,8 @@ pub fn handle(data: &mut DeviceData, p: &Packet) -> Outcome {
         CONNECTIVITY => {
             let mut sig = BTreeMap::new();
             if let Some(map) = p.body.get("signalStrengths").and_then(|v| v.as_object()) {
-                for (sub, v) in map {
+                // One entry per SIM; a phone has one or two.
+                for (sub, v) in map.iter().take(8) {
                     sig.insert(
                         sub.clone(),
                         Signal {
@@ -304,7 +310,11 @@ pub fn handle(data: &mut DeviceData, p: &Packet) -> Outcome {
         }
         CLIPBOARD | CLIPBOARD_CONNECT => {
             if let Some(c) = p.str("content") {
-                out.updates.push(Update::Clipboard { content: c.into() });
+                out.updates.push(Update::Clipboard {
+                    content: c.into(),
+                    timestamp: (p.kind == CLIPBOARD_CONNECT)
+                        .then(|| p.i64("timestamp").unwrap_or(0)),
+                });
             }
         }
         SHARE => {
@@ -334,6 +344,22 @@ pub fn ring_phone() -> Packet {
 
 pub fn clipboard(content: &str) -> Packet {
     Packet::new(CLIPBOARD, json!({"content": content}))
+}
+
+/// Sent when a device connects: our clipboard and when it last changed (ms; 0 = unknown, which the
+/// phone ignores). kdeconnect-android ClipboardPlugin.kt `onPacketReceived`, kdeconnect-kde
+/// plugins/clipboard/clipboardplugin.cpp `sendConnectPacket`.
+pub fn clipboard_connect(content: &str, timestamp: i64) -> Packet {
+    Packet::new(
+        CLIPBOARD_CONNECT,
+        json!({"content": content, "timestamp": timestamp}),
+    )
+}
+
+/// Whether a `clipboard.connect` from the peer should replace our clipboard, which last changed at
+/// `ours` (ms, 0 = never seen a change). Same rule as both upstream sides: unknown or older loses.
+pub fn clipboard_connect_wins(theirs: i64, ours: i64) -> bool {
+    theirs != 0 && theirs >= ours
 }
 
 pub fn share_text(text: &str) -> Packet {
@@ -402,6 +428,39 @@ mod media_share_tests {
             (file.i64("numberOfFiles"), file.i64("totalPayloadSize")),
             (Some(3), Some(9000))
         );
+    }
+    #[test]
+    fn clipboard_connect_carries_timestamp_and_older_loses() {
+        let mut data = DeviceData::default();
+        let out = handle(&mut data, &clipboard_connect("phone", 500));
+        assert!(matches!(&out.updates[..],
+            [Update::Clipboard { content, timestamp: Some(500) }] if content == "phone"));
+        let out = handle(&mut data, &clipboard("live"));
+        assert!(matches!(
+            &out.updates[..],
+            [Update::Clipboard {
+                timestamp: None,
+                ..
+            }]
+        ));
+        let out = handle(
+            &mut data,
+            &Packet::new(
+                CLIPBOARD_CONNECT,
+                json!({"content": "x", "timestamp": "bad"}),
+            ),
+        );
+        assert!(matches!(
+            &out.updates[..],
+            [Update::Clipboard {
+                timestamp: Some(0),
+                ..
+            }]
+        ));
+        assert!(clipboard_connect_wins(500, 400));
+        assert!(clipboard_connect_wins(500, 0));
+        assert!(!clipboard_connect_wins(300, 400));
+        assert!(!clipboard_connect_wins(0, 0));
     }
     #[test]
     fn shared_text_and_url_parse_without_becoming_clipboard_sync() {

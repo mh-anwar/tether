@@ -8,9 +8,10 @@
 //! protocol); phone-to-desktop still works there only while Tether's window is focused.
 
 use std::{
+    collections::HashSet,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc,
+        mpsc, Arc, Mutex,
     },
     time::Duration,
 };
@@ -26,12 +27,30 @@ const MAX_LEN: usize = 256 * 1024;
 /// Whether sync is running; the window reads it to avoid copying phone text a second time.
 pub static ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// The desktop clipboard's text as last seen, and when it changed (Unix ms; 0 = unknown, as it
+/// is for whatever was there before we started watching). Sent and compared in
+/// `kdeconnect.clipboard.connect`, so a phone reconnecting with an older clipboard doesn't
+/// overwrite a newer copy made here, and vice versa.
+#[derive(Default)]
+struct Current {
+    text: Option<String>,
+    changed_at: i64,
+}
+
+type Shared = Arc<Mutex<Current>>;
+
+fn current(shared: &Shared) -> std::sync::MutexGuard<'_, Current> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn start(service: Service) {
     let (to_desk, from_phone) = mpsc::channel::<String>();
     let (to_phone, mut changed) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let shared: Shared = Arc::default();
+    let thread_shared = shared.clone();
     std::thread::Builder::new()
         .name("clipboard".into())
-        .spawn(move || clipboard_thread(from_phone, to_phone))
+        .spawn(move || clipboard_thread(from_phone, to_phone, thread_shared))
         .ok();
 
     // Desktop -> phones.
@@ -48,17 +67,44 @@ pub fn start(service: Service) {
         }
     });
 
-    // Phone -> desktop.
+    // Phone -> desktop, and our clipboard to each phone as it connects.
     tokio::spawn(async move {
         let mut events = service.subscribe();
+        let mut connected: HashSet<String> = HashSet::new();
         loop {
             match events.recv().await {
                 Ok(Event::Update {
-                    update: Update::Clipboard { content },
+                    update: Update::Clipboard { content, timestamp },
                     ..
                 }) => {
+                    if let Some(theirs) = timestamp {
+                        let ours = current(&shared).changed_at;
+                        if !plugins::clipboard_connect_wins(theirs, ours) {
+                            continue;
+                        }
+                    }
                     if to_desk.send(content).is_err() {
                         return;
+                    }
+                }
+                Ok(Event::Device(d)) => {
+                    let up = d.connected && d.pair == PairState::Paired;
+                    if !up {
+                        connected.remove(&d.id);
+                    } else if connected.insert(d.id.clone()) {
+                        let packet = {
+                            let cur = current(&shared);
+                            // Like Android, say nothing until we have seen the clipboard.
+                            cur.text
+                                .as_ref()
+                                .filter(|t| t.len() <= MAX_LEN)
+                                .map(|t| plugins::clipboard_connect(t, cur.changed_at))
+                        };
+                        if let Some(p) = packet {
+                            if let Err(e) = service.send(&d.id, p) {
+                                debug!("clipboard to {}: {e}", d.name);
+                            }
+                        }
                     }
                 }
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -71,6 +117,7 @@ pub fn start(service: Service) {
 fn clipboard_thread(
     from_phone: mpsc::Receiver<String>,
     to_phone: tokio::sync::mpsc::UnboundedSender<String>,
+    shared: Shared,
 ) {
     let mut clip: Option<arboard::Clipboard> = None;
     let mut last: Option<String> = None;
@@ -101,6 +148,10 @@ fn clipboard_thread(
                         // so the next poll doesn't send it straight back to the phone.
                         last = Some(c.get_text().unwrap_or(text));
                         baselined = true;
+                        *current(&shared) = Current {
+                            text: last.clone(),
+                            changed_at: tether_core::packet::now_millis(),
+                        };
                     } else {
                         // Display gone (session ended, compositor restarted): reconnect, and let
                         // the window copy in the meantime.
@@ -120,12 +171,17 @@ fn clipboard_thread(
             // What was there before we started watching wasn't copied for the phone.
             baselined = true;
             last = now;
+            current(&shared).text = last.clone();
             continue;
         }
         if now == last {
             continue;
         }
         last = now.clone();
+        *current(&shared) = Current {
+            text: now.clone(),
+            changed_at: tether_core::packet::now_millis(),
+        };
         if let Some(text) = now.filter(|t| t.len() <= MAX_LEN) {
             if to_phone.send(text).is_err() {
                 return;
