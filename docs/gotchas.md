@@ -34,6 +34,12 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **A stand-in daemon from a script that was killed keeps its port**: the next run says `Address already
   in use`. Find it by its environment (`/proc/<pid>/environ` has the test's `XDG_DATA_HOME`) and kill
   that PID; never `pkill -f` a pattern your own shell's command line contains.
+- **A test daemon's log lines turn up in your own `~/.local/state/tether/tether.log`**: the daemon logs
+  to `$XDG_STATE_HOME/tether/tether.log` as well as stderr. Give every stand-in daemon its own
+  `XDG_STATE_HOME` next to its other XDG folders (tests/support does).
+- **A raw API client waits forever on a bad request**: it doesn't any more; a line that isn't a JSON
+  object with a string `method` gets `{"id": <its id or null>, "error": ...}`. A client must still skip
+  `{"event": ...}` lines and replies to other ids on the same connection.
 
 ## This box
 - **Phones/daemons don't find each other locally**: broadcast UDP doesn't loop back on this host. Use
@@ -69,6 +75,14 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **Phone shows connected for minutes after it left Wi-Fi**: TCP keepalive only probes an idle socket; once we
   sent something the phone never acknowledged, Linux retransmits for ~15 min. Link sockets set
   `TCP_USER_TIMEOUT` (30 s), as upstream does (60 s).
+- **Contact names with accents or non-Latin letters show as `=E5=BC=A0`**: Android exports contacts as vCard 2.1
+  with `ENCODING=QUOTED-PRINTABLE` and `=` soft line breaks; decode before reading FN (`plugins/contacts.rs`).
+- **Laptop clipboard replaced by old phone text on every reconnect**: `kdeconnect.clipboard.connect` carries a
+  timestamp; a connect packet older than our own last change (or 0) must be ignored, as both upstream sides do.
+- **Phone notification echoed back to the phone**: mirrored pop-ups carry `x-kdeconnect-source-device`; any
+  notification forwarder (ours, KDE Connect, GSConnect, Valent) must skip that hint.
+- **Pop-up buttons do nothing on KDE Plasma**: Plasma sends ActionInvoked/NotificationReplied only to the D-Bus
+  connection that created the notification, so pop-ups with buttons go over one long-lived connection.
 - **Phone reconnects only half a minute after its Wi-Fi came back**: we used to ignore UDP announcements from
   devices with a link, but that link is already dead on the phone's side. Upstream dials on every announcement.
 
