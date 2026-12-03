@@ -929,7 +929,11 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
     };
     let args = open_args(&serial, package, own, title);
     let log = std::env::temp_dir().join(format!("tether-scrcpy-{}.log", random_hex(6)));
-    let spawned = std::fs::File::create(&log)
+    // The temp folder is shared with other users: never follow or reuse a file already there.
+    let spawned = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&log)
         .context("creating scrcpy's log")
         .and_then(|err| {
             let mut cmd = Command::new(&prog);
