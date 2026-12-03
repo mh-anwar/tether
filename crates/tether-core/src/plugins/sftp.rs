@@ -43,8 +43,20 @@ pub fn parse(p: &Packet) -> Option<Result<Login, String>> {
     if let Some(e) = p.str("errorMessage") {
         return Some(Err(e.to_string()));
     }
-    let ip = p.str("ip")?.to_string();
-    let port = u16::try_from(p.i64("port")?).ok()?;
+    // Both end up in the `user@host` argument of the desktop's sftp/ssh client: a value starting
+    // with `-` (`-oProxyCommand=...`) would be read as an option and run a command, so only a real
+    // address and a plain user name get through.
+    let ip = p.str("ip")?.parse::<std::net::IpAddr>().ok()?.to_string();
+    let port = u16::try_from(p.i64("port")?).ok().filter(|p| *p != 0)?;
+    let user = p.str("user").unwrap_or("kdeconnect");
+    if user.is_empty()
+        || user.starts_with('-')
+        || !user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return None;
+    }
     let strings = |k: &str| -> Vec<String> {
         p.body
             .get(k)
@@ -64,7 +76,7 @@ pub fn parse(p: &Packet) -> Option<Result<Login, String>> {
     Some(Ok(Login {
         ip,
         port,
-        user: p.str("user").unwrap_or("kdeconnect").to_string(),
+        user: user.to_string(),
         password: p.str("password").unwrap_or("").to_string(),
         roots,
     }))
@@ -91,6 +103,17 @@ mod tests {
         assert!(!format!("{l:?}").contains("pw"));
 
         assert!(parse(&Packet::new(SFTP, json!({"serverRunning": false}))).is_none());
+        // Values that the sftp command line would read as options are refused.
+        for bad in [
+            json!({"ip": "-oProxyCommand=sh", "port": 1740}),
+            json!({"ip": "192.168.1.5", "port": 1740, "user": "-oProxyCommand=sh"}),
+            json!({"ip": "192.168.1.5", "port": 1740, "user": "a b"}),
+            json!({"ip": "192.168.1.5", "port": 0}),
+            json!({"ip": "192.168.1.5", "port": 70000}),
+            json!({"ip": 5, "port": 1740}),
+        ] {
+            assert!(parse(&Packet::new(SFTP, bad.clone())).is_none(), "{bad}");
+        }
         assert!(matches!(
             parse(&Packet::new(SFTP, json!({"errorMessage": "no permission"}))),
             Some(Err(_))
