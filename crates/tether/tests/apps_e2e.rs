@@ -212,3 +212,35 @@ async fn missing_or_old_helpers_degrade() -> Result<()> {
     assert_eq!(st["scrcpyTooOld"], true);
     Ok(())
 }
+
+/// Every way the service stops ends with `process::exit` or a signal, where no cleanup code runs;
+/// app windows must still close rather than linger with nothing to manage them.
+#[tokio::test]
+async fn app_windows_close_when_the_service_stops() -> Result<()> {
+    let fake = Fake::new()?;
+    let api = daemon(&fake, &stand_in("adb"), &stand_in("scrcpy")).await?;
+    api.call(
+        "apps_pair_code",
+        json!({"address": "127.0.0.1:41234", "code": "123456"}),
+    )
+    .await?;
+    status(&api, |s| !s["device"].is_null()).await?;
+    api.call("apps_open", json!({"package": CALC, "title": "Calculator"}))
+        .await?;
+    let pid = std::fs::read_to_string(fake.dir.join("windows.pid"))?
+        .trim()
+        .to_string();
+    let alive = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| !s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')))
+    };
+    assert!(alive(), "the window didn't start");
+    let _ = api.call("shutdown", json!({})).await;
+    for _ in 0..100 {
+        if !alive() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err(format!("scrcpy {pid} outlived the service").into())
+}

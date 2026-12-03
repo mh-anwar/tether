@@ -26,6 +26,8 @@ qrcode = { version = "0.14", default-features = false }
 sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true
+# Phone apps: scrcpy windows get a parent-death signal so none outlive the service.
+libc = "0.2"
 # Phone apps: bind our own port 5353 next to avahi (SO_REUSEADDR) to ask the phone directly.
 socket2.workspace = true
 # Tray icon on bars with the older XEmbed tray (i3bar, polybar). Already built for arboard.
