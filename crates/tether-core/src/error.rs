@@ -20,6 +20,10 @@ pub enum Error {
     NotConnected(String),
     #[error("device {0} is not paired")]
     NotPaired(String),
+    /// The peer's identity doesn't list this packet type among those it receives: its app
+    /// lacks the feature, so the packet would be dropped there without a word.
+    #[error("The phone's KDE Connect app doesn't support this ({0}).")]
+    Unsupported(String),
 }
 
 impl From<tokio::time::error::Elapsed> for Error {
