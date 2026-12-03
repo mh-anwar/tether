@@ -27,6 +27,24 @@ says otherwise. Work through this file top to bottom, fix what fails, then tick 
 - `04e19f7` docs: README no longer says you can send picture messages. If the MMS branch below merges,
   change the README back to say sending works.
 
+### Interop against real KDE Connect 26.08.2 (never run)
+
+- `c2f1803`, `28ca2dd`, `738924d`: `testing/kdeconnect-peer/interop.py` runs Tether and kdeconnectd in two
+  containers on a private network (`tether-interop`, 172.29.71.0/24) and drives both through their APIs.
+  22 scenarios: discovery, connect, pairing (accept, reject from each side, 30 s timeouts, re-pair, same
+  code on both sides), unpair from each side, ping, text/URL/files both ways (empty, non-ASCII name,
+  5 MiB, checksums), clipboard, ring, run command, media, notifications both ways without echo, sftp
+  refusal, reconnect after either side restarts and after a 20 s network drop, robustness.
+- Run: `box heavy -- cargo build -p tether -p tether-app`, then `testing/kdeconnect-peer/interop.py --build`
+  once (the old image lacks the helpers), then `interop.py` (about 5 min) or `--quick`, `--only a,b --keep`,
+  `--list`. Logs, `results.json` and `findings.json` in `/tmp/tether-interop/<time>/`.
+- Expect to fix a few selectors first (peer pop-up titles, the peer player's name, URL encoding of shared
+  file names). If a `tether-interop` network already exists with another subnet, the network-drop scenario
+  fails; remove it.
+- Two bugs it found by reading went to the plugins and core tracks (clipboard.connect overwriting the
+  computer's clipboard on reconnect; `Service::send` not checking the peer's capabilities). See their
+  entries.
+
 ### Tracks still landing
 
 Protocol core and reconnects, plugins against upstream, calls, CLI and API, window and tray, Flathub /
