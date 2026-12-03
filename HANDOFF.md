@@ -27,6 +27,44 @@ says otherwise. Work through this file top to bottom, fix what fails, then tick 
 - `04e19f7` docs: README no longer says you can send picture messages. If the MMS branch below merges,
   change the README back to say sending works.
 
+### CLI, local API, config, service log
+
+Commits `bd43795` (API errors), `d31c286` (damaged config), `5b7d58e` (log file, SIGTERM; builds only
+together with the next one), `328d87f` (CLI). Ran: `cargo check -p tether --tests` and six unit tests
+(`bad_requests_get_a_reason_and_their_id`, `a_bad_config_keeps_defaults_and_good_keys`,
+`config_writes_are_private_and_whole`, `the_log_rotates_and_stays_private`,
+`phones_are_picked_by_id_name_or_prefix_never_by_guess`, `request_lines_are_bounded`).
+
+What changed, each to test:
+- API: a malformed request (bad JSON, non-string method, non-object params) gets `{id, error}` instead of
+  silence, which hung clients; unknown methods say "Unknown method"; wrong types say what is expected; core
+  errors become plain sentences (the window's toasts show them too). Risk: anything matching old error
+  strings (none found in the window).
+- Config: each key checked on its own; a bad value keeps its default, unknown keys are logged; saving over
+  unparsable JSON keeps `config.json.broken`; saves are serialised, written 0600 with fsync and rename;
+  autostart changes only after the rest of the request is valid.
+- Service log: `$XDG_STATE_HOME/tether/tether.log`, 0600, 2 MiB cap plus `tether.log.1`, info level,
+  `RUST_LOG` honoured, no message text at info. `tether log` prints the path. SIGTERM removes the socket;
+  the socket file is 0600. Inside the Flatpak the path is the app's own state folder. **Every test script
+  that starts a service must set `XDG_STATE_HOME`**: I asked each track to add it; check
+  `testing/calls/*.py`, `testing/ui/*.sh`, `crates/tether/tests/support/mod.rs` before running anything.
+- CLI: `--device` matches exact id, exact name, then a unique prefix, and refuses ambiguity;
+  `pair/accept/reject/unpair` pick a phone in the right state ("Already paired with X"); one-line errors,
+  exit 1 (clap usage errors exit 2); `--json` on `devices`, `status`, `threads`, `thread`; `thread` polls
+  instead of sleeping 2 s and shows saved messages when the phone is away; `watch` banner on stderr; empty
+  `sms`/`type`/`call keys` refused; `share` refuses folders; a 30 s request limit (none for share, update,
+  apps); help text rewritten; README Command line updated.
+
+Run next session: `box heavy -- cargo test -p tether --test cli_e2e` (five tests: no service and a stale
+socket, the main commands with one phone, two phones, bad API requests with 16 clients and permissions, a
+damaged config). Then by hand: `kill -TERM <service pid>` removes the socket; fill the log past 2 MiB and
+look for `tether.log.1`. Unverified: the test's timings with the simulator; whether a pairing code prints
+right after `tether pair`. Known gap: two services with different data folders but one runtime folder
+still fight over the socket.
+Real phone: `tether status`, then phone Wi-Fi off, `tether status` says away and `tether ping` prints "The
+phone isn't connected…" with exit 1; `tether log` file has start lines and no message text;
+`tether -d <first letters of the phone's name> ring`.
+
 ### Interop against real KDE Connect 26.08.2 (never run)
 
 - `c2f1803`, `28ca2dd`, `738924d`: `testing/kdeconnect-peer/interop.py` runs Tether and kdeconnectd in two
