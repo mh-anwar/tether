@@ -7,9 +7,11 @@ use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    time::timeout,
+    time::{timeout, timeout_at, Instant},
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+use tracing::debug;
 
 use crate::{tls::TlsContext, Error, Result};
 
@@ -17,6 +19,8 @@ pub const MIN_PAYLOAD_PORT: u16 = 1739;
 pub const MAX_PAYLOAD_PORT: u16 = 1764;
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(60);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// One TLS handshake on the payload port; a LAN peer needs well under a second.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn bind_payload_listener() -> Result<(TcpListener, u16)> {
     for port in MIN_PAYLOAD_PORT..=MAX_PAYLOAD_PORT {
@@ -44,23 +48,23 @@ pub async fn serve_with_progress<R: AsyncRead + Unpin>(
     mut data: R,
     progress: impl FnMut(u64),
 ) -> Result<u64> {
-    let (tcp, _) = timeout(ACCEPT_TIMEOUT, listener.accept()).await??;
-    let mut stream = timeout(
-        IO_TIMEOUT,
-        TlsAcceptor::from(tls.server.clone()).accept(tcp),
-    )
-    .await??;
-    let got = stream
-        .get_ref()
-        .1
-        .peer_certificates()
-        .and_then(|c| c.first())
-        .map(|c| c.to_vec());
-    if got.as_deref() != Some(peer_cert) {
-        return Err(Error::Protocol(
-            "payload peer is not the paired device".into(),
-        ));
-    }
+    // Anything can reach the port first (a port scan, a stale retry, a peer that gave up on the
+    // handshake), so only the paired device ends the wait; others are closed and ignored.
+    let deadline = Instant::now() + ACCEPT_TIMEOUT;
+    let mut stream = loop {
+        let (tcp, from) = timeout_at(deadline, listener.accept()).await??;
+        let handshake = timeout_at(
+            deadline.min(Instant::now() + HANDSHAKE_TIMEOUT),
+            TlsAcceptor::from(tls.server.clone()).accept(tcp),
+        )
+        .await;
+        match handshake {
+            Ok(Ok(s)) if peer_is(s.get_ref().1.peer_certificates(), peer_cert) => break s,
+            Ok(Ok(_)) => debug!("payload connection from {from} is not the paired device"),
+            Ok(Err(e)) => debug!("payload connection from {from} failed: {e}"),
+            Err(_) => debug!("payload connection from {from} timed out"),
+        }
+    };
     let n = copy_with_idle_timeout(&mut data, &mut stream, None, progress).await?;
     stream.shutdown().await.ok();
     Ok(n)
@@ -91,13 +95,7 @@ pub async fn fetch_with_progress<W: AsyncWrite + Unpin>(
         TlsConnector::from(tls.client.clone()).connect(TlsContext::server_name(), tcp),
     )
     .await??;
-    let got = stream
-        .get_ref()
-        .1
-        .peer_certificates()
-        .and_then(|c| c.first())
-        .map(|c| c.to_vec());
-    if got.as_deref() != Some(peer_cert) {
+    if !peer_is(stream.get_ref().1.peer_certificates(), peer_cert) {
         return Err(Error::Protocol(
             "payload peer is not the paired device".into(),
         ));
@@ -113,6 +111,12 @@ pub async fn fetch_with_progress<W: AsyncWrite + Unpin>(
     }
     out.flush().await?;
     Ok(n)
+}
+
+fn peer_is(certs: Option<&[rustls::pki_types::CertificateDer<'_>]>, expected: &[u8]) -> bool {
+    certs
+        .and_then(|c| c.first())
+        .is_some_and(|c| c.as_ref() == expected)
 }
 
 /// Like `tokio::io::copy`, but a transfer that stalls for `IO_TIMEOUT` fails instead of hanging.
@@ -173,6 +177,37 @@ mod tests {
         server.await.map_err(|e| Error::Protocol(e.to_string()))??;
         assert_eq!(n as usize, data.len());
         assert_eq!(out, data);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn serve_waits_past_strangers_for_the_paired_peer() -> Result<()> {
+        let (ca, cb, stranger) = (
+            LocalCert::generate(&new_device_id())?,
+            LocalCert::generate(&new_device_id())?,
+            LocalCert::generate(&new_device_id())?,
+        );
+        let (ta, tb, ts) = (
+            TlsContext::new(&ca)?,
+            TlsContext::new(&cb)?,
+            TlsContext::new(&stranger)?,
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let cb_der = cb.cert_der.clone();
+        let server =
+            tokio::spawn(async move { serve(listener, &ta, &cb_der, &b"hello"[..]).await });
+        // A port scan, then another device with its own certificate: neither may end the wait.
+        drop(TcpStream::connect(addr).await?);
+        let mut junk = Vec::new();
+        assert!(fetch(addr, &ts, &ca.cert_der, 5, &mut junk).await.is_err());
+        let mut out = Vec::new();
+        fetch(addr, &tb, &ca.cert_der, 5, &mut out).await?;
+        assert_eq!(
+            server.await.map_err(|e| Error::Protocol(e.to_string()))??,
+            5
+        );
+        assert_eq!(out, b"hello");
         Ok(())
     }
 }
