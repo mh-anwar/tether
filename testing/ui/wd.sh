@@ -12,7 +12,7 @@ DISPLAY_NUM=${WD_DISPLAY:-:59}
 PORT=${WD_PORT:-14444}
 TEST=${1:-$ROOT/testing/ui/test_window.py}
 export TOKIO_WORKER_THREADS=2 LP_NUM_THREADS=2 WEBKIT_DISABLE_COMPOSITING_MODE=1
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_RUNTIME_DIR=$W/run DISPLAY=$DISPLAY_NUM
+export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run DISPLAY=$DISPLAY_NUM
 mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 [ -f "$W/cfg/tether/config.json" ] || echo "{\"device_name\":\"Workstation\",\"mirror_notifications\":false,\"downloads_dir\":\"$W/dl\"}" > "$W/cfg/tether/config.json"
 
