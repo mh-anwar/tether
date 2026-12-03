@@ -65,6 +65,49 @@ Real phone: `tether status`, then phone Wi-Fi off, `tether status` says away and
 phone isn't connected…" with exit 1; `tether log` file has start lines and no message text;
 `tether -d <first letters of the phone's name> ring`.
 
+### Window and tray polish (nothing visible checked yet)
+
+Commits `224c70e` (one dialog helper), `1c9a0d1` (copy and accessibility), `02dad45` (RTL, long names,
+files panel heading, new WebDriver checks), `47d10df` (states that never ended, screen readers, service
+restart), `f26d0e0` (draft survives reconnect), `4b20ebb` (long toasts), `831bb93` (gotchas), `a6e54ea`
+(straight apostrophes), `eb1e794` (tray names, window call timeouts). Ran: `node --check ui/app.js`,
+`py_compile test_window.py`, `bash -n wd.sh`, `cargo check -p tether-app`, unit test
+`labels_are_one_short_plain_line`.
+
+What changed, each to test:
+- Every dialog uses `openModal`/`closeModal`: Escape, click outside, Tab stays inside, focus returns to
+  the opener. Connect by address is a real form. Escape in a dialog no longer closes the notifications
+  column; window shortcuts are ignored while a file dialog is open. Check `dialog_keyboard`.
+- Forget phone has its own wording and a "Forget this phone" button (was the file-delete dialog). Check
+  `forget_phone_words`.
+- The files panel heading says Sent to / Received from / Files to and from your phone. Check
+  `files_panel_heading`.
+- Sending files and "Look for phones" show progress toasts, not success.
+- The notification reply box and the composer draft survive redraws and reconnects. Checks
+  `reply_box_survives_redraw`, `draft_survives_reconnect`.
+- No WebDriver checks yet for: "Loading conversations" giving up after 20 s with "Ask again"; Settings,
+  Calls showing an error with Try again when `call_status` fails; "reconnecting" while the service restarts
+  (fails only after 15 s).
+- Accessibility: nav buttons always named (unread counts in the name); only new incoming texts announced;
+  error toasts are alerts; photo tabs work with arrows, Home and End.
+- Phone text gets `dir="auto"`; long names wrap; toasts have a maximum width. Check
+  `hostile_text_stays_text` (also proves HTML in a text or notification is never parsed). Audit: no
+  `innerHTML` with phone data anywhere.
+- Tray `label()`: strips newlines and bidi overrides, cuts at 40 characters, falls back to Phone / Unknown
+  caller. `sniwatcher.py` now expects "out of reach" in the tooltip.
+- The window crate frees a timed-out call's slot; its errors say what happened.
+
+Run next session: `TETHER_UI_DIR=/tmp/tw-ui WD_DISPLAY=:71 WD_PORT=14871 testing/ui/wd.sh`, then
+`testing/ui/wd.sh testing/ui/test_calls.py` (dialogs changed under it), `tray_e2e.sh`, `tray_xembed.sh`.
+Screenshots, light and dark, actually looked at: the Send text or link and Connect by address dialogs,
+bubbles and dialogs at 8-10 px corners, focus rings, a pinned app, the 720 px icon-only nav, a long toast,
+and the "No texts have come" state (phone texts off, wait 20 s).
+Real phone: an Arabic or Hebrew text sits right to left; type a draft, phone Wi-Fi off 10 s, the draft
+is still there; drop a file and see a progress toast then "Sent to your phone"; a very long phone name in
+a Plasma or Waybar tray is one line ending in "…"; Orca reads only new texts.
+Open: the Contacts page has no loading or error state of its own; in narrow windows the unread count is
+only in the nav button's spoken name.
+
 ### Interop against real KDE Connect 26.08.2 (never run)
 
 - `c2f1803`, `28ca2dd`, `738924d`: `testing/kdeconnect-peer/interop.py` runs Tether and kdeconnectd in two
