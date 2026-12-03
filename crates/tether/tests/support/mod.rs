@@ -57,6 +57,8 @@ pub async fn start_daemon_with(mdns: bool, env: &[(&str, &std::ffi::OsStr)]) -> 
         .env("XDG_CONFIG_HOME", dir.join("cfg"))
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_RUNTIME_DIR", dir.join("run"))
+        // The daemon's log file, kept out of the real ~/.local/state.
+        .env("XDG_STATE_HOME", dir.join("state"))
         .env("TETHER_PORT", port.to_string())
         .env("TOKIO_WORKER_THREADS", "2")
         .envs(env.iter().copied())
