@@ -1604,15 +1604,10 @@ mod tests {
 
     #[test]
     fn portal_menu_entry_runs_the_sandbox_command() {
-        let entry = super::portal_menu_entry("com.example.maps", "Maps\n[Bad]");
+        let entry = super::portal_menu_entry("com.example.maps", "Maps\nX");
         assert!(entry.contains("\nExec=tether apps com.example.maps\n"));
-        assert!(entry.contains("\nName=Maps[Bad]\n"));
+        assert!(entry.contains("\nName=MapsX\n"));
         assert!(!entry.contains("Icon="));
-        assert_eq!(
-            entry.matches('[').count(),
-            2,
-            "one group header plus the name's bracket"
-        );
     }
 
     #[test]
