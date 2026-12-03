@@ -1,4 +1,14 @@
-# Handoff (live, 2026-11-26, branch `work/2026-11-26`)
+# Handoff (live, 2026-12-03, branch `t3/ultra-dec3`)
+
+## 2026-12-03 session (branch `t3/ultra-dec3`, on top of `work/2026-11-26`, not pushed)
+
+Parallel tracks, each checked against stand-ins only (no phone on this box): protocol core and
+reconnects (simulator edge tests), plugins audited against upstream KDE Connect, calls (fakes made closer
+to PipeWire), CLI and local API, window and tray polish, Flathub/apps/updates, interop against real KDE
+Connect 26.08 in Docker, and `docs/real-phone-checklist.md` (the owner's test script).
+Status per track: in progress (filled in as tracks land).
+
+# Earlier handoff (2026-11-26, branch `work/2026-11-26`)
 
 Read first: `AGENTS.md` (house rules), `QUEUE.md` (work queue), `docs/README.md` (knowledge base index).
 `main` = v1.1.0 plus #13/#14. This branch adds call features on top; draft PR #15 is open from it and
