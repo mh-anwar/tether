@@ -1,6 +1,6 @@
 //! Identity packets and device ids.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{packet::Packet, Error, Result};
@@ -17,16 +17,64 @@ pub const MAX_TCP_PORT: u16 = 1764;
 pub struct Identity {
     pub device_id: String,
     pub device_name: String,
-    #[serde(default = "default_type")]
+    #[serde(default = "default_type", deserialize_with = "lenient_string")]
     pub device_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_i64")]
     pub protocol_version: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_strings")]
     pub incoming_capabilities: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_strings")]
     pub outgoing_capabilities: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lenient_port",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tcp_port: Option<u16>,
+}
+
+// The optional fields are read the way kdeconnect-android DeviceInfo.kt does (`getInt`,
+// `getStringSet`), so one odd value from another implementation can't make the whole identity,
+// and with it the device, disappear.
+
+fn lenient_i64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<i64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .unwrap_or(0))
+}
+
+fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) => s,
+        _ => default_type(),
+    })
+}
+
+/// Strings kept, other scalars as their text, nulls dropped; anything but an array is empty.
+fn lenient_strings<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    let Value::Array(items) = Value::deserialize(d)? else {
+        return Ok(vec![]);
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|v| match v {
+            Value::Null => None,
+            Value::String(s) => Some(s),
+            other => Some(other.to_string()),
+        })
+        .collect())
+}
+
+/// A port that isn't a valid u16 is treated as absent; callers then refuse to dial it.
+fn lenient_port<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<u16>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_u64().and_then(|p| u16::try_from(p).ok()),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 fn default_type() -> String {
@@ -108,5 +156,34 @@ mod tests {
         };
         let back = Identity::from_packet(&id.to_packet()).ok();
         assert_eq!(back.map(|b| b.device_name), Some("Pixel work".into()));
+    }
+
+    #[test]
+    fn odd_optional_fields_do_not_lose_the_identity() {
+        let id = new_device_id();
+        let p = Packet::from_line(
+            format!(
+                r#"{{"id":1,"type":"kdeconnect.identity","body":{{"deviceId":"{id}","deviceName":"Phone","deviceType":7,"protocolVersion":"8","incomingCapabilities":["kdeconnect.ping",5,null,{{"a":1}}],"outgoingCapabilities":"kdeconnect.ping","tcpPort":70000}}}}"#
+            )
+            .as_bytes(),
+        );
+        let got = p.and_then(|p| Identity::from_packet(&p));
+        let got = match got {
+            Ok(g) => g,
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(got.protocol_version, 8);
+        assert_eq!(got.device_type, "phone");
+        assert_eq!(
+            got.incoming_capabilities,
+            vec!["kdeconnect.ping", "5", r#"{"a":1}"#]
+        );
+        assert!(got.outgoing_capabilities.is_empty());
+        assert_eq!(got.tcp_port, None);
+        // Still strict where it matters: the id.
+        let bad = Packet::from_line(
+            br#"{"id":1,"type":"kdeconnect.identity","body":{"deviceId":"../../etc/passwd_aaaaaaaaaaaaaaaaaaaaaa","deviceName":"x"}}"#,
+        );
+        assert!(bad.and_then(|p| Identity::from_packet(&p)).is_err());
     }
 }
