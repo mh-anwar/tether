@@ -438,7 +438,173 @@ If it fails, capture: a screenshot and a sentence on what felt wrong.
 
 ## Calls
 
-(written by the calls track)
+Calls go through the laptop over Bluetooth hands-free, handled by PipeWire (1.4 or newer). KDE Connect
+alone only reports calls. You need a second phone (or a friend) to call you and to be called. Have the
+laptop's speakers or a headset on so you can hear the call.
+
+**Calls capture set** (use it with A and C whenever a call step fails). Run these in a terminal on the
+laptop while the problem is showing (during the call if it's about a call):
+
+```sh
+tether call > ~/calls-status.txt
+tether status >> ~/calls-status.txt
+busctl --user tree org.pipewire.Telephony > ~/calls-tree.txt 2>&1
+busctl --user call org.pipewire.Telephony /org/pipewire/Telephony org.freedesktop.DBus.ObjectManager GetManagedObjects > ~/calls-objects.txt 2>&1
+for p in $(busctl --user tree --list org.pipewire.Telephony | grep -E '/ag[0-9]+$'); do busctl --user call org.pipewire.Telephony "$p" org.freedesktop.DBus.ObjectManager GetManagedObjects; done >> ~/calls-objects.txt 2>&1
+pipewire --version > ~/calls-pipewire.txt; wpctl status >> ~/calls-pipewire.txt 2>&1
+journalctl --user -u pipewire -u wireplumber --since "30 min ago" --no-pager > ~/calls-pipewire-log.txt
+bluetoothctl info > ~/calls-bluetooth.txt
+```
+
+For anything that changes over time (a call that doesn't show up, a button that does nothing), also
+record what PipeWire said on the bus while you repeat the step, then press Ctrl+C:
+
+```sh
+dbus-monitor --session "sender='org.pipewire.Telephony'" > ~/calls-monitor.txt
+```
+
+These files hold phone numbers. Share them only with whoever fixes the bug.
+
+### C1. Set up Bluetooth for calls
+
+1. In Tether, open Settings, Calls. Expected: "Calls through this computer" says "Not set up yet" with
+   "Show the steps" (or "Ready" if the phone is already connected for calls).
+2. Click "Show the steps" and note which steps it shows.
+3. On the laptop, open Bluetooth settings and pair the phone. On the phone, accept the pairing and allow
+   "Phone calls" (and Contacts if asked).
+4. On the phone, open Settings, Connections, Bluetooth, tap the gear next to the laptop, and check that
+   "Calls" is on.
+5. Back in Tether, Settings, Calls. Expected: "Ready" within 5 seconds, without restarting anything.
+6. In a terminal, run `tether call`. Expected: "No call right now."
+
+If it fails, capture: A, the calls capture set, and which steps Tether showed in step 2.
+
+### C2. Answer from the window
+
+1. From the second phone, call your phone. Expected: Tether shows the caller (name from your contacts,
+   or the number) with "Incoming call", "Answer", "Decline" and "Text"; a desktop pop-up "Incoming call"
+   shows too; KDE Connect's own plain "Incoming call" pop-up does not.
+2. Click "Answer" in the window. Expected: the phone stops ringing, the card shows a running timer and
+   "Sound on your phone" or "Sound on this computer".
+3. If it says "Sound on your phone", click "Use this computer". Expected: "Sound on this computer", and you
+   hear the caller on the laptop and they hear you through the laptop's microphone.
+4. Click "Hang up". Expected: both phones end the call; the card goes.
+
+If it fails, capture: A, C, the calls capture set (with `dbus-monitor` running during step 2).
+
+### C3. Decline, and decline with a text
+
+1. Call your phone again, click "Decline". Expected: the caller hears it end (or goes to voicemail); the
+   card and pop-up go.
+2. Call again, click "Text", then "On my way." Expected: the call is declined, Tether shows "Sending
+   your text to ...", and the second phone gets the text.
+3. Call again, click "Text" and type your own reply. Expected: same, with your words.
+
+If it fails, capture: A, C, the calls capture set.
+
+### C4. Dial and hang up
+
+1. Press Ctrl+K, type "Call a number", Enter, type the second phone's number with spaces or dashes (for
+   example `(555) 010-9999`), Enter. Expected: your phone dials it, the card shows "Calling" then the
+   timer once answered.
+2. Answer on the second phone, talk for a few seconds, then click "Hang up" in Tether.
+3. Repeat from a contact: open a conversation and use its Call button.
+4. Try a number with a leading `+` and country code. Expected: it dials.
+5. Type letters ("call me") as the number. Expected: Tether says "That isn't a phone number" and nothing
+   is dialled.
+
+If it fails, capture: A, C, the calls capture set.
+
+### C5. Mute
+
+1. During a call with the sound on the laptop, click "Mute". Expected: the button turns to "Unmute",
+   "Microphone off" shows, and the other person can no longer hear you.
+2. Click "Unmute". Expected: they hear you again.
+3. Click "Mute" again, then let the other side hang up. Expected: after the call, the laptop's
+   microphone is on again (check in the system's sound settings or `wpctl status`).
+4. Mute the microphone from the system's sound settings before a call, then take a call and hang up.
+   Expected: Tether shows "Microphone off" during the call, and the microphone stays muted afterwards.
+
+If it fails, capture: A, C, the calls capture set, and `wpctl get-volume @DEFAULT_AUDIO_SOURCE@` before
+and after.
+
+### C6. Keypad tones
+
+1. Call your own voicemail (or any number with a menu, like a bank's line) from Tether.
+2. When the menu speaks, click "Keypad" and press the keys it asks for (for example your PIN, then `#`).
+   Expected: the menu reacts to each key.
+3. Close the keypad, open it again and type the keys on the laptop's keyboard instead. Expected: same.
+4. Run `tether call keys 1` during the call. Expected: "Sent 1." and the menu reacts.
+
+If it fails, capture: A, C (keys are logged at debug level), the calls capture set, and which keys the
+menu missed.
+
+### C7. Second call: waiting and switching
+
+1. Start a call with the second phone and answer it.
+2. From a third phone (or ask a friend), call you. Expected: a "Call waiting" card and pop-up with
+   "Answer".
+3. Click "Answer". Expected: the first call shows "On hold", the new one is live.
+4. On the held call, click "Switch to this call". Expected: the calls swap; each caller only hears you when
+   theirs is the live one.
+5. Hang up one call, then the other.
+
+If it fails, capture: A, C, the calls capture set (with `dbus-monitor` running).
+
+### C8. Desktop pop-up buttons (GNOME and KDE)
+
+Do this on each desktop you have. Close the Tether window first.
+
+1. Call your phone. Expected: a pop-up "Incoming call" with "Answer", "Decline", "Text" (GNOME may show
+   only some buttons, the rest under the pop-up's arrow).
+2. Click "Answer" on the pop-up. Expected: the call is answered; the pop-up goes.
+3. Call again, click "Decline" on the pop-up. Expected: the call is declined.
+4. Call again, click "Text". Expected: the call is declined and Tether opens a new message to the caller.
+5. Call again and answer on the phone itself. Expected: the pop-up goes away on its own.
+6. Call again and let the caller hang up before you answer. Expected: the pop-up goes away, then a
+   "Missed call" pop-up shows (see C10).
+
+If it fails, capture: A, C, the desktop's name and version, and a photo of the pop-up.
+
+### C9. Tray and `tether call`
+
+1. Call your phone. Right-click the tray icon. Expected: "Answer <caller>" and "Decline" rows after
+   "Open Tether", and the tooltip's first line names the call.
+2. Click "Answer <caller>". Expected: answered; the rows become "Hang up on <caller>" and "Mute the
+   microphone".
+3. Click "Mute the microphone" (it gets a check), then "Hang up on <caller>".
+4. In a terminal, while a call rings: `tether call` (expected: `incoming: <caller>`), then
+   `tether call pickup` (answers), `tether call mute` ("Microphone off."), `tether call mute` again
+   ("Microphone on."), `tether call here` (sound to the laptop), `tether call pickup` (hangs up).
+5. `tether call <the second phone's number>`. Expected: "Calling ..." and the phone dials.
+6. While a call rings: `tether call decline`. Expected: declined.
+
+If it fails, capture: A, C, the calls capture set, and the command's exact output.
+
+### C10. Missed calls
+
+1. With Bluetooth calls "Ready", let a call ring out. Expected: a "Missed call" pop-up with "Call back" and
+   "Send a text".
+2. Click "Call back". Expected: the phone dials the caller.
+3. Miss another call, click "Send a text". Expected: Tether opens a new message to that number.
+4. Turn Bluetooth off on the laptop and miss a call. Expected: the pop-up has only "Send a text".
+
+If it fails, capture: A, C.
+
+### C11. Bluetooth or PipeWire going away
+
+1. During a call, turn off Bluetooth on the phone. Expected: the call card goes from Tether (the call
+   carries on on the phone), Settings, Calls says it's not ready, and if Tether had muted the microphone,
+   it's back on.
+2. Turn Bluetooth back on and let the phone reconnect. Expected: "Ready" again within a few seconds.
+3. Run `systemctl --user restart pipewire wireplumber`. Expected: "Ready" again within 10 seconds, and a
+   new call rings in Tether.
+4. During a call muted from Tether, quit Tether (tray, "Quit Tether"), open it again, and hang up.
+   Expected: the microphone comes back on after the call.
+5. If you have two phones that can pair over Bluetooth: connect both for calls and call the one that is
+   not paired with KDE Connect. Expected: the call still shows in Tether and can be answered.
+
+If it fails, capture: A, C, the calls capture set (before and after).
 
 ## Results
 
