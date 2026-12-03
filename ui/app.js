@@ -2594,7 +2594,7 @@ function declineWithText(c) {
     if (!body) return input.focus();
     closeDialog();
     callAction(c, 'call_hangup', 'Declining');
-    try { await api('sms_send', { device: state.deviceId, addresses: [c.number], body }); toast(`Text sent to ${callTitle(c)}`); }
+    try { await api('sms_send', { device: state.deviceId, addresses: [c.number], body }); toast(`Sending your text to ${callTitle(c)}`, 'progress', 4000); }
     catch (e) { toast(String(e), 'error'); }
   };
   const input = h('input', { type: 'text', placeholder: 'Write your own', 'aria-label': 'Your own reply', autocomplete: 'off' });
@@ -2674,8 +2674,8 @@ function callSetupDialog(then) {
     try { onCalls(await api('call_status')); } catch { /* daemon restarting */ }
     if (!calls.status?.blocker) { closeDialog(); if (then) then(); } else callSetupDialog(then);
   } }, 'Check again');
-  dialog('Calls from this computer',
-    h('h2', { text: 'Calls from this computer' }),
+  dialog('Calls through this computer',
+    h('h2', { text: 'Calls through this computer' }),
     h('p', { text: info.why }),
     h('ol', { class: 'steps' }, info.steps.map((t) => h('li', { text: t }))),
     s.phone && s.blocker === 'connect' ? h('p', { class: 'muted', text: `Your phone shows up in Bluetooth as ${s.phone}.` }) : null,

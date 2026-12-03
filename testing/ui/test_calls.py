@@ -88,7 +88,7 @@ try:
         wait.until(lambda _: d.execute_script("return calls.status && calls.status.blocker && calls.status.blocker !== 'service'"))
         c = d.execute_script("return state.contacts[0]")
         d.execute_script("dialNumber(arguments[0].number, arguments[0].name)", c)
-        text_shown("Calls from this computer")
+        text_shown("Calls through this computer")
         d.save_screenshot(str(SHOTS / "call-setup.png"))
         assert d.find_elements(By.CSS_SELECTOR, ".call-dialog ol.steps li")
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
@@ -101,7 +101,7 @@ try:
         wait.until(EC.element_to_be_clickable((By.XPATH, "//*[@role='tab' and normalize-space(.)='Calls']"))).click()
         text_shown("Not set up yet")
         wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space(.)='Show the steps']"))).click()
-        text_shown("Calls from this computer")
+        text_shown("Calls through this computer")
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".call-dialog"))
     check("Settings, Calls explains what's missing", settings_not_ready)
@@ -190,8 +190,8 @@ try:
         wait.until(EC.element_to_be_clickable((By.XPATH, "//*[@aria-label='Quick replies']//button[normalize-space(.)='On my way.']"))).click()
         heard("called Hangup")
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
-        # The phone took the text to send.
-        text_shown("Text sent to")
+        # Handed to the phone to send: progress, not a success check.
+        text_shown("Sending your text to")
     check("ringing call: decline with a text", decline_with_text)
 
     def far_end_hangs_up():
@@ -222,6 +222,19 @@ try:
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
     check("call waiting: answer holds the first, switch back", call_waiting)
 
+    def link_drops():
+        # The phone's Bluetooth drops mid-call: the banner clears and Settings says it isn't ready.
+        tell("ring +15550123")
+        banner_button("Answer").click()
+        heard("called Answer")
+        text_shown("Sound on")
+        tell("drop_link")
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
+        wait.until(lambda _: d.execute_script("return calls.status && calls.status.blocker !== null"))
+        tell("gateway")
+        wait.until(lambda _: d.execute_script("return calls.status && calls.status.blocker === null"))
+    check("the phone's Bluetooth dropping mid-call clears the banner", link_drops)
+
     def missed_call_text():
         # "Send a text" on a missed-call pop-up opens a new message to that number.
         d.execute_script("onEvent({event: 'compose', number: '+15550789', name: ''})")
@@ -243,4 +256,4 @@ finally:
 if failures:
     print(f"{len(failures)} failed: {', '.join(failures)}")
     sys.exit(1)
-print("PASSED: calls setup, settings, answer, sound here, mute, keypad, hang up, decline, dial, far-end hang up, call waiting, missed-call text, decline with a text")
+print("PASSED: calls setup, settings, answer, sound here, mute, keypad, hang up, decline, dial, far-end hang up, call waiting, link dropped, missed-call text, decline with a text")
