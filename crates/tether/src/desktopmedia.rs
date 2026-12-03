@@ -22,8 +22,29 @@ fn boolean(p: &Props, k: &str) -> bool {
         .and_then(|v| bool::try_from(v).ok())
         .unwrap_or(false)
 }
+/// Players disagree on integer types (`mpris:length` is `x` in the spec, but some send `t`, `i`,
+/// `u` or even a double), so take any number.
+fn number(p: &Props, k: &str) -> Option<i64> {
+    let v = p.get(k)?;
+    i64::try_from(v)
+        .ok()
+        .or_else(|| {
+            u64::try_from(v)
+                .ok()
+                .map(|n| i64::try_from(n).unwrap_or(i64::MAX))
+        })
+        .or_else(|| i32::try_from(v).ok().map(i64::from))
+        .or_else(|| u32::try_from(v).ok().map(i64::from))
+        .or_else(|| {
+            f64::try_from(v)
+                .ok()
+                .filter(|f| f.is_finite())
+                .map(|f| f as i64)
+        })
+}
+
 fn integer(p: &Props, k: &str) -> i64 {
-    p.get(k).and_then(|v| i64::try_from(v).ok()).unwrap_or(0)
+    number(p, k).unwrap_or(0)
 }
 async fn proxy<'a>(c: &'a Connection, bus: &'a str) -> zbus::Result<Proxy<'a>> {
     Proxy::new(c, bus, PATH, PLAYER).await
@@ -40,18 +61,22 @@ fn packet(name: &str, p: &Props) -> Packet {
         .and_then(|v| v.try_clone().ok())
         .and_then(|v| Props::try_from(v).ok())
         .unwrap_or_default();
+    // The spec says a list; some players send one string.
     let artists = meta
         .get("xesam:artist")
         .and_then(|v| v.try_clone().ok())
         .and_then(|v| Vec::<String>::try_from(v).ok())
-        .unwrap_or_default()
-        .join(", ");
+        .map(|a| a.join(", "))
+        .unwrap_or_else(|| text(&meta, "xesam:artist"));
+    // -1 = unknown, as kdeconnect-kde mpriscontrolplugin.cpp sends; Android only offers seeking
+    // when length >= 0 (MprisPlugin.kt `isSeekAllowed`).
+    let length = number(&meta, "mpris:length").map_or(-1, |l| l / 1000);
     let volume = p
         .get("Volume")
         .and_then(|v| f64::try_from(v).ok())
         .unwrap_or(1.0);
     let mut body = json!({"player": name, "title": text(&meta,"xesam:title"), "artist": artists,
-        "album": text(&meta,"xesam:album"), "albumArtUrl": text(&meta,"mpris:artUrl"), "length": integer(&meta,"mpris:length") / 1000,
+        "album": text(&meta,"xesam:album"), "albumArtUrl": text(&meta,"mpris:artUrl"), "length": length,
         "pos": integer(p,"Position") / 1000, "isPlaying": text(p,"PlaybackStatus") == "Playing", "volume": (volume * 100.0).round() as i64,
         "loopStatus": text(p,"LoopStatus"), "shuffle": boolean(p,"Shuffle")});
     for (wire, prop) in [
@@ -292,6 +317,7 @@ mod tests {
         ]);
         let packet = packet("Test", &p);
         assert_eq!(packet.i64("pos"), Some(1234));
+        assert_eq!(packet.i64("length"), Some(-1), "unknown length");
         assert_eq!(packet.i64("volume"), Some(42));
         assert_eq!(packet.bool("canSeek"), Some(true));
         assert_eq!(
@@ -317,6 +343,23 @@ mod tests {
         assert_eq!(packet.str("loopStatus"), Some("Track"));
         assert_eq!(packet.bool("shuffle"), Some(true));
         assert_eq!(packet.str("player"), Some("Test"));
+    }
+    #[test]
+    fn odd_metadata_types_still_read() {
+        let meta: Props = HashMap::from([
+            ("mpris:length".into(), OwnedVariant::from(200_000_000u64)),
+            (
+                "xesam:artist".into(),
+                OwnedVariant::try_from(zbus::Variant::from("Solo")).unwrap(),
+            ),
+        ]);
+        let p = HashMap::from([(
+            "Metadata".into(),
+            OwnedVariant::try_from(zbus::Variant::from(meta)).unwrap(),
+        )]);
+        let packet = packet("Test", &p);
+        assert_eq!(packet.i64("length"), Some(200_000));
+        assert_eq!(packet.str("artist"), Some("Solo"));
     }
     #[test]
     fn call_states_pause_by_setting() {
