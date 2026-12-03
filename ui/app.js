@@ -7,7 +7,7 @@ function reportError(msg) {
   if (!el) return;
   const t = document.createElement('div');
   t.className = 'toast error';
-  t.textContent = `Something went wrong: ${msg}`;
+  t.textContent = `Tether ran into a problem: ${msg}`;
   el.append(t);
   setTimeout(() => t.remove(), 8000);
 }
@@ -425,6 +425,11 @@ function phoneFacts(d) {
   return [b && `Battery ${b.charge}%${b.charging ? ', charging' : ''}${lowBattery() ? ', low' : ''}`, signal && `${signal.network_type} signal`].filter(Boolean).join(' · ');
 }
 
+function navButton(view, label, glyph, count = '') {
+  return h('button', { 'aria-current': state.view === view ? 'page' : null, 'aria-label': count ? `${label}, ${count}` : label, title: label, onclick: () => showView(view) },
+    icon(glyph), h('span', { class: 'label', text: label }), count ? h('span', { class: 'count label', text: count.split(' ')[0] }) : null);
+}
+
 function renderRail() {
   const d = device();
   const rail = $('.rail');
@@ -456,16 +461,19 @@ function renderRail() {
       h('b', { text: 'Your phone is finding this computer' }),
       h('button', { class: 'btn primary small', onclick: () => api('computer_ring_stop').catch((e) => toast(String(e), 'error')) }, 'Stop')) : null,
     mediaCard(),
-    h('nav', { class: 'nav' },
-      h('button', { 'aria-current': state.view === 'messages' ? 'page' : null, onclick: () => showView('messages') }, icon('message'), h('span', { class: 'label', text: 'Messages' }),
-        unread ? h('span', { class: 'count label', text: String(unread), 'aria-label': `${unread} unread` }) : null),
-      h('button', { 'aria-current': state.view === 'apps' ? 'page' : null, onclick: () => showView('apps') }, icon('apps'), h('span', { class: 'label', text: 'Apps' })),
-      h('button', { 'aria-current': state.view === 'photos' ? 'page' : null, onclick: () => showView('photos') }, icon('image'), h('span', { class: 'label', text: 'Photos' })),
-      ...[['files', 'Files', 'folder'], ['contacts', 'Contacts', 'user'], ['keyboard', 'Keyboard', 'keyboard'], ['devices', 'Devices', 'phone']].map(([view, label, glyph]) =>
-        h('button', { title: label, 'aria-label': label, 'aria-current': state.view === view ? 'page' : null, onclick: () => showView(view) }, icon(glyph), h('span', { class: 'label', text: label }))),
-      h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
+    // Every button has its name as a label too: narrow windows hide the words and show only icons.
+    h('nav', { class: 'nav', 'aria-label': 'Pages' },
+      navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
+      navButton('apps', 'Apps', 'apps'),
+      navButton('photos', 'Photos', 'image'),
+      navButton('files', 'Files', 'folder'),
+      navButton('contacts', 'Contacts', 'user'),
+      navButton('keyboard', 'Keyboard', 'keyboard'),
+      navButton('devices', 'Devices', 'phone'),
+      h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), 'aria-label': notes ? `Notifications, ${notes}` : 'Notifications',
+        title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
         notes ? h('span', { class: 'count label', text: String(notes) }) : null),
-      h('button', { 'aria-current': state.view === 'settings' ? 'page' : null, onclick: () => showView('settings') }, icon('settings'), h('span', { class: 'label', text: 'Settings' }))),
+      navButton('settings', 'Settings', 'settings')),
     h('div', { class: 'spacer' }),
     updateCard(),
     h('div', { class: 'hint' }, icon('upload', 'sm'), 'Drop files anywhere to send'),
@@ -552,7 +560,7 @@ function renderList() {
     const nodes = shown.map((m) => {
       const title = threadTitle(m.addresses);
       const unread = isUnread(m);
-      const preview = (m.type === 2 ? 'You: ' : '') + (m.body || (m.attachments?.length ? 'Picture' : ''));
+      const preview = (m.type === 2 ? 'You: ' : '') + (m.body || attachmentWord(m.attachments));
       const selected = state.selected === m.thread_id;
       const time = shortTime(m.date);
       // Rows that look the same as last time are reused, so one new text builds one row, not all.
@@ -585,7 +593,7 @@ function threadRow(m, title, preview, time, unread, selected) {
   },
   avatar(title, m.addresses.length > 1),
   h('div', { style: 'min-width:0' }, h('div', { class: 'who', text: title }), h('div', { class: 'preview', text: preview })),
-  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot', 'aria-label': 'Unread' }) : null));
+  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot' }, h('span', { class: 'sr-only', text: 'Unread' })) : null));
 }
 
 function listKeys(e) {
@@ -764,7 +772,7 @@ function renderNew(head, box) {
           if (matches[0] && q) addRecipient(matches[0].number);
           else if (digits(v).length >= 3) addRecipient(v);
         } })),
-    state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove' }, nameFor(n), icon('x', 'sm')))) : null,
+    state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove', 'aria-label': `Remove ${nameFor(n)}` }, h('span', { dir: 'auto', text: nameFor(n) }), icon('x', 'sm')))) : null,
     !state.contacts.length ? h('p', { class: 'hint', text: 'Contacts load from your phone once it is connected. You can type a number meanwhile.' }) : null,
     ...matches.map((c) => h('button', { class: 'thread-item', onclick: () => addRecipient(c.number) },
       avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
@@ -839,6 +847,15 @@ setInterval(() => {
 }, 1000);
 
 // ---------- picture messages ----------
+/** What a text with only attachments says in the conversation list. */
+function attachmentWord(list) {
+  if (!list?.length) return '';
+  const kinds = new Set(list.map((a) => ((a.mime_type || '').split('/')[0])));
+  const word = kinds.size === 1 && kinds.has('image') ? 'Picture' : kinds.size === 1 && kinds.has('video') ? 'Video' : 'Attachment';
+  return list.length === 1 ? word : `${list.length} ${word === 'Picture' ? 'pictures' : word === 'Video' ? 'videos' : 'attachments'}`;
+}
+/** "Saved to Downloads/x.jpg": the folder and name, not the whole path. */
+const savedTo = (path) => `Saved to ${String(path).split('/').slice(-2).join('/')}`;
 const waitingAttachments = new Map(); // unique_identifier -> resolve(path)
 
 function isVisual(a) { return /^(image|video)\//.test(a.mime_type || ''); }
@@ -909,9 +926,10 @@ function takePhoto() {
 
 function openAttachment(a) {
   const save = h('button', { class: 'btn', onclick: async () => {
-    try { const r = await api('sms_attachment_save', { device: state.deviceId, unique_identifier: a.unique_identifier }); toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`); } catch (e) { toast(String(e), 'error'); }
+    try { const r = await api('sms_attachment_save', { device: state.deviceId, unique_identifier: a.unique_identifier }); toast(savedTo(r.path)); } catch (e) { toast(String(e), 'error'); }
   } }, icon('download', 'sm'), 'Save to Downloads');
-  openViewer('Picture message', [save], async () => {
+  const kind = (a.mime_type || '').startsWith('video/') ? 'Video' : (a.mime_type || '').startsWith('image/') ? 'Picture' : 'Attachment';
+  openViewer(`${kind} from the conversation`, [save], async () => {
     const src = T.core.convertFileSrc(await fetchAttachment(a));
     const kind = a.mime_type || '';
     return kind.startsWith('video/') ? h('video', { src, controls: true, autoplay: true })
@@ -1049,7 +1067,7 @@ function settingsPanel(s, d, flatpak) {
     case 'calls': return [
       callsReadiness(),
       group('During phone calls', 'What happens to music and videos playing on this computer.',
-        h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Desktop players' }), h('small', { text: 'Players you were listening to.' })),
+        h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Players on this computer' }), h('small', { text: 'Music and videos you were playing.' })),
           h('select', { id: 'pause-media', 'aria-label': 'Pause media during calls', onchange: (e) => saveSettings({ pause_media: e.target.value }) },
             [['ringing', 'Pause when the phone rings'], ['talking', 'Pause when the call is answered'], ['off', 'Keep playing']].map(([value, label]) => h('option', { value, selected: s.pause_media === value }, label)))),
         settingSwitch('mute_media', 'Mute instead of pausing', 'Restores each playing player’s volume when the call ends.'))];
@@ -1235,7 +1253,7 @@ function openPhoto(path) {
     try { done(await api(method, { device: state.deviceId, path })); } catch (err) { toast(String(err), 'error'); } finally { btn.disabled = false; }
   };
   const copyBtn = h('button', { class: 'btn', onclick: act('photo_copy', () => toast('Picture copied')) }, icon('copy', 'sm'), 'Copy');
-  const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`)) }, icon('download', 'sm'), 'Save to Downloads');
+  const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(savedTo(r.path))) }, icon('download', 'sm'), 'Save to Downloads');
   openViewer(photoName(path), [copyBtn, save], async () => {
     const r = await api('photo_get', { device: state.deviceId, path });
     return h('img', { src: T.core.convertFileSrc(r.path), alt: photoName(path) });
@@ -1259,7 +1277,7 @@ function renderBanners() {
     portBanner(),
     d && !d.connected ? h('div', { class: 'banner warn' }, icon('wifi', 'sm'),
       `${d.name} is out of reach. Tether keeps trying; check the phone is on the same Wi-Fi.`,
-      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for your phone', true) }, icon('refresh', 'sm'), 'Look now')) : null,
+      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for your phone', true, 'progress') }, icon('refresh', 'sm'), 'Look now')) : null,
     ...asking.map((x) => h('div', { class: 'banner' }, icon('phone', 'sm'),
       h('span', {}, `${x.name} wants to pair. Code `, h('b', { text: x.verification_key || '' })),
       h('button', { class: 'btn primary', onclick: () => pairAction('accept', x.id) }, 'Accept'),
@@ -1547,7 +1565,7 @@ function appTile(a) {
     h('button', { class: 'app-tile', 'data-key': `app-${a.package}`, title: a.package, disabled: !!apps.opening && !opening, onclick: () => openApp(a) },
       opening ? h('div', { class: 'avatar' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' })) : appIcon(a),
       h('span', { class: 'name', text: opening ? 'Opening' : a.name }),
-      isOpen && !opening ? h('span', { class: 'open-mark', text: 'Open' }) : null),
+      isOpen && !opening ? h('span', { class: 'open-mark', text: 'Open now' }) : null),
     // The Flatpak can't write menu entries the desktop sees (see flatpak.rs).
     state.me?.flatpak ? null : h('button', { class: `pin ${inMenu ? 'on' : ''}`, 'data-key': `pin-${a.package}`,
       title: inMenu ? `Remove ${a.name} from this computer's app menu` : `Add ${a.name} to this computer's app menu`,
@@ -1641,7 +1659,7 @@ function renderFeed() {
         h('div', { class: 'row' }, h('span', { class: 'digits', text: code.code }),
           h('button', { class: 'btn primary', onclick: () => copy(code.code, 'Code copied') }, icon('copy', 'sm'), 'Copy'))) : null,
       receivedPanel(),
-      notes.length ? notes.map(noteCard) : h('div', { class: 'empty' }, icon('bell'), h('p', { text: 'No notifications on your phone.' }))),
+      notes.length ? notes.map(noteCard) : h('div', { class: 'empty' }, icon('bell'), h('p', { text: device()?.connected ? 'No notifications on your phone.' : 'Notifications show here when your phone is in reach.' }))),
   ]);
 }
 
@@ -1726,7 +1744,7 @@ function noteCard(n) {
     h('div', { class: 'app-row' }, appBadge(n), h('span', { text: n.app }), h('time', { text: ago(n.time) })),
     n.title ? h('div', { class: 't', text: n.title }) : null,
     n.text ? h('div', { class: 'b', text: n.text }) : null);
-  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': 'Dismiss', title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
+  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': `Dismiss ${n.app}${n.title ? `: ${n.title}` : ''}`, title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
   const acts = [];
   if (n.reply_id) acts.push(h('button', { class: 'btn', 'data-key': `${replyKey(n)}-open`, 'aria-expanded': String(replies.has(n.id)), onclick: () => (replies.has(n.id) ? closeReply(n) : openReply(n)) }, icon('reply', 'sm'), 'Reply'));
   const code = findCode(`${n.title} ${n.text}`);
@@ -1792,7 +1810,7 @@ async function screenshot(btn, mode) {
       toast('Screenshot copied');
     } else {
       const r = await api('screenshot_save', { device: state.deviceId });
-      toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`);
+      toast(savedTo(r.path));
     }
   } catch (e) { toast(String(e), 'error'); } finally { busy.remove(); btn.disabled = false; }
 }
@@ -1818,7 +1836,7 @@ function renderPairPage(app) {
       h('li', {}, 'Pick your phone below, or choose ', h('b', { text: state.me ? state.me.deviceName : 'this computer' }), ' in the app.')),
     near.length ? near.map(pairRow) : h('div', { class: 'searching' }, h('div', { class: 'spinner' }), 'Looking for phones on this network'),
     h('div', { class: 'card-actions' },
-      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for phones', true) }, icon('refresh', 'sm'), 'Look again'),
+      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for phones', true, 'progress') }, icon('refresh', 'sm'), 'Look again'),
       h('button', { class: 'btn ghost', onclick: connectByAddress }, 'Phone not showing up?')),
   ));
 }
@@ -1860,8 +1878,9 @@ function connectByAddress() {
 }
 
 // ---------- actions ----------
-async function quick(method, done, global = false) {
-  try { await api(method, global ? {} : { device: state.deviceId }); toast(done); } catch (e) { toast(String(e), 'error'); }
+/** `kind` 'progress' for requests that only start something (looking for phones). */
+async function quick(method, done, global = false, kind = '') {
+  try { await api(method, global ? {} : { device: state.deviceId }); toast(done, kind, kind === 'progress' ? 4000 : undefined); } catch (e) { toast(String(e), 'error'); }
 }
 const ringPhone = () => quick('ring', 'Ringing your phone');
 
@@ -1928,8 +1947,8 @@ function commands() {
     live && { label: 'Ping my phone', icon: 'bolt', run: () => quick('ping', 'Ping sent') },
     live && player && { label: player.is_playing ? `Pause ${player.title}` : `Play ${player.title}`, sub: player.name, icon: player.is_playing ? 'pause' : 'play', run: () => mediaAction(player, 'PlayPause') },
     live && player && player.can_go_next && { label: 'Next song', sub: player.name, icon: 'next', run: () => mediaAction(player, 'Next') },
-    state.call && { label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
-    { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true) },
+    state.call?.state === 'ringing' && { label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
+    { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true, 'progress') },
     { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: toggleFeed },
     { label: 'Check for updates', icon: 'download', run: checkForUpdates },
     recentCode() && { label: `Copy code ${recentCode().code}`, sub: recentCode().from, icon: 'key', run: () => copy(recentCode().code, 'Code copied') },
@@ -1939,8 +1958,8 @@ function commands() {
   cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos') });
   // After the everyday commands: the palette shows nine before anything is typed.
   if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto });
-  for (const [view, label] of [['files', 'Browse phone files'], ['contacts', 'Show contacts'], ['keyboard', 'Keyboard'], ['devices', 'Manage phones']])
-    cmds.push({ label, icon: view === 'keyboard' ? 'key' : 'phone', run: () => showView(view) });
+  for (const [view, label, glyph] of [['files', 'Browse phone files', 'folder'], ['contacts', 'Show contacts', 'user'], ['keyboard', 'Type on the phone', 'keyboard'], ['devices', 'Show devices', 'phone']])
+    cmds.push({ label, icon: glyph, run: () => showView(view) });
   cmds.push({ label: 'Settings', icon: 'settings', run: () => showView('settings') });
   cmds.push({ label: 'Quit Tether', sub: 'Stops it until you open it again', icon: 'x', run: quitTether });
   const quietCmd = quietCommand(); if (quietCmd) cmds.push(quietCmd);
@@ -2037,7 +2056,8 @@ async function pickAndSendFiles() {
 
 async function sendFiles(paths, d) {
   if (!paths.length) return;
-  try { await api('share_files', { device: d.id, paths }); toast(`${paths.length} ${paths.length === 1 ? 'file sent' : 'files sent'} to ${d.name}`); }
+  // Only started: the Received from your phone panel shows each file's progress and when it is done.
+  try { await api('share_files', { device: d.id, paths }); toast(`Sending ${paths.length === 1 ? 'a file' : `${paths.length} files`} to ${d.name}`, 'progress', 4000); }
   catch (e) { toast(`Files didn't send: ${e}`, 'error'); }
 }
 
@@ -2172,7 +2192,8 @@ async function loadFiles(path = '') {
   finally { if (generation === files.generation) { files.loading = false; renderTools(); } }
 }
 // Native dialogs contain focus and Escape; return focus to the opener on close.
-function askFile(title, initial, run, destructive = false) {
+// `destructive`: { text, action } for a confirmation without a name field.
+function askFile(title, initial, run, destructive = null) {
   const previous = document.activeElement;
   const input = destructive ? null : h('input', { value: initial, 'aria-label': title, required: true });
   const dialog = h('dialog', { class: 'file-dialog', 'aria-label': title },
@@ -2182,9 +2203,9 @@ function askFile(title, initial, run, destructive = false) {
       if (input && (!value || value.includes('/') || value === '.' || value === '..')) { input.setCustomValidity('Use a name without slashes.'); input.reportValidity(); return; }
       dialog.close(); try { await run(value); } catch (err) { toast(String(err), 'error'); }
     } }, h('h2', { text: title }), input,
-    destructive ? h('p', { text: 'This removes it from your phone. Folders must be empty.' }) : null,
+    destructive ? h('p', { text: destructive.text }) : null,
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { class: destructive ? 'btn danger' : 'btn primary', type: 'submit' }, destructive ? 'Delete' : 'Save'))));
+      h('button', { class: destructive ? 'btn danger' : 'btn primary', type: 'submit' }, destructive ? destructive.action : 'Save'))));
   dialog.addEventListener('close', () => { dialog.remove(); if (previous?.isConnected) previous.focus(); });
   input?.addEventListener('input', () => input.setCustomValidity(''));
   document.body.append(dialog); dialog.showModal(); (input || $('button', dialog)).focus(); input?.select();
@@ -2193,7 +2214,7 @@ async function fileAction(action, entry, target) {
   const busy = toast(action === 'save' ? 'Saving to Downloads' : 'Working on your phone', 'progress', 90000);
   try {
     const r = await api('file_operation', { device: state.deviceId, action, path: entry.path, directory: entry.directory, target });
-    if (action === 'save') toast(`Saved to ${r.path}`);
+    if (action === 'save') toast(savedTo(r.path));
     else if (action !== 'open') await loadFiles(files.path);
   } catch (e) { toast(String(e), 'error'); } finally { busy.remove(); }
 }
@@ -2249,14 +2270,14 @@ function phoneChecklist(d) {
   const summary = [working.length && `${working.length} working`, waiting.length && `${waiting.length} to set up`].filter(Boolean).join(' · ');
   return h('section', { class: 'phone-readiness', 'aria-label': 'On your phone' },
     h('div', { class: 'readiness-head' }, h('h2', { text: 'Phone features' }), summary ? h('span', { class: 'readiness-summary', text: summary }) : null),
-    !d.connected ? h('p', { class: 'sub', text: 'Your phone is offline, so this shows what it had last time.' }) : null,
+    !d.connected ? h('p', { class: 'sub', text: 'Your phone is out of reach, so this shows what it had last time.' }) : null,
     working.length ? h('ul', { class: 'feature-chips', 'aria-label': 'Working' }, working.map((f) => h('li', {}, icon('check', 'sm'), f.label))) : null,
     waiting.length ? h('div', { class: 'fix-list' },
       h('p', { class: 'sub', text: waiting.length === 1 ? 'One feature has sent nothing yet. Its switch may be off in KDE Connect on the phone.' : `${waiting.length} features have sent nothing yet. Their switches may be off in KDE Connect on the phone.` }),
       waiting.map(fix)) : null,
     missing.length ? h('p', { class: 'sub', text: `Not in this version of KDE Connect on the phone: ${missing.map((f) => f.label).join(', ')}.` }) : null,
     h('details', { class: 'all-features' },
-      h('summary', {}, icon('chevron', 'sm chev'), `Show all ${items.length} features and their switches`),
+      h('summary', {}, icon('chevron', 'sm chev'), items.length === 1 ? 'Show the feature and its switch' : `Show all ${items.length} features and their switches`),
       h('ul', { class: 'readiness-list' }, items.map((f) => h('li', { 'data-feature': f.id, 'data-status': f.status, 'data-ready': String(f.status === 'working') },
         h('div', { class: 'row' }, icon(f.status === 'working' ? 'check' : f.status === 'unknown' ? 'dot' : 'alert', 'sm'), h('b', { text: f.label }),
           STATUS_TEXT[f.status] ? h('span', { class: 'readiness-status', text: STATUS_TEXT[f.status] }) : null),
@@ -2287,14 +2308,14 @@ function renderTools() {
     swap(page, () => [toolHead('Keyboard', 'Type into the text field selected on your phone.'),
       h('div', { class: 'tools-body keyboard-body' }, readinessHint('keyboard'),
         h('p', { class: 'banner', text: state.keyboardActive ? 'Your phone is ready. Select a text field on it, then type below.' : 'Pick KDE Connect Remote Keyboard as the keyboard on your phone.' }),
-        !state.keyboardActive ? h('ol', { class: 'steps' }, h('li', { text: 'On the phone, open KDE Connect → this computer → Plugin settings → Remote keyboard and enable it.' }), h('li', { text: 'In Android keyboard settings, enable KDE Connect Remote Keyboard. Open a text field and pick it from the keyboard switcher.' })) : null,
+        !state.keyboardActive ? h('ol', { class: 'steps' }, h('li', { text: `On the phone, open KDE Connect > ${state.me?.deviceName || 'this computer'} > Plugin settings and turn on Remote keyboard.` }), h('li', { text: 'In Android keyboard settings, turn on KDE Connect Remote Keyboard. Open a text field and pick it from the keyboard switcher.' })) : null,
         h('label', { for: 'keyboard-box', text: 'Type here to send keys' }),
-        h('textarea', { id: 'keyboard-box', 'data-key': 'keyboard-box', placeholder: 'Click here and type', spellcheck: 'false', 'aria-describedby': 'keyboard-status',
+        h('textarea', { id: 'keyboard-box', 'data-key': 'keyboard-box', placeholder: 'Type here', spellcheck: 'false', 'aria-describedby': 'keyboard-status',
           onkeydown: keyboardKey,
           oninput: (e) => { if (!e.isComposing && e.target.value) { sendKey({ key: e.target.value }); e.target.value = ''; } },
           oncompositionend: (e) => { if (e.data) sendKey({ key: e.data }); e.target.value = ''; },
           onpaste: (e) => { e.preventDefault(); const text = e.clipboardData.getData('text'); if (text) sendKey({ key: text }); } }),
-        h('p', { id: 'keyboard-status', role: 'status', text: device()?.connected ? 'Keys are sent only while this box has focus. Tab leaves the box.' : 'Your phone is offline.' }),
+        h('p', { id: 'keyboard-status', role: 'status', text: device()?.connected ? 'Keys are sent only while this box has focus. Tab leaves the box.' : 'Your phone is out of reach.' }),
         h('div', { class: 'row' }, toolButton('Send Tab', () => sendKey({ specialKey: 2 })), toolButton('Send Enter', () => sendKey({ specialKey: 12 })), toolButton('Send Escape', () => sendKey({ specialKey: 14 }))))]);
   } else {
     swap(page, () => [toolHead('Devices', 'Pair, switch or forget a phone.', toolButton('Connect by address', connectByAddress)),
@@ -2303,11 +2324,12 @@ function renderTools() {
           h('div', { class: 'device-title' }, icon('phone'),
             h('div', {}, h('h2', { text: d.name }),
               h('p', {}, h('span', { class: `dot ${d.connected ? 'on' : 'wait'}` }),
-                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Offline · Tether keeps reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
+                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
           h('div', { class: 'row' }, d.id === state.deviceId ? null : toolButton('Use this phone', () => switchDevice(d.id)),
-            toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id), true)))),
+            toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id),
+              { text: 'Its texts and notifications leave this computer, and you pair again to bring it back.', action: 'Forget this phone' })))),
         phoneChecklist(d)) : pairRow(d)),
-      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true)))]);
+      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true, 'progress')))]);
   }
 }
 function renderFiles(page) {
@@ -2328,14 +2350,15 @@ function renderFiles(page) {
         toolButton(files.reverse ? 'Descending' : 'Ascending', () => { files.reverse = !files.reverse; renderTools(); })),
       files.loading ? h('div', { class: 'empty', role: 'status' }, h('div', { class: 'spinner' }), 'Getting files from your phone') :
       files.error ? h('div', { class: 'empty', role: 'alert' }, icon('alert'), h('p', { text: files.error }), h('p', { text: phoneSetup('sftp') }), toolButton('Try again', () => loadFiles(files.path))) :
-      !files.path ? h('div', { class: 'storage-roots' }, files.roots.length ? files.roots.map((root, i) => toolButton(files.roots.length === 1 ? 'Internal storage' : `Storage ${i + 1}`, () => loadFiles(root))) : h('p', { text: 'No storage shared. Add a storage location in KDE Connect → Filesystem expose on your phone.' })) :
+      !files.path ? h('div', { class: 'storage-roots' }, files.roots.length ? files.roots.map((root, i) => toolButton(files.roots.length === 1 ? 'Internal storage' : `Storage ${i + 1}`, () => loadFiles(root))) : h('p', { text: 'No storage shared. On your phone, add a storage location in KDE Connect > Plugin settings > Filesystem expose.' })) :
       !entries.length ? h('div', { class: 'empty' }, icon('folder'), h('p', { text: 'This folder is empty. Upload a file or create a folder.' })) :
       h('div', { class: 'file-list' }, entries.map((entry) => h('article', { class: 'file-row' },
         h('div', { class: 'file-info' }, h('button', { class: 'file-name', onclick: () => entry.directory ? loadFiles(entry.path) : fileAction('open', entry), text: entry.name }),
-          h('small', { text: `${entry.directory ? 'Folder' : formatFileSize(entry.size)} · ${entry.date}` })),
+          h('small', { text: `${entry.directory ? 'Folder' : fileSize(entry.size)} · ${entry.date}` })),
         h('div', { class: 'file-actions' }, !entry.directory ? toolButton('Save', () => fileAction('save', entry)) : null,
           toolButton('Rename', () => askFile('Rename', entry.name, (name) => fileAction('rename', entry, `${files.path}/${name}`))),
-          toolButton('Delete', () => askFile(`Delete ${entry.name}?`, '', () => fileAction('delete', entry), true))))))) ]);
+          toolButton('Delete', () => askFile(`Delete ${entry.name}?`, '', () => fileAction('delete', entry),
+            { text: entry.directory ? 'This removes it from your phone. Only empty folders can be deleted.' : 'This removes it from your phone.', action: 'Delete' }))))))) ]);
 }
 function fileDate(value) {
   const parts = value.split(' '), now = new Date();
@@ -2344,13 +2367,10 @@ function fileDate(value) {
   if (timed && date > now) date.setFullYear(now.getFullYear() - 1);
   return date.getTime() || 0;
 }
-function formatFileSize(bytes) {
-  return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
-}
 let keyboardQueue = Promise.resolve();
 function sendKey(params) {
-  if (!device()?.connected) return toast('Your phone is offline', 'error');
-  if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Sending to your phone…';
+  if (!device()?.connected) return toast('Your phone is out of reach', 'error');
+  if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Sending to your phone';
   const id = state.deviceId;
   keyboardQueue = keyboardQueue.then(() => api('keyboard', { device: id, ...params })).catch((e) => toast(String(e), 'error'));
 }
