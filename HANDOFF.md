@@ -195,6 +195,73 @@ a Plasma or Waybar tray is one line ending in "…"; Orca reads only new texts.
 Open: the Contacts page has no loading or error state of its own; in narrow windows the unread count is
 only in the nav button's spoken name.
 
+### Flathub, phone apps, updates, drag-and-drop
+
+Commits `2c91bf1`, `3ef5f4f` (packaging), `f7391e3`, `1d63286` (docs/flathub.md), `28a0cd6` (Q13 drop
+test), `6e9ec00`, `4ea1062` (Dynamic Launcher portal), `afb0b53`, `47be546` (apps/update fixes; they also
+carry portal wiring), `5bdd8e0` (scrcpy log). Ran: `appstreamcli validate --pedantic` (only the capitals
+in the app id, allowed), `desktop-file-validate`, `flatpak-builder-lint` on both manifests (only "GNOME 51
+runtime available"), shellcheck, `cargo check -p tether`, unit tests `app_windows_die_with_the_service`,
+`only_our_own_appimage_counts`, `a_failed_copy_leaves_both_binaries_old`, `package_names_follow_android`,
+`portal_menu_entry_runs_the_sandbox_command`, `launcher_entry_takes_the_chosen_name`.
+Installed on this box: `sudo apt-get install desktop-file-utils gir1.2-appstream-1.0 gir1.2-ostree-1.0`.
+
+Fixes and features, each to test:
+1. Phone app windows (scrcpy) die with the service (parent-death signal); before, quitting or a crash
+   left them open. e2e `app_windows_close_when_the_service_stops` (never run). By hand: open two phone
+   apps, quit from the tray, `pgrep scrcpy` is empty; again with `kill -9` on the service.
+2. `APPIMAGE` counts only when our binary is inside `$APPDIR`; before, a Tether started from another
+   AppImage (an editor) could update, autostart or pin that AppImage. Risk: an AppImage runtime without
+   `APPDIR`. Check on a real release AppImage that update and start at login still point at it.
+3. A folder update copies both binaries before renaming either (no half-updated install).
+4. A check finishing during an install no longer lets a second install start (no test).
+5. Hardening: Android package-name rule, download names with `/`, `\`, NUL or leading `.` refused, no
+   partial file after a failed download, the scrcpy log never follows an existing file.
+6. Desktop files: `Network;Telephony;` (two main categories showed Tether twice); install.sh's entry gets
+   `StartupWMClass=tether-app` (check the dock groups the window under the Tether icon).
+7. `packaging/flatpak/flathub-manifest.sh <tag> <out>` writes the Flathub manifest from a tag. Test:
+   `flathub-manifest.sh v1.1.0 /tmp/out.yml`, diff against the local manifest.
+8. Flatpak menu pins through the Dynamic Launcher portal (`apps_menu_set`). Not wired into the window
+   yet: the pin button stays hidden in the Flatpak. Test inside a Flatpak on GNOME and KDE: pin, the portal
+   dialog, the entry opens the app, unpin removes it; cancel, rename, an icon over 512 px. Risks: the
+   GBytesIcon format and the "already gone" error name are untested.
+9. Q13: `FAKE_COMPUTER_DIR=/tmp/tether-ui-$USER/computer testing/ui/wd.sh testing/ui/test_drop.py` drops
+   a file (name with a space and "é") through a real XDND source (`testing/ui/xdnd_drop.py`) and checks
+   the toast and that the fake phone gets the bytes. Never run; if it passes, fix docs/testing.md's "there
+   is no drag-and-drop".
+
+Run next session: `box heavy -- cargo test -p tether --test apps_e2e`; with `testing/update/fake-release.sh`:
+a damaged SHA256SUMS, the server stopped mid-download, an asset named `../x.tar.gz`, Install clicked during
+a check. Q37 data: 36 of 40 window CI runs passed, 1 failure (fixed the same day), 3 cancelled; every
+finished run since 2026-11-16 passed. Recommendation: drop `continue-on-error` from the `window` job (left
+for the owner; see QUEUE).
+Open: `apps::close(package)` ignores which phone a window belongs to; a stale apps-paired marker retries
+every 10 s forever (harmless); no rollback if a new version fails to start. Flathub still needs the GNOME
+51 runtime bump, bundled adb and scrcpy, new screenshots, `flatpak-builder-lint repo` on a real build,
+and a public repo (Q17a).
+
+### Send picture messages (branch `t3/ultra-dec3-mms`, not merged yet)
+
+Commits `87aae4a` (core packet builder `plugins/mms.rs`), `8309f06` (API `sms_send {attachments}`,
+`sms_attachment_check`, CLI `tether sms --to N --attach FILE [text]`), `9eb61b3` (fake phone echoes it),
+`8cd3a37` (paperclip, preview chips, drop pictures onto a thread, WebDriver check `picture_message`),
+`c7e649e` (docs, checklist section 5, README). Ran: `cargo check` of core, examples and tether;
+`mms_packet_matches_upstream` passed.
+Packet as upstream: `version: 2`, `addresses: [{address}]`, `messageBody`, `attachments: [{fileName,
+mimeType, base64EncodedFile}]`. Limits: 1 MB total, 10 files; JPEG/PNG over about 280 KB are rotated
+upright and re-encoded smaller; the type comes from the file's first bytes; the bubble says "Sending" until
+the phone echoes it back, then "hasn't confirmed this yet" after 2 min, never a false sent. Send later is
+refused with pictures attached.
+Test: `testing/ui/wd.sh` (check `picture_message`, look at `mms-attached.png`, `mms-sent.png`);
+`tether sms --to +15555550101 --attach testing/fake-art/photo-dog.jpg "hi"` against the fake phone; a JPEG
+over 1 MB arrives smaller; a 2 MB mp4 is refused. Real phone: checklist section 5 steps 6-10 (photo with
+text to a friend from the window and the CLI, arrives upright as one MMS; group thread; HEIC; mobile data
+off gives "hasn't confirmed").
+Risks: if the Android app doesn't report the MMS once it leaves the outbox, the bubble says "hasn't
+confirmed" although it went; carriers under 1 MB fail silently on the phone for files Tether can't
+shrink (HEIC, video).
+Merge note: expect small conflicts in `api.rs`, `client.rs`, `main.rs` and `ui/app.js`.
+
 ### Interop against real KDE Connect 26.08.2 (never run)
 
 - `c2f1803`, `28ca2dd`, `738924d`: `testing/kdeconnect-peer/interop.py` runs Tether and kdeconnectd in two
