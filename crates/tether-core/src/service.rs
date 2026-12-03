@@ -139,6 +139,28 @@ struct Dev {
     photos_wanted: u32,
 }
 
+impl Dev {
+    fn new(identity: Identity) -> Self {
+        Dev {
+            identity,
+            trusted_cert: None,
+            last_address: None,
+            link: None,
+            pair: Pair::None,
+            data: DeviceData::default(),
+            last_dial: None,
+            last_seen: None,
+            cache_dirty: false,
+            sftp_waiters: Vec::new(),
+            photos_wanted: 0,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.link.is_some()
+    }
+}
+
 struct Inner {
     config: Config,
     identity: Identity,
@@ -205,16 +227,11 @@ impl Service {
                 t.identity.device_id.clone(),
                 Dev {
                     trusted_cert: t.cert_der(),
-                    identity: t.identity,
                     last_address,
-                    link: None,
                     pair: Pair::Paired,
                     data,
-                    last_dial: None,
                     last_seen: t.last_seen,
-                    cache_dirty: false,
-                    sftp_waiters: Vec::new(),
-                    photos_wanted: 0,
+                    ..Dev::new(t.identity)
                 },
             );
         }
@@ -800,19 +817,9 @@ impl Inner {
                 .filter(|p| (MIN_TCP_PORT..=MAX_TCP_PORT).contains(p))
                 .map(|p| SocketAddr::new(addr.ip(), p))
         });
-        let d = devs.entry(id.clone()).or_insert_with(|| Dev {
-            identity: peer.clone(),
-            trusted_cert: None,
-            last_address: None,
-            link: None,
-            pair: Pair::None,
-            data: DeviceData::default(),
-            last_dial: None,
-            last_seen: None,
-            cache_dirty: false,
-            sftp_waiters: Vec::new(),
-            photos_wanted: 0,
-        });
+        let d = devs
+            .entry(id.clone())
+            .or_insert_with(|| Dev::new(peer.clone()));
         d.identity = peer;
         d.last_seen = Some(crate::packet::now_millis());
         if tcp_addr.is_some() {
@@ -1063,7 +1070,11 @@ impl Inner {
         }
 
         let out = plugins::handle(&mut d.data, &p);
-        if p.kind == plugins::sms::MESSAGES || p.kind == plugins::contacts::RESPONSE_VCARDS {
+        // A uid list can forget deleted contacts, so it changes the cache as much as new cards.
+        if p.kind == plugins::sms::MESSAGES
+            || p.kind == plugins::contacts::RESPONSE_VCARDS
+            || p.kind == plugins::contacts::RESPONSE_UIDS
+        {
             d.cache_dirty = true;
         }
         // Fill in icons we already have on disk.
@@ -1496,7 +1507,7 @@ impl Inner {
                 // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
                 // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
                 tokio::time::sleep(Duration::from_millis(1500)).await;
-                if inner.has_link_at(addr) {
+                if inner.lock().get(&target).is_some_and(Dev::connected) {
                     return;
                 }
                 match link::connect_to(addr, &inner.identity, &inner.tls, Some(&target)).await {
@@ -1506,12 +1517,6 @@ impl Inner {
             });
         }
         any_missing
-    }
-
-    fn has_link_at(&self, addr: SocketAddr) -> bool {
-        self.lock()
-            .values()
-            .any(|d| d.link.is_some() && d.last_address.is_some_and(|a| a.ip() == addr.ip()))
     }
 
     /// After sleep or a network change: dial paired phones now. After a long sleep, drop links
@@ -1591,6 +1596,7 @@ async fn accept_loop(inner: Arc<Inner>, listener: TcpListener) {
 
 async fn udp_loop(inner: Arc<Inner>, udp: Arc<UdpSocket>) {
     let mut buf = vec![0u8; 64 * 1024];
+    let mut recent = HashMap::new();
     loop {
         let (n, from) = match udp.recv_from(&mut buf).await {
             Ok(x) => x,
@@ -1600,6 +1606,9 @@ async fn udp_loop(inner: Arc<Inner>, udp: Arc<UdpSocket>) {
                 continue;
             }
         };
+        if rate_limited(&mut recent, from.ip(), Instant::now()) {
+            continue;
+        }
         let Ok(p) = Packet::from_line(&buf[..n]) else {
             continue;
         };
@@ -1616,8 +1625,68 @@ enum Source {
     Mdns,
 }
 
+/// kdeconnect-kde lanlinkprovider.cpp `rateLimitByIp`: one announcement per address every
+/// 500 ms, and a full table refuses new addresses rather than growing.
+const UDP_RATE_LIMIT: Duration = Duration::from_millis(500);
+const UDP_RATE_TABLE: usize = 1024;
+
+fn rate_limited(
+    recent: &mut HashMap<std::net::IpAddr, Instant>,
+    ip: std::net::IpAddr,
+    now: Instant,
+) -> bool {
+    if recent
+        .get(&ip)
+        .is_some_and(|t| now.duration_since(*t) < UDP_RATE_LIMIT)
+    {
+        return true;
+    }
+    if recent.len() >= UDP_RATE_TABLE && !recent.contains_key(&ip) {
+        recent.retain(|_, t| now.duration_since(*t) < UDP_RATE_LIMIT);
+        if recent.len() >= UDP_RATE_TABLE {
+            return true;
+        }
+    }
+    recent.insert(ip, now);
+    false
+}
+
+/// kdeconnect-android LanLinkProvider.kt `isAllowedAddress` (NetworkHelper.kt
+/// `isPrivateAddress`): announcements only from loopback, private, link-local, CGNAT (Tailscale
+/// and similar VPNs) or unique-local addresses, or from an address the user added by hand.
+/// Anything else could make us dial out to the internet on a stranger's say-so.
+fn allowed_source(ip: std::net::IpAddr, manual: &[SocketAddr]) -> bool {
+    use std::net::IpAddr;
+    if manual.iter().any(|m| m.ip() == ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return allowed_source(IpAddr::V4(v4), manual);
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr, source: Source) {
     if !identity::is_valid_device_id(&peer.device_id) {
+        return;
+    }
+    if !allowed_source(from.ip(), &inner.config.manual_addresses) {
+        debug!(
+            "ignoring an announcement from {}, not a local address",
+            from.ip()
+        );
         return;
     }
     if peer.device_id == inner.identity.device_id || peer.protocol_version < PROTOCOL_VERSION {
@@ -1895,6 +1964,67 @@ mod tests {
         assert!(safe.len() <= 200, "{}", safe.len());
         assert!(safe.starts_with("照片") && safe.ends_with(".jpeg"));
         assert!(safe_file_name(&"a".repeat(300)).len() <= 200);
+    }
+
+    #[test]
+    fn announcements_are_limited_per_address() {
+        let mut recent = HashMap::new();
+        let ip: std::net::IpAddr = [192, 168, 1, 20].into();
+        let t0 = Instant::now();
+        assert!(!rate_limited(&mut recent, ip, t0));
+        assert!(rate_limited(
+            &mut recent,
+            ip,
+            t0 + Duration::from_millis(100)
+        ));
+        assert!(!rate_limited(&mut recent, [192, 168, 1, 21].into(), t0));
+        assert!(!rate_limited(
+            &mut recent,
+            ip,
+            t0 + Duration::from_millis(600)
+        ));
+        // A full table of fresh entries refuses newcomers instead of growing.
+        for i in 0..UDP_RATE_TABLE as u32 {
+            rate_limited(
+                &mut recent,
+                std::net::Ipv4Addr::from(0x0a00_0000 + i).into(),
+                t0,
+            );
+        }
+        assert!(rate_limited(&mut recent, [172, 16, 0, 1].into(), t0));
+        assert!(!rate_limited(
+            &mut recent,
+            [172, 16, 0, 1].into(),
+            t0 + Duration::from_secs(1)
+        ));
+    }
+
+    #[test]
+    fn announcements_only_from_local_addresses() {
+        let ok = |s: &str, manual: &[SocketAddr]| {
+            allowed_source(
+                s.parse().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into()),
+                manual,
+            )
+        };
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.20.0.5",
+            "192.168.0.9",
+            "169.254.3.3",
+            "100.101.102.103",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.2",
+        ] {
+            assert!(ok(local, &[]), "{local}");
+        }
+        for public in ["8.8.8.8", "100.128.0.1", "2001:db8::1", "::ffff:1.1.1.1"] {
+            assert!(!ok(public, &[]), "{public}");
+        }
+        let added: SocketAddr = ([203, 0, 113, 7], 1716).into();
+        assert!(ok("203.0.113.7", &[added]));
     }
 
     #[test]

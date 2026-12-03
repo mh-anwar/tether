@@ -25,6 +25,7 @@ use crate::{
 };
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Applies to the plain identity and the one inside TLS alike; a real phone's is a few KiB
 /// (kdeconnect-android caps it at 512 KiB, `LanLinkProvider.MAX_IDENTITY_PACKET_SIZE`).
 const MAX_IDENTITY_LEN: usize = 64 * 1024;
@@ -56,7 +57,7 @@ pub async fn connect_to(
     tls: &TlsContext,
     target: Option<&str>,
 ) -> Result<Link> {
-    let _slot = tls.handshake_slot()?;
+    let _slot = tls.dial_slot()?;
     let mut hello = local.to_packet();
     if let Some(target) = target {
         hello.body.insert("targetDeviceId".into(), target.into());
@@ -65,7 +66,9 @@ pub async fn connect_to(
             .insert("targetProtocolVersion".into(), PROTOCOL_VERSION.into());
     }
     timeout(HANDSHAKE_TIMEOUT, async {
-        let mut tcp = TcpStream::connect(addr).await?;
+        // A LAN or VPN peer answers in well under a second; an address that went nowhere
+        // (a stale or made-up announcement) shouldn't hold a dial slot for the full handshake.
+        let mut tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await??;
         configure(&tcp);
         tcp.write_all(&hello.to_line()).await?;
         let stream = TlsAcceptor::from(tls.server.clone()).accept(tcp).await?;
