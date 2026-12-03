@@ -13,7 +13,7 @@ for d in ("cfg/tether", "data", "run", "control"):
     os.makedirs(f"{W}/{d}")
 os.chmod(f"{W}/run", 0o700)
 open(f"{W}/cfg/tether/config.json", "w").write('{"device_name":"MissedTest","mirror_notifications":true,"clipboard_sync":false,"mdns":false}')
-env = dict(os.environ, XDG_CONFIG_HOME=f"{W}/cfg", XDG_DATA_HOME=f"{W}/data", XDG_RUNTIME_DIR=f"{W}/run",
+env = dict(os.environ, XDG_CONFIG_HOME=f"{W}/cfg", XDG_DATA_HOME=f"{W}/data", XDG_STATE_HOME=f"{W}/state", XDG_RUNTIME_DIR=f"{W}/run",
            TETHER_PORT=os.environ.get("TETHER_PORT", "14910"), FAKE_PHONE_CONTROL=f"{W}/control", TOKIO_WORKER_THREADS="2")
 env.pop("DISPLAY", None)
 bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], stdout=subprocess.PIPE, text=True)
@@ -68,7 +68,17 @@ try:
         if line.startswith("called Dial"):
             assert line.strip() == "called Dial +15550199", line
             break
-    print("PASSED: missed-call pop-up offers Call back and Send a text; Call back dials")
+    # Bluetooth calling gone (the phone's link dropped): a missed call offers only Send a text.
+    tel.stdin.write("drop_link\n")
+    tel.stdin.flush()
+    until("calls not ready", lambda: "calls: bluetooth" in open(f"{W}/daemon.log").read())
+    pkt["id"], pkt["body"]["phoneNumber"] = 2, "+15550200"
+    open(f"{W}/control/t.tmp", "w").write(json.dumps(pkt))
+    os.rename(f"{W}/control/t.tmp", f"{W}/control/0002.json")
+    late = until("second missed-call pop-up",
+                 lambda: next((n for n in popups() if n.get("summary") == "Missed call" and n["id"] != note["id"]), None))
+    assert "callback" not in late["actions"] and "text" in late["actions"], late["actions"]
+    print("PASSED: missed-call pop-up offers Call back and Send a text; Call back dials; no Call back without Bluetooth")
 finally:
     for p in procs:
         p.terminate()

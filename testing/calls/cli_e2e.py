@@ -12,7 +12,7 @@ for d in ("cfg/tether", "data", "run"):
     os.makedirs(f"{W}/{d}")
 os.chmod(f"{W}/run", 0o700)
 open(f"{W}/cfg/tether/config.json", "w").write('{"device_name":"CliTest","mirror_notifications":false,"mdns":false}')
-env = dict(os.environ, XDG_CONFIG_HOME=f"{W}/cfg", XDG_DATA_HOME=f"{W}/data", XDG_RUNTIME_DIR=f"{W}/run",
+env = dict(os.environ, XDG_CONFIG_HOME=f"{W}/cfg", XDG_DATA_HOME=f"{W}/data", XDG_STATE_HOME=f"{W}/state", XDG_RUNTIME_DIR=f"{W}/run",
            TETHER_PORT=os.environ.get("TETHER_PORT", "14920"), TOKIO_WORKER_THREADS="2",
            TETHER_WPCTL=ROOT + "/testing/calls/wpctl", FAKE_WPCTL_STATE=f"{W}/mic")
 env.pop("DISPLAY", None)
@@ -40,7 +40,7 @@ def call(*args, ok=True):
     r = subprocess.run([BIN + "/tether", "call", *args], env=env, capture_output=True, text=True)
     out = (r.stdout + r.stderr).strip()
     print(f"$ tether call {' '.join(args)}\n  {out}", flush=True)
-    assert (r.returncode == 0) == ok, f"exit {r.returncode}"
+    assert ok is None or (r.returncode == 0) == ok, f"exit {r.returncode}"
     return out
 
 
@@ -76,7 +76,8 @@ try:
     until("waiting", lambda: "waiting: +15550456" in call())
     assert "Declined +15550456" in call("decline")
     heard("called Hangup")
-    assert "waiting" not in call(), "the daemon re-reads the calls before answering"
+    # PipeWire replies on the phone's OK and the call goes a moment later, as the fake does.
+    until("declined call gone", lambda: "waiting" not in call())
     assert call("pickup") == "Hung up."
     heard("called HangupAll")
     until("microphone given back", lambda: mic() == "0")
@@ -85,7 +86,16 @@ try:
     until("dialing", lambda: "5550109999" in call())
     assert call("hangup") == "Hung up."
     assert "isn't a key" in call("keys", "E", ok=False)
-    print("PASSED: tether call status, pickup, mute, keys, decline, hang up, dial")
+    # The phone's Bluetooth drops mid-call: the call goes and the microphone comes back.
+    tell("ring +15550777")
+    until("ringing again", lambda: "incoming: +15550777" in call())
+    call("pickup")
+    until("answered again", lambda: "active: +15550777" in call())
+    assert call("mute") == "Microphone off."
+    tell("drop_link")
+    until("call gone with the link", lambda: "+15550777" not in call(ok=None))
+    until("microphone given back after the link dropped", lambda: mic() == "0")
+    print("PASSED: tether call status, pickup, mute, keys, decline, hang up, dial, link dropped mid-call")
 finally:
     daemon.terminate()
     tel.stdin.close()

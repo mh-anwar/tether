@@ -6,7 +6,15 @@ phone (AudioGateway1 + AudioGatewayTransport1), its calls are /org/pipewire/Tele
   gateway            the phone connects for calls
   ring <number>      an incoming call ("waiting" while another call is active)
   remote_hangup      the other side hangs up every call
+  drop_link          the phone's Bluetooth drops: calls vanish without "disconnected", then the phone
 Every method call is printed as "called <Method> <args>" for the test to check.
+
+Behaves like PipeWire where a client can tell (telephony.c, backend-native.c, master 2026-12):
+- methods reply when the phone says OK, and the call changes a moment later (its +CIEV/+CLCC);
+- errors are org.pipewire.Telephony.Error.* with PipeWire's descriptions;
+- Answer only on an "incoming" call, SendTones only with an "active" one, Dial and SendTones check
+  their characters, HangupAll with no call never replies;
+- a call ending normally turns "disconnected" before it is removed.
 
 Run: uv run --no-project --with dbus-fast python testing/ui/fake_telephony.py
 """
@@ -14,12 +22,29 @@ Run: uv run --no-project --with dbus-fast python testing/ui/fake_telephony.py
 import asyncio
 import sys
 
-from dbus_fast import DBusError, Variant
+from dbus_fast import DBusError
 from dbus_fast.aio import MessageBus
 from dbus_fast.service import PropertyAccess, ServiceInterface, dbus_property, method
 
 ROOT = "/org/pipewire/Telephony"
 AG = f"{ROOT}/ag1"
+# How long after its reply a method's effect shows, as the phone's indicators follow its OK.
+LAG = 0.05
+ERR = "org.pipewire.Telephony.Error."
+
+
+def invalid_state():
+    return DBusError(ERR + "InvalidState", "The current state does not allow this method call")
+
+
+def check_chars(s, extra=""):
+    # validate_phone_number / validate_tones in telephony.c
+    if not s or any(not (c.isdigit() and c.isascii()) and c not in "ABCD#*" + extra for c in s):
+        raise DBusError(ERR + "InvalidFormat", "Invalid phone number or tones")
+
+
+def later(fn):
+    asyncio.get_running_loop().call_later(LAG, fn)
 
 
 def log(*parts):
@@ -34,12 +59,14 @@ class Call(ServiceInterface):
     @method()
     def Answer(self):
         log("called Answer", self.path)
-        self.set_state("active")
+        if self.state != "incoming":
+            raise invalid_state()
+        later(lambda: self.state == "incoming" and self.set_state("active"))
 
     @method()
     def Hangup(self):
         log("called Hangup", self.path)
-        self.phone.remove(self)
+        later(lambda: self in self.phone.calls and self.phone.remove(self))
 
     def set_state(self, state):
         self.state = state
@@ -74,19 +101,31 @@ class Gateway(ServiceInterface):
     @method()
     def Dial(self, number: "s"):
         log("called Dial", number)
-        call = self.phone.add(number, "dialing")
-        # The callee picks up a moment later, as a real call would.
-        asyncio.get_running_loop().call_later(1.5, lambda: call.state == "dialing" and call.set_state("active"))
+        check_chars(number, "+,")
+        if len(number) > 80:
+            raise DBusError(ERR + "InvalidFormat", "Invalid phone number or tones")
+
+        def ring_out():
+            call = self.phone.add(number, "dialing")
+            # The callee picks up a moment later, as a real call would.
+            asyncio.get_running_loop().call_later(1.5, lambda: call.state == "dialing" and call.set_state("active"))
+        later(ring_out)
 
     @method()
-    def HangupAll(self):
+    async def HangupAll(self):
         log("called HangupAll")
-        for c in list(self.phone.calls):
-            self.phone.remove(c)
+        if not self.phone.calls:
+            # hfp_hf_hangup_all sends no AT command without a call, so this never replies.
+            await asyncio.Future()
+        gone = list(self.phone.calls)
+        later(lambda: [self.phone.remove(c) for c in gone if c in self.phone.calls])
 
     @method()
     def SendTones(self, tones: "s"):
         log("called SendTones", tones)
+        if not any(c.state == "active" for c in self.phone.calls):
+            raise invalid_state()
+        check_chars(tones)
 
     @method()
     def HoldAndAnswer(self):
@@ -102,16 +141,27 @@ class Gateway(ServiceInterface):
 
     def chld2(self, needs):
         if not all(any(c.state == n for c in self.phone.calls) for n in needs):
-            raise DBusError("org.freedesktop.DBus.Error.Failed", "Invalid state")
-        for c in list(self.phone.calls):
-            if c.state == "active":
-                c.set_state("held")
-            elif c.state in ("waiting", "held"):
-                c.set_state("active")
+            raise invalid_state()
+
+        def swap():
+            for c in list(self.phone.calls):
+                if c.state == "active":
+                    c.set_state("held")
+                elif c.state in ("waiting", "held"):
+                    c.set_state("active")
+        later(swap)
 
     @dbus_property(access=PropertyAccess.READ)
     def Address(self) -> "s":
         return "AA:BB:CC:DD:EE:FF"
+
+    @dbus_property(access=PropertyAccess.READ)
+    def SpeakerVolume(self) -> "y":
+        return 15
+
+    @dbus_property(access=PropertyAccess.READ)
+    def MicrophoneVolume(self) -> "y":
+        return 15
 
 
 class Transport(ServiceInterface):
@@ -129,19 +179,38 @@ class Transport(ServiceInterface):
     def State(self) -> "s":
         return self.state
 
+    @dbus_property(access=PropertyAccess.READ)
+    def Codec(self) -> "y":
+        return 2  # mSBC
+
+    @dbus_property(access=PropertyAccess.READ)
+    def RejectSCO(self) -> "b":
+        return False
+
 
 class Phone:
     def __init__(self, bus):
-        self.bus, self.calls, self.next = bus, [], 0
+        self.bus, self.calls = bus, []
         self.gateway, self.transport = Gateway(self), Transport()
 
     def connect(self):
         self.bus.export(AG, self.gateway)
         self.bus.export(AG, self.transport)
 
+    def drop_link(self):
+        # rfcomm_free -> telephony_ag_destroy: each call is removed with no "disconnected" first,
+        # then the phone itself.
+        for c in self.calls:
+            self.bus.unexport(c.path, c)
+        self.calls.clear()
+        self.transport.state = "idle"
+        self.bus.unexport(AG, self.gateway)
+        self.bus.unexport(AG, self.transport)
+
     def add(self, number, state):
-        self.next += 1
-        call = Call(self, f"{AG}/call{self.next}", number, state)
+        # find_free_object_id in telephony.c: one past the highest live id, so paths come back.
+        n = max((int(c.path.rsplit("call", 1)[1]) for c in self.calls), default=0) + 1
+        call = Call(self, f"{AG}/call{n}", number, state)
         self.calls.append(call)
         self.bus.export(call.path, call)
         return call
@@ -174,6 +243,8 @@ async def main():
         elif cmd == "remote_hangup":
             for c in list(phone.calls):
                 phone.remove(c)
+        elif cmd == "drop_link":
+            phone.drop_link()
         log("did", cmd)
 
 
