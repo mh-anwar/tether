@@ -35,6 +35,8 @@ pub struct Received {
 
 struct State {
     tx: Option<mpsc::Sender<Packet>>,
+    /// Bytes written to the link as they are, for malformed and split packets.
+    raw: Option<mpsc::Sender<Vec<u8>>>,
     task: Option<JoinHandle<()>>,
     received: Vec<Received>,
     address: Option<SocketAddr>,
@@ -105,6 +107,7 @@ impl Simulator {
             phone: Arc::new(Mutex::new(scenario::seed())),
             state: Mutex::new(State {
                 tx: None,
+                raw: None,
                 task: None,
                 received: vec![],
                 address: None,
@@ -144,8 +147,18 @@ impl Simulator {
     pub async fn discover_mdns(&self, target: SocketAddr) -> Result<()> {
         self.discover_using(target, true).await
     }
+    /// Announce again over UDP while still connected, as a phone does after its network changed,
+    /// and accept the daemon's new dial; the new link replaces the current one.
+    pub async fn announce_again(&self, target: SocketAddr) -> Result<()> {
+        self.discover_inner(target, false).await
+    }
+
     async fn discover_using(&self, target: SocketAddr, mdns: bool) -> Result<()> {
         self.disconnect();
+        self.discover_inner(target, mdns).await
+    }
+
+    async fn discover_inner(&self, target: SocketAddr, mdns: bool) -> Result<()> {
         // LAN discovery intentionally rejects ports outside the protocol's 1716..1764 range.
         let mut listener = None;
         for port in 1717..=1738 {
@@ -187,6 +200,7 @@ impl Simulator {
         let (rd, mut wr) = tokio::io::split(l.stream);
         let mut lines = BufReader::new(rd).lines();
         let (tx, mut rx) = mpsc::channel::<Packet>(128);
+        let (raw_tx, mut raw_rx) = mpsc::channel::<Vec<u8>>(16);
         let weak = Arc::downgrade(&self.0);
         let task_tx = tx.clone();
         let task = tokio::spawn(async move {
@@ -200,6 +214,10 @@ impl Simulator {
             drop(inner);
             loop {
                 tokio::select! {
+                    bytes = raw_rx.recv() => {
+                        let Some(bytes) = bytes else { break };
+                        if wr.write_all(&bytes).await.is_err() || wr.flush().await.is_err() { break; }
+                    }
                     out = rx.recv() => {
                         let Some(out) = out else { break };
                         if out.kind == "kdeconnect.pair" {
@@ -237,6 +255,7 @@ impl Simulator {
         });
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         state.tx = Some(tx);
+        state.raw = Some(raw_tx);
         state.task = Some(task);
     }
     pub fn disconnect(&self) {
@@ -245,6 +264,7 @@ impl Simulator {
             task.abort();
         }
         state.tx = None;
+        state.raw = None;
     }
     pub async fn reconnect(&self) -> Result<()> {
         let addr = self
@@ -268,6 +288,29 @@ impl Simulator {
         tx.send(packet).await?;
         Ok(())
     }
+    /// Writes bytes to the link unframed: half a packet, two at once, garbage, an endless line.
+    pub async fn send_raw(&self, bytes: Vec<u8>) -> Result<()> {
+        let raw = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .raw
+            .clone()
+            .ok_or("disconnected")?;
+        raw.send(bytes).await?;
+        Ok(())
+    }
+
+    /// A pair request with a chosen timestamp (`None` leaves it out, like a late accept).
+    pub async fn pair_at(&self, timestamp: Option<i64>) -> Result<()> {
+        let body = match timestamp {
+            Some(ts) => json!({"pair": true, "timestamp": ts}),
+            None => json!({"pair": true}),
+        };
+        self.send(Packet::new("kdeconnect.pair", body)).await
+    }
+
     pub async fn pair(&self) -> Result<()> {
         self.send(Packet::new(
             "kdeconnect.pair",
@@ -322,12 +365,24 @@ impl Simulator {
         })
         .await?)
     }
-    pub async fn send_payload(&self, mut packet: Packet, bytes: Vec<u8>) -> Result<()> {
+    pub async fn send_payload(&self, packet: Packet, bytes: Vec<u8>) -> Result<()> {
+        let size = bytes.len() as i64;
+        self.send_payload_sized(packet, bytes, size).await
+    }
+
+    /// Like `send_payload` but announcing `size` whatever the real length: more than is sent
+    /// (a phone that dies mid-transfer), or -1 for a stream of unknown length.
+    pub async fn send_payload_sized(
+        &self,
+        mut packet: Packet,
+        bytes: Vec<u8>,
+        size: i64,
+    ) -> Result<()> {
         // The daemon's certificate is pinned by the main TLS handshake. A new short handshake
         // isn't needed: retain it in the connection state for payload authentication.
         let peer = self.wait_peer_cert()?;
         let (listener, port) = payload::bind_payload_listener().await?;
-        packet.payload_size = Some(bytes.len() as i64);
+        packet.payload_size = Some(size);
         packet.payload_transfer_info = Some(serde_json::from_value(json!({"port":port}))?);
         self.send(packet).await?;
         let tls = self.0.tls.clone();
