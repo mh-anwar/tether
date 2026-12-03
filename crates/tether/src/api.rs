@@ -376,8 +376,29 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                         serde_json::from_value(p.get("addresses").cloned().unwrap_or(Value::Null))
                             .context("missing 'addresses'")?;
                     let sub = p.get("sub_id").and_then(Value::as_i64);
-                    svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
+                    // Optional `attachments`: file paths, which make it a picture message.
+                    let paths: Vec<String> =
+                        serde_json::from_value(p.get("attachments").cloned().unwrap_or(json!([])))
+                            .context("'attachments' must be a list of file paths")?;
+                    if paths.is_empty() {
+                        svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
+                    } else {
+                        let files = tokio::task::spawn_blocking(move || {
+                            paths
+                                .iter()
+                                .map(|p| crate::mms::load(Path::new(p)).map(|(a, _)| a))
+                                .collect::<Result<Vec<_>>>()
+                        })
+                        .await??;
+                        let body = p.get("body").and_then(Value::as_str).unwrap_or("");
+                        svc.send(dev, plugins::mms::send(&to, body, sub, &files)?)?;
+                    }
                     ok()
+                }
+                "sms_attachment_check" => {
+                    let path = s(p, "path")?.to_string();
+                    tokio::task::spawn_blocking(move || crate::mms::preview(Path::new(&path)))
+                        .await?
                 }
                 "notification_dismiss" => Ok(svc
                     .send(dev, notification::dismiss(s(p, "id")?))

@@ -352,11 +352,24 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                 println!("{who}: {}", str_of(&m, "body"));
             }
         }
-        Cmd::Sms { to, message } => {
+        Cmd::Sms {
+            to,
+            attach,
+            message,
+        } => {
             let d = c.device(&device).await?;
+            // The service runs elsewhere, so it needs full paths.
+            let attachments = attach
+                .iter()
+                .map(|p| {
+                    std::path::absolute(p)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .with_context(|| format!("{} isn't a usable path", p.display()))
+                })
+                .collect::<Result<Vec<_>>>()?;
             c.call(
                 "sms_send",
-                json!({"device": d, "addresses": to, "body": message}),
+                json!({"device": d, "addresses": to, "body": message.unwrap_or_default(), "attachments": attachments}),
             )
             .await?;
             println!("Handed to the phone for sending.");
