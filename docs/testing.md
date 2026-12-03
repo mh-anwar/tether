@@ -272,3 +272,18 @@ mDNS alone, and pairs it over TLS. Other daemon fixtures disable mDNS to keep di
 The suite also holds eight silent TCP clients through their ten-second expiry, verifies the ninth is
 closed, then connects a real simulator; oversized API requests must close only their own API socket.
 Physical Android/Avahi coexistence and discovery on real Wi-Fi still need a device/network check.
+
+## Real KDE Connect interop
+`testing/kdeconnect-peer/interop.py` runs Tether against upstream kdeconnectd 26.08.2, both in containers on
+a private Docker network, and checks discovery, manual connect, pairing (accept, reject and 30 s timeout from
+each side, unpair from each side, re-pair, verification key equal on both), the plugins the peer loads for
+Tether, ping, share text/URL/files (empty, non-ASCII name, 5 MiB, both ways, checksummed), clipboard,
+find my phone, battery, run command, media control both ways, desktop notifications both ways without echo,
+sftp refusal, and reconnecting after the peer restarts, Tether restarts and a 20 s network drop. README
+"Automated interop run" in that folder has the commands and what each log holds.
+```sh
+box heavy -- cargo build -p tether -p tether-app
+testing/kdeconnect-peer/interop.py --build     # later runs without --build; --quick skips the slow ones
+```
+It exits 1 if any scenario fails; `findings.json` in the log folder lists log lines that point at protocol
+mismatches even when every scenario passed.
