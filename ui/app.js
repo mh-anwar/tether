@@ -1108,7 +1108,7 @@ function settingsPanel(s, d, flatpak) {
         h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Players on this computer' }), h('small', { text: 'Music and videos you were playing.' })),
           h('select', { id: 'pause-media', 'aria-label': 'Pause media during calls', onchange: (e) => saveSettings({ pause_media: e.target.value }) },
             [['ringing', 'Pause when the phone rings'], ['talking', 'Pause when the call is answered'], ['off', 'Keep playing']].map(([value, label]) => h('option', { value, selected: s.pause_media === value }, label)))),
-        settingSwitch('mute_media', 'Mute instead of pausing', 'Restores each playing player’s volume when the call ends.'))];
+        settingSwitch('mute_media', 'Mute instead of pausing', "Restores each player's volume when the call ends."))];
     case 'access': return [
       group('What your phone can do on this computer', 'Each one also needs its switch on in KDE Connect on the phone.',
         settingSwitch('allow_commands', 'Run commands'),
@@ -1149,7 +1149,7 @@ function settingsPanel(s, d, flatpak) {
       group('Window', '',
         h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Column widths' }), h('small', { text: 'Drag the edge of a column to resize it.' })),
           h('button', { class: 'btn', 'data-key': 'reset-widths', onclick: () => { resetWidths(); toast('Column widths reset'); } }, 'Reset')),
-        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: 'Stops texts, notifications and the clipboard until you open Tether again. The tray icon’s menu has this too.' })),
+        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: "Stops texts, notifications and the clipboard until you open Tether again. The tray icon's menu has this too." })),
           h('button', { class: 'btn', 'data-key': 'quit-tether', onclick: quitTether }, 'Quit')))];
   }
 }
