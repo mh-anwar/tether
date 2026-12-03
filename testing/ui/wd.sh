@@ -41,6 +41,9 @@ sleep 2
 DAEMON_PORT=$(sed -n 's/.* on tcp \([0-9]*\).*/\1/p' "$W/daemon.log" | head -1)
 export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 : > "$FAKE_MOUSEPAD_LOG"
+# The test drops packets here for the fake phone to send (untrusted text, extra notifications).
+export FAKE_PHONE_CONTROL=$W/phone-control
+rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
 Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then

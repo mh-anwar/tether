@@ -513,6 +513,99 @@ try:
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "[data-key=tray-note]"))
     check("Settings explains the missing tray on GNOME, once", tray_note)
 
+    # ---- window polish checks (dialogs, untrusted phone text, copy) ----
+    import json
+
+    def phone_sends(name, packet):
+        # The fake phone sends every *.json dropped in FAKE_PHONE_CONTROL (wd.sh sets it). Write then
+        # rename, so it never reads half a file.
+        ctl = Path(os.environ["FAKE_PHONE_CONTROL"])
+        tmp = ctl / f".{name}.tmp"
+        tmp.write_text(json.dumps(packet))
+        tmp.rename(ctl / f"{name}.json")
+
+    def hostile_text_stays_text():
+        # Texts, names and notifications come from the phone: they must show as text, never run.
+        hostile = '<img src=x onerror="window.__xss=1"><b class=xss>bold</b>'
+        now = int(time.time() * 1000)
+        phone_sends("10-xss-sms", {"type": "kdeconnect.sms.messages", "body": {"version": 2, "messages": [
+            {"_id": 990001, "thread_id": 99001, "body": hostile, "date": now, "type": 1, "read": 0,
+             "addresses": [{"address": "+15550109999"}], "sub_id": 1, "event": 1}]}})
+        phone_sends("11-xss-note", {"type": "kdeconnect.notification", "body": {
+            "id": "xss-test", "appName": "<i class=xss>App</i>", "title": hostile, "text": "\u05e9\u05dc\u05d5\u05dd world",
+            "ticker": "", "isClearable": True, "time": now}})
+        d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();")
+        wait.until(lambda _: any(hostile in e.text for e in d.find_elements(By.CSS_SELECTOR, ".thread-item .preview")))
+        wait.until(lambda _: any(hostile in e.text for e in d.find_elements(By.CSS_SELECTOR, ".note-card .t")))
+        assert not d.find_elements(By.CSS_SELECTOR, ".xss"), "phone text was parsed as HTML"
+        assert d.execute_script("return window.__xss") is None, "phone text ran a script"
+        # Right-to-left text lays itself out: the element picks its direction from its content.
+        assert d.execute_script("return [...document.querySelectorAll('.note-card .b')].every((e) => e.dir === 'auto')")
+        phone_sends("12-xss-gone", {"type": "kdeconnect.notification", "body": {"id": "xss-test", "isCancel": True}})
+    check("phone text with HTML in it shows as text", hostile_text_stays_text)
+
+    def reply_box_survives_redraw():
+        card = wait.until(EC.visibility_of_element_located((By.XPATH,
+            "//article[contains(@class,'note-card')][.//button[normalize-space(.)='Reply']]")))
+        card.find_element(By.XPATH, ".//button[normalize-space(.)='Reply']").click()
+        field = wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".reply-box input"))
+        assert d.switch_to.active_element == field, "the reply box didn't take focus"
+        field.send_keys("Half a sentence")
+        # Another notification redraws the panel; the typed reply must still be there, with focus.
+        phone_sends("13-redraw", {"type": "kdeconnect.notification", "body": {
+            "id": "redraw-test", "appName": "Clock", "title": "Timer", "text": "Done", "ticker": "", "isClearable": True,
+            "time": int(time.time() * 1000)}})
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, "article.note-card[aria-label^='Clock']"))
+        assert d.find_element(By.CSS_SELECTOR, ".reply-box input").get_attribute("value") == "Half a sentence"
+        assert (d.switch_to.active_element.get_attribute("data-key") or "").startswith("reply-"), "focus left the reply box"
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".reply-box"))
+        # Escape closed only the reply box: the panel stays, and focus is back on Reply.
+        assert d.find_element(By.CSS_SELECTOR, ".feed").is_displayed()
+        assert d.switch_to.active_element.text.strip() == "Reply"
+        phone_sends("14-redraw-gone", {"type": "kdeconnect.notification", "body": {"id": "redraw-test", "isCancel": True}})
+    check("a reply being typed survives new notifications; Escape closes only it", reply_box_survives_redraw)
+
+    def dialog_keyboard():
+        click("Devices")
+        opener = button("Connect by address")
+        opener.click()
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".palette-backdrop [role=dialog]"))
+        assert d.switch_to.active_element.get_attribute("aria-label") == "Phone address"
+        # Tab stays inside the dialog, however many times it is pressed.
+        for _ in range(6):
+            d.switch_to.active_element.send_keys(Keys.TAB)
+            assert d.execute_script("return !!document.activeElement.closest('.palette-backdrop')"), "Tab left the dialog"
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        assert d.switch_to.active_element.text.strip() == "Connect by address", "focus didn't return to the opener"
+        # The command palette gives focus back too.
+        d.switch_to.active_element.send_keys(Keys.CONTROL, "k")
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        assert d.switch_to.active_element.text.strip() == "Connect by address"
+    check("dialogs keep Tab inside, close on Escape and return focus", dialog_keyboard)
+
+    def forget_phone_words():
+        click("Devices")
+        click("Forget phone")
+        dlg = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog.file-dialog[open]")))
+        assert "pair again" in dlg.text and "Folders" not in dlg.text, dlg.text
+        assert dlg.find_elements(By.XPATH, ".//button[normalize-space(.)='Forget this phone']")
+        dlg.find_element(By.XPATH, ".//button[normalize-space(.)='Cancel']").click()
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "dialog[open]"))
+    check("Forget phone asks in its own words", forget_phone_words)
+
+    def files_panel_heading():
+        # A file going to the phone isn't "Received from your phone".
+        d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();"
+                         "transferProgress({ name: 'to-phone.txt', sending: true, bytes: 10, total: 100 }); flushRender();")
+        head = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".received-panel h3"))).text
+        assert head in ("Sent to your phone", "Files to and from your phone"), head
+        d.execute_script("state.transfers = state.transfers.filter((t) => t.name !== 'to-phone.txt'); renderFeed();")
+    check("the files panel says which way files went", files_panel_heading)
+
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.
         field = (By.CSS_SELECTOR, "[data-key=set-device_name]")

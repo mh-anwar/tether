@@ -368,6 +368,7 @@ h2 { font-size: 14px; }
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised);
 }
 .device-row .grow { flex: 1; min-width: 0; }
+.device-row .grow b { display: block; overflow-wrap: anywhere; }
 .device-row .grow span { display: block; color: var(--text-3); font-size: 12.5px; }
 .verify { font: 600 20px/1 ui-monospace, monospace; letter-spacing: .15em; color: var(--accent); }
 .searching { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 13px; }
@@ -563,7 +564,7 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .tools-body { padding: 20px; display: grid; gap: 16px; align-content: start; }
 .tools-body .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .contact-card { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); display: grid; gap: 10px; }
-.contact-card h2 { margin: 0; font-size: 15px; }
+.contact-card h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .contact-card p { margin: 0; color: var(--text-2); }
 .breadcrumbs, .storage-roots { display: flex; flex-wrap: wrap; gap: 6px; }
 .breadcrumbs .btn { overflow-wrap: anywhere; text-align: left; }

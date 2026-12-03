@@ -437,7 +437,7 @@ function renderRail() {
   const notes = Object.keys(state.notifications).length;
   swap(rail, () => [
     h('div', { class: 'phone-card' },
-      h('div', { class: 'name' }, icon('phone'), h('span', { text: d ? d.name : 'Phone' })),
+      h('div', { class: 'name' }, icon('phone'), h('span', { dir: 'auto', text: d ? d.name : 'Phone' })),
       d && d.connected ? h('div', { class: 'stats' },
         state.battery && h('span', { title: 'Battery', class: lowBattery() ? 'low' : '' }, batteryIcon(state.battery.charge, state.battery.charging), `${state.battery.charge}%${state.battery.charging ? ' · Charging' : ''}${lowBattery() ? ' · Low battery' : ''}`),
         ...Object.values(state.signal).slice(0, 1).map((s) => h('span', { title: 'Signal' }, signalIcon(s.strength), s.network_type))) : null,
@@ -592,7 +592,7 @@ function threadRow(m, title, preview, time, unread, selected) {
     'aria-selected': selected ? 'true' : 'false', onclick: () => selectThread(m.thread_id),
   },
   avatar(title, m.addresses.length > 1),
-  h('div', { style: 'min-width:0' }, h('div', { class: 'who', text: title }), h('div', { class: 'preview', text: preview })),
+  h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', dir: 'auto', text: preview })),
   h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot' }, h('span', { class: 'sr-only', text: 'Unread' })) : null));
 }
 
@@ -643,7 +643,7 @@ function renderThreadPane(rebuild) {
   const title = threadTitle(addrs);
   swap(head, () => [
     avatar(title, addrs.length > 1),
-    h('div', { class: 'title' }, h('b', { text: title }), subtitle(title, addrs)),
+    h('div', { class: 'title' }, h('b', { dir: 'auto', text: title }), subtitle(title, addrs)),
     h('div', { class: 'actions' },
       addrs.length === 1 ? callButton(addrs[0].address, title) : null,
       h('button', { class: 'btn ghost icon-only feed-toggle', title: 'Notifications', 'aria-label': 'Notifications', onclick: toggleFeed }, icon('bell'))),
@@ -672,8 +672,8 @@ function messageNodes(id, msgs) {
     const next = all[i + 1];
     const last = !next || next.type !== m.type || next.date - m.date > 10 * 60e3;
     const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${m._pending ? m.state : ''}` });
-    if (group && !out && first) row.append(h('div', { class: 'sender', text: nameFor(m.addresses?.[0]?.address) }));
-    if (m.body || !m.attachments?.length) row.append(h('div', { class: 'bubble', text: m.body || '' }));
+    if (group && !out && first) row.append(h('div', { class: 'sender', dir: 'auto', text: nameFor(m.addresses?.[0]?.address) }));
+    if (m.body || !m.attachments?.length) row.append(h('div', { class: 'bubble', dir: 'auto', text: m.body || '' }));
     if (m.attachments?.length) row.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentThumb)));
     const chips = [];
     const code = !out && findCode(m.body);
@@ -775,7 +775,7 @@ function renderNew(head, box) {
     state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove', 'aria-label': `Remove ${nameFor(n)}` }, h('span', { dir: 'auto', text: nameFor(n) }), icon('x', 'sm')))) : null,
     !state.contacts.length ? h('p', { class: 'hint', text: 'Contacts load from your phone once it is connected. You can type a number meanwhile.' }) : null,
     ...matches.map((c) => h('button', { class: 'thread-item', onclick: () => addRecipient(c.number) },
-      avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
+      avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', dir: 'auto', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
   ));
 }
 
@@ -819,7 +819,7 @@ function mediaCard() {
     h('div', { class: 'media-top' },
       p.art_path ? h('img', { class: 'art', src: T.core.convertFileSrc(p.art_path), alt: '' })
         : h('div', { class: 'art placeholder' }, icon('music')),
-      h('div', { class: 'meta', title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}` }, h('b', { text: p.title }), h('span', { text: by }))),
+      h('div', { class: 'meta', title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}` }, h('b', { dir: 'auto', text: p.title }), h('span', { dir: 'auto', text: by }))),
     p.length_ms > 0 ? h('div', { class: 'progress' },
       h('input', {
         type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos),
@@ -1696,8 +1696,11 @@ function transferRow(t) {
 function receivedPanel() {
   // Only once something arrived: the notifications column stays about the phone until then.
   if (!state.transfers.length) return null;
-  return h('section', { class: 'received-panel', 'aria-label': 'Received from your phone' },
-    h('h3', { text: 'Received from your phone' }),
+  // Files going to the phone show here too, so the heading says which way they went.
+  const sent = state.transfers.some((t) => t.sending), got = state.transfers.some((t) => !t.sending);
+  const title = sent && got ? 'Files to and from your phone' : sent ? 'Sent to your phone' : 'Received from your phone';
+  return h('section', { class: 'received-panel', 'aria-label': title },
+    h('h3', { text: title }),
     state.transfers.slice(0, 20).map(transferRow));
 }
 function transferProgress(u) {
@@ -1741,9 +1744,9 @@ function appBadge(n) {
 
 function noteCard(n) {
   const card = h('article', { class: 'note-card', 'aria-label': `${n.app}: ${n.title}` },
-    h('div', { class: 'app-row' }, appBadge(n), h('span', { text: n.app }), h('time', { text: ago(n.time) })),
-    n.title ? h('div', { class: 't', text: n.title }) : null,
-    n.text ? h('div', { class: 'b', text: n.text }) : null);
+    h('div', { class: 'app-row' }, appBadge(n), h('span', { dir: 'auto', text: n.app }), h('time', { text: ago(n.time) })),
+    n.title ? h('div', { class: 't', dir: 'auto', text: n.title }) : null,
+    n.text ? h('div', { class: 'b', dir: 'auto', text: n.text }) : null);
   if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': `Dismiss ${n.app}${n.title ? `: ${n.title}` : ''}`, title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
   const acts = [];
   if (n.reply_id) acts.push(h('button', { class: 'btn', 'data-key': `${replyKey(n)}-open`, 'aria-expanded': String(replies.has(n.id)), onclick: () => (replies.has(n.id) ? closeReply(n) : openReply(n)) }, icon('reply', 'sm'), 'Reply'));
@@ -1850,7 +1853,7 @@ function pairRow(d) {
       h('button', { class: 'btn', onclick: () => pairAction('reject', d.id) }, 'Cancel')],
   }[d.pair] || [h('button', { class: 'btn primary', onclick: () => pairAction('pair', d.id) }, 'Pair')];
   const sub = { requested_by_peer: 'Wants to pair. Check the phone shows the same code.', requested_by_us: 'Accept on the phone. It shows the same code.' }[d.pair] || 'Ready to pair';
-  return h('div', { class: 'device-row' }, icon('phone'), h('div', { class: 'grow' }, h('b', { text: d.name }), h('span', { text: sub })), ...state_);
+  return h('div', { class: 'device-row' }, icon('phone'), h('div', { class: 'grow' }, h('b', { dir: 'auto', text: d.name }), h('span', { text: sub })), ...state_);
 }
 
 async function pairAction(action, id) {
@@ -2056,7 +2059,7 @@ async function pickAndSendFiles() {
 
 async function sendFiles(paths, d) {
   if (!paths.length) return;
-  // Only started: the Received from your phone panel shows each file's progress and when it is done.
+  // Only started: the files panel under Notifications shows each file's progress and when it is done.
   try { await api('share_files', { device: d.id, paths }); toast(`Sending ${paths.length === 1 ? 'a file' : `${paths.length} files`} to ${d.name}`, 'progress', 4000); }
   catch (e) { toast(`Files didn't send: ${e}`, 'error'); }
 }
@@ -2302,7 +2305,7 @@ function renderTools() {
         h('label', { class: 'search' }, icon('search', 'sm'), h('input', { type: 'search', 'data-key': 'contacts-search', 'aria-label': 'Search contacts', placeholder: 'Search names or numbers', value: contactsQuery, oninput: (e) => { contactsQuery = e.target.value; renderTools(); } })),
         !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
           !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
-          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card' }, h('h2', { text: name }), numbers.map((c) =>
+          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card' }, h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
             h('div', { class: 'row' }, h('span', { class: 'grow', text: prettyNumber(c.number) }), toolButton('Text', () => openNew(c)), toolButton('Call', () => dialNumber(c.number, c.name)), toolButton('Copy number', () => copy(c.number, 'Number copied'))))))) ]);
   } else if (state.view === 'keyboard') {
     swap(page, () => [toolHead('Keyboard', 'Type into the text field selected on your phone.'),
@@ -2322,7 +2325,7 @@ function renderTools() {
       h('div', { class: 'tools-body' }, state.devices.map((d) => d.pair === 'paired' ? h('article', { class: 'contact-card device-card' },
         h('div', { class: 'device-head' },
           h('div', { class: 'device-title' }, icon('phone'),
-            h('div', {}, h('h2', { text: d.name }),
+            h('div', {}, h('h2', { dir: 'auto', text: d.name }),
               h('p', {}, h('span', { class: `dot ${d.connected ? 'on' : 'wait'}` }),
                 [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
           h('div', { class: 'row' }, d.id === state.deviceId ? null : toolButton('Use this phone', () => switchDevice(d.id)),
@@ -2557,7 +2560,7 @@ function callCard(c) {
       h('button', { class: 'btn hangup', onclick: () => callAction(c, 'call_hangup', 'Hanging up') }, icon('hangup', 'sm'), 'Hang up')];
   return h('section', { class: 'call-card', 'aria-label': `${callStateText(c) || 'Call'}: ${title}` },
     h('div', { class: 'who' }, avatar(title, false),
-      h('div', { class: 'grow' }, h('b', { text: title }),
+      h('div', { class: 'grow' }, h('b', { dir: 'auto', text: title }),
         h('div', { class: 'sub' }, sub, c.name && c.number ? h('span', { text: prettyNumber(c.number) }) : null, where, mutedNote))),
     active && calls.keypad === c.id && !busy ? keypad() : null,
     h('div', { class: 'acts' }, actions));
@@ -2768,7 +2771,7 @@ function scheduledNodes(id, msgs) {
           : `Sends ${whenLabel(s.at)}`;
     const busy = s.state === 'sending';
     return h('div', { class: `bubble-row out first scheduled ${s.waiting || s.state === 'unsure' ? 'waiting' : ''}`, 'data-key': `sched-${s.id}` },
-      h('div', { class: 'bubble', text: s.body }),
+      h('div', { class: 'bubble', dir: 'auto', text: s.body }),
       h('div', { class: 'stamp' }, h('span', { class: 'stamp-status' }, busy ? h('span', { class: 'spinner' }) : icon('clock', 'sm'), h('span', { text: status })),
         busy ? null : h('span', { class: 'stamp-actions' },
           h('button', { class: 'stamp-btn', onclick: () => openSchedule({ item: s }), 'aria-label': 'Change this scheduled text' }, s.state === 'unsure' ? 'Send again' : 'Edit'),
