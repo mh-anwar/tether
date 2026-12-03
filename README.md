@@ -8,7 +8,8 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 
 ## Features
 
-- Read and send texts, including picture messages, with names from the phone's contacts.
+- Read and send texts with names from the phone's contacts. Picture messages from the phone show in the
+  thread and can be saved; sending pictures isn't supported yet.
 - Phone notifications on the desktop. Reply to messaging apps, use the notification's buttons, or
   dismiss it on the phone. Optionally send the computer's notifications to the phone.
 - Send files and links to the phone by dropping them on the window. Files shared from the phone go to
