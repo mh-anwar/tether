@@ -27,6 +27,93 @@ says otherwise. Work through this file top to bottom, fix what fails, then tick 
 - `04e19f7` docs: README no longer says you can send picture messages. If the MMS branch below merges,
   change the README back to say sending works.
 
+### Protocol core, pairing, reconnects
+
+Commits `a32e122`, `b8c9fff`, `c987b68`, `ac8baf7`, `b8c6570`, `3ba4d99` (simulator + `edge_e2e.rs`),
+`137c013` (docs/protocol.md section 8, upstream behaviour checked against kdeconnect-kde `840e58c4` and
+kdeconnect-android `bd357fe9`). Ran: `cargo check` of core, examples and the e2e tests; 10 named
+tether-core unit tests passed. Not run: the 14 new simulator e2e tests, clippy.
+
+Fixes, each to test:
+1. Pair pressed while the phone has already asked now accepts. Before, both sides fell out of step and
+   the phone was unpaired after 30 s. `edge_e2e::pair_while_phone_asked_accepts`.
+2. A non-pair packet from an unpaired phone cancels its pending request.
+   `edge_e2e::packet_from_unpaired_phone_cancels_its_request`.
+3. A second link with the same id and another certificate is refused. Before, anyone on the network could
+   knock a phone off. `edge_e2e::second_link_with_another_certificate_is_refused`.
+4. Dead phones are dropped in about 30 s (`TCP_USER_TIMEOUT`; it was up to about 15 min).
+   `link::tests::link_sockets_bound_unacknowledged_writes` (passed).
+5. Every UDP announcement dials, even from a "connected" phone, so a network change reconnects at once.
+   `edge_e2e::announcement_from_a_connected_phone_redials` (new `Simulator::announce_again`).
+6. KDE desktops 26.12 and newer need `targetDeviceId`/`targetProtocolVersion` in the plain identity; we
+   send them and refuse connections aimed at another id. `link::tests::connection_for_another_device_is_refused`.
+7. `Service::send` refuses packet types missing from the phone's incoming capabilities (`Error::Unsupported`,
+   "The phone's KDE Connect app doesn't support this"); a peer listing nothing gets everything.
+   `service::tests::only_types_the_peer_receives_are_sent`, `edge_e2e::packets_the_phone_does_not_take_are_refused`.
+   Risk: a phone that omits a type it handles (none found on current Android).
+8. A line over 16 MiB is skipped instead of dropping the link (and looping on resend).
+9. The identity inside TLS is capped at 64 KiB.
+10. The payload port waits up to 60 s past strangers (port scans) for the paired certificate.
+11. Odd identity fields (`protocolVersion` as a string, a non-string capability, `tcpPort` above 65535)
+    no longer lose the device.
+12. Received file names are cut at 200 bytes on a character boundary (CJK or emoji names failed).
+13. One unreadable mDNS TXT entry no longer drops the whole answer.
+
+Run next session: `box heavy -- cargo test -p tether-core`, then
+`box heavy -- cargo test -p tether --test edge_e2e --test protocol_e2e` (also covers stale or missing pair
+timestamps, both sides asking at once, the phone cancelling mid-request, same-certificate replacement,
+garbage/arrays/invalid UTF-8/split and joined packets, short and unsized payloads, our own announcement,
+protocol 7 refused). Real phone: Wi-Fi off and send a ping, disconnected within 30-40 s; Wi-Fi on,
+reconnects in seconds; start pairing on the phone then press Pair (not Accept) on the computer, both
+end paired; receive a file named with about 100 Chinese characters; Ring on a phone with Find My Phone
+off fails at once with the new message; a Plasma 26.12+ desktop connects.
+Risks: a reset unpaired phone with a new certificate waits out its old half-dead link (up to 30 s, as
+upstream); a phone that broadcasts while connected gets a fresh link and connect-time requests again.
+Asked of the core track after its report (entry to follow): per-IP announcement rate limit, drop
+announcements from public addresses, dials that can't starve handshake slots, redial matching on more
+than the IP, blank names refused, contacts cache saved after uid-list removals.
+
+### Plugins and daemon handlers, against upstream
+
+Commits `0e2b111` (contacts), `3fc4fad` (clipboard, battery clamp, at most 8 SIMs), `5cba39d`
+(notifications), `c681c77` (sms), `a64ed08` (telephony), `8c14072` (mpris), `acd2edf` (mousepad,
+presenter), `039da6e` (sftp), `89ce7e9` (docs). Ran: `cargo test -p tether-core --lib plugins` (29 passed),
+`cargo test -p tether --bin tether -- notify:: desktopmedia:: remoteinput:: sendnotifications::` (14
+passed). Not run: clippy, simulator e2e, window tests.
+
+Fixes, each to test:
+1. Clipboard: `clipboard.connect` older than our last change (or timestamp 0) is dropped, and we send our
+   own on connect. Before, every reconnect overwrote the laptop's clipboard with older phone text.
+   `clipboard_connect_carries_timestamp_and_older_loses`. No simulator scenario yet; add one to
+   `sim/scenario.rs`. Risk: Wayland compositors that hide the clipboard from background apps never record
+   a change time.
+2. Contacts: Android's vCard 2.1 quoted-printable, folded lines, `item1.` groups, Latin-1, `tel:`, and a
+   name from `N` when `FN` is missing (accents showed as `=E5=BC=A0`). Sync by uid and timestamp as
+   kdeconnect-kde does: only changed cards are fetched, deleted ones forgotten.
+3. Phone scroll on X11 was upside down. `phone_scroll_up_is_wheel_up`.
+4. The presenter moves the pointer (fractions were applied as pixels). Wayland assumes 1920 wide.
+5. Security: sftp's `ip` and `user` must be a plain IP and user name; a value like `-oProxyCommand=…`
+   would have let a paired phone run a command here. `parses_login_and_errors`.
+6. SMS: lenient fields (number as a string, null body, one bad attachment no longer drops a message),
+   capped lists.
+7. Telephony: a number in `contactName` (no contacts permission) is not used as the name.
+8. Desktop media to the phone: lengths as u64 or double, single-string artists; unknown length is -1.
+9. Bounds: 500 phone notifications, 8 actions each, 32 media players.
+10. New: phone pop-ups show up to three of the phone's action buttons, Reply (inline on Plasma, opens the
+    window elsewhere) and Open Tether, over one long-lived D-Bus connection; a pop-up refreshes in place
+    when its icon arrives; silent updates never pop up; forwarding skips notifications mirrored by KDE
+    Connect, GSConnect or Valent; "AT&T" no longer shows as "AT&amp;T" in quiet-mode summaries.
+    `popup_buttons_send_actions_and_replies_to_the_phone`.
+
+Run next session: `box heavy -- cargo test -p tether-core --lib plugins` and
+`box heavy -- cargo test -p tether --bin tether notify::`. Real phone: laptop keeps its clipboard after the
+phone reconnects (copy A on phone, B on laptop, toggle phone Wi-Fi, paste gives B); accented or Chinese
+contact names show right; delete a contact and reconnect, the number loses its name; Plasma shows
+WhatsApp's buttons and an inline Reply that sends; GNOME's Reply opens the window; touchpad two-finger
+swipe up scrolls as on Plasma; tilting the presenter moves the pointer; Files and Photos still open; with
+Contacts permission revoked, an incoming call shows the name from Tether's contacts.
+Open: text shared from the phone is sent back to it once through the clipboard (upstream does the same).
+
 ### CLI, local API, config, service log
 
 Commits `bd43795` (API errors), `d31c286` (damaged config), `5b7d58e` (log file, SIGTERM; builds only
