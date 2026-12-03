@@ -43,10 +43,16 @@ Flathub's whole app list, which takes minutes on a loaded box.
   would need `--device=all`, which the manifest doesn't ask for.
 - Updates: a copy from Flathub is updated by the store; the `.flatpak` bundle has no remote, so it checks
   GitHub and points at the releases page (`update.rs`, `origin` in `/.flatpak-info`).
+- Pinning phone apps to the app menu goes through the Dynamic Launcher portal (`flatpak.rs`
+  `launcher_install`/`launcher_uninstall`, `apps.rs` `set_portal_menu_entry`): the desktop shows a dialog
+  with the name and icon, then writes the entry on the host with Exec rewritten to
+  `flatpak run --command=tether io.github.mh_anwar.Tether apps <package>`. Ids are
+  `<app id>.phone_<package with _ for .>.desktop`. A copy in the sandbox's private applications folder
+  records the pin for the Apps page. The window still hides the pin button in the Flatpak
+  (`state.me.flatpak` in `ui/app.js`) until this has been tried on a real desktop.
 - Hidden in the Flatpak, because the sandbox can't deliver them: sending this computer's notifications to
-  the phone (needs `BecomeMonitor` on the session bus, which the D-Bus proxy refuses), pinning phone apps
-  to the app menu (the sandbox's applications folder is private), and the "install updates by themselves"
-  switch.
+  the phone (needs `BecomeMonitor` on the session bus, which the D-Bus proxy refuses) and the "install
+  updates by themselves" switch.
 - Commands the phone runs execute inside the sandbox, so host programs aren't there; the Settings text
   says so. Remote mouse and keyboard need `dotool`/`ydotool`/`wtype`, which the sandbox lacks, so the
   phone's remote input reports itself unavailable unless X11 is in use. Screen lock falls back to
@@ -89,8 +95,10 @@ Left:
    `gnome-51` builder image in `release.yml` together, then a dispatched Release build to prove it.
 2. Bundle `adb` (android-tools) and `scrcpy` (meson; SDL3 + FFmpeg) as modules and set `TETHER_ADB` /
    `TETHER_SCRCPY`, so phone apps need no download (Flathub prefers no runtime downloads).
-3. Pinned phone apps through the Dynamic Launcher portal (`org.freedesktop.portal.DynamicLauncher`,
-   `PrepareInstall` then `Install`), with Exec `flatpak run --command=tether io.github.mh_anwar.Tether apps <package>`.
+3. Pinned phone apps: the service side is written (see above) but untried. Try it in a Flatpak on GNOME
+   or KDE, then show the pin button in the Flatpak (`ui/app.js`, the two `state.me?.flatpak` checks on
+   the Apps page) and run `apps_menu_set` off the API's worker threads (`spawn_blocking`, as
+   `settings_set` does), since it waits for the portal's dialog.
 4. Sending this computer's notifications: needs `--socket=session-bus` (Flathub asks for a reason) or a
    different source of notifications; until then it stays hidden.
 5. Screenshots in the metainfo, hosted in the public repo (Flathub's `metainfo-missing-screenshots` is an
