@@ -112,6 +112,10 @@ PEER_BAD = [
     ("Tried to send an unsupported packet type", "peer wanted to send a type Tether doesn't list as incoming"),
     ("Discarding packet that's too large", "a Tether packet exceeded the peer's size limit"),
     ("Ignoring clipboard without timestamp", "clipboard.connect without timestamp"),
+    # core/backends/pairinghandler.cpp packetReceived
+    ("Ignoring pairing request without timestamp", "Tether's pair request lacked a timestamp"),
+    ("Device clocks are out of sync", "pair timestamps more than 30 min apart"),
+    ("Ignoring second pairing request", "Tether sent a second pair request while one was pending"),
     ("Directory traversal", "unsafe file name"),
     ("File transfer failed", "a file from Tether didn't arrive"),
 ]
