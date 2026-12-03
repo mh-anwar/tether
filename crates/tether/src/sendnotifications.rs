@@ -33,11 +33,15 @@ fn notification_packet(id: u32, n: &Notify) -> Packet {
 fn allowed(n: &Notify) -> bool {
     allowed_by(&crate::config::Config::load().unwrap_or_default(), n)
 }
-/// Off by default; never our own notifications or the phone's, which we mirrored (they'd loop back).
+/// Off by default; never our own notifications or a phone's, which we (or KDE Connect, GSConnect,
+/// Valent running alongside) mirrored: they'd loop back. Like kdeconnect-kde
+/// dbusnotificationslistener.cpp `onNotify`, one without a summary isn't sent either.
 fn allowed_by(cfg: &crate::config::Config, n: &Notify) -> bool {
     cfg.send_notifications
+        && !n.3.trim().is_empty()
         && !n.0.eq_ignore_ascii_case("tether")
         && !n.6.contains_key("x-tether-mirrored")
+        && !n.6.contains_key("x-kdeconnect-source-device")
         && !cfg
             .notification_blocklist
             .iter()
@@ -188,6 +192,8 @@ pub async fn run(s: Service) {
                 } else if let Some(serial) = h.reply_serial() {
                     let key = (h.destination().map(|v|v.to_string()).unwrap_or_default(),serial);
                     if let Some(n) = pending.remove(&key) { if let Ok(id) = message.body().deserialize::<u32>() {
+                        // Resident notifications may never close; don't let the set grow forever.
+                        if known.len() > 4096 { known.clear(); }
                         known.insert(id); let svc = s.clone(); tokio::spawn(async move { forward(&svc,id,n).await; });
                     }}
                 } else if h.member().map(|m|m.as_str()) == Some("NotificationClosed") {
@@ -294,5 +300,13 @@ mod tests {
         assert!(!allowed_by(&cfg, &from_app("Tether", HashMap::new())));
         let hints = HashMap::from([("x-tether-mirrored".to_string(), OwnedVariant::from(true))]);
         assert!(!allowed_by(&cfg, &from_app("WhatsApp", hints)));
+        let hints = HashMap::from([(
+            "x-kdeconnect-source-device".to_string(),
+            OwnedVariant::try_from(zbus::Variant::from("Phone")).unwrap(),
+        )]);
+        assert!(!allowed_by(&cfg, &from_app("WhatsApp", hints)));
+        let mut empty = from_app("Editor", HashMap::new());
+        empty.3 = " ".into();
+        assert!(!allowed_by(&cfg, &empty), "no summary");
     }
 }

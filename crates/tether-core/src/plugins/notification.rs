@@ -29,6 +29,12 @@ pub struct Notification {
     pub icon_path: Option<String>,
 }
 
+/// A phone shows a few dozen at most; past this the oldest is forgotten so a broken or hostile
+/// peer can't grow memory without bound.
+const MAX_NOTIFICATIONS: usize = 500;
+/// Android shows at most three action buttons; a little slack for other senders.
+const MAX_ACTIONS: usize = 8;
+
 pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
     let Some(id) = p.str("id").map(String::from) else {
         return;
@@ -59,6 +65,8 @@ pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
+                    .filter(|t| !t.is_empty())
+                    .take(MAX_ACTIONS)
                     .map(String::from)
                     .collect()
             })
@@ -71,6 +79,17 @@ pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
             .and_then(|old| old.icon_path.clone()),
         id: id.clone(),
     };
+    if !data.notifications.contains_key(&id) && data.notifications.len() >= MAX_NOTIFICATIONS {
+        let oldest = data
+            .notifications
+            .values()
+            .min_by_key(|n| n.time)
+            .map(|n| n.id.clone());
+        if let Some(old) = oldest {
+            data.notifications.remove(&old);
+            out.updates.push(Update::NotificationRemoved { id: old });
+        }
+    }
     data.notifications.insert(id, n.clone());
     out.updates.push(Update::Notification(n));
 }
@@ -88,4 +107,62 @@ pub fn reply(reply_id: &str, message: &str) -> Packet {
 
 pub fn action(id: &str, action: &str) -> Packet {
     Packet::new(ACTION, json!({"key": id, "action": action}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handle_one(data: &mut DeviceData, body: Value) -> Outcome {
+        let mut out = Outcome::default();
+        handle(data, &Packet::new(NOTIFICATION, body), &mut out);
+        out
+    }
+
+    #[test]
+    fn android_fields_and_hostile_input() {
+        let mut data = DeviceData::default();
+        // What NotificationsPlugin.kt sends: time as a string, lowercase MD5 hash, actions.
+        handle_one(
+            &mut data,
+            json!({"id": "0|com.app|1|null|10", "appName": "App", "title": "Hi", "text": "there",
+                "time": "1700000000000", "isClearable": true, "silent": false,
+                "requestReplyId": "uuid", "actions": ["Mark as read", 5, ""],
+                "payloadHash": "0123456789abcdef0123456789abcdef"}),
+        );
+        let n = &data.notifications["0|com.app|1|null|10"];
+        assert_eq!(n.time, 1_700_000_000_000);
+        assert_eq!(n.actions, ["Mark as read"]);
+        assert_eq!(n.reply_id.as_deref(), Some("uuid"));
+        // Contents blocked for the app on the phone: only the ticker or nothing at all.
+        handle_one(&mut data, json!({"id": "b", "ticker": "App: new message"}));
+        assert_eq!(data.notifications["b"].text, "App: new message");
+        // Wrong types don't panic; a missing id is ignored.
+        handle_one(
+            &mut data,
+            json!({"id": "c", "title": 3, "actions": "x", "time": [1]}),
+        );
+        assert!(handle_one(&mut data, json!({"title": "no id"}))
+            .updates
+            .is_empty());
+        // Removal.
+        let out = handle_one(&mut data, json!({"id": "b", "isCancel": true}));
+        assert!(matches!(&out.updates[..], [Update::NotificationRemoved { id }] if id == "b"));
+        assert!(!data.notifications.contains_key("b"));
+    }
+
+    #[test]
+    fn notification_count_is_bounded() {
+        let mut data = DeviceData::default();
+        for i in 0..MAX_NOTIFICATIONS + 10 {
+            handle_one(
+                &mut data,
+                json!({"id": format!("n{i}"), "time": i, "title": "t",
+                    "actions": vec!["a"; 100]}),
+            );
+        }
+        assert_eq!(data.notifications.len(), MAX_NOTIFICATIONS);
+        assert!(!data.notifications.contains_key("n0"));
+        assert_eq!(data.notifications["n509"].actions.len(), MAX_ACTIONS);
+    }
 }

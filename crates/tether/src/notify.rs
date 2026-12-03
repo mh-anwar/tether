@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tether_core::{plugins::Update, Event, PairState, Service};
+use tether_core::{
+    plugins::{Notification, Update},
+    Event, PairState, Service,
+};
 use tokio::sync::broadcast::error::RecvError;
 use tracing::debug;
 
@@ -76,10 +79,197 @@ impl Held {
     }
 }
 
+/// A phone notification on screen, keyed by the desktop's id for it.
+struct Popup {
+    device: String,
+    phone_id: String,
+    key: String,
+    reply_id: Option<String>,
+    actions: Vec<String>,
+    icon: Option<String>,
+    screenshot: bool,
+}
+
+/// What a click on a pop-up asks for.
+#[derive(Debug, PartialEq)]
+enum Click {
+    /// Send this to the phone (an action button or an inline reply).
+    Phone(tether_core::Packet),
+    /// Open the window's notifications, where the full reply box is.
+    OpenWindow,
+    Screenshot(&'static str),
+    Nothing,
+}
+
+/// Action list for Notify: phone actions as "a<index>", a reply button when the app takes
+/// replies, and "default" for a click on the pop-up itself. kdeconnect-kde
+/// plugins/notifications/notification.cpp offers the same: the phone's actions and a Reply.
+fn popup_actions(p: &Popup, caps: &[String]) -> Vec<String> {
+    let mut v = vec![];
+    if !caps.iter().any(|c| c == "actions") {
+        return v;
+    }
+    if p.screenshot {
+        for (k, label) in [("copy", "Copy"), ("save", "Save")] {
+            v.extend([k.to_string(), label.to_string()]);
+        }
+        return v;
+    }
+    // GNOME shows three buttons at most; the reply counts as one.
+    let room = if p.reply_id.is_some() { 2 } else { 3 };
+    for (i, a) in p.actions.iter().take(room).enumerate() {
+        v.extend([format!("a{i}"), a.clone()]);
+    }
+    if p.reply_id.is_some() {
+        // With the "inline-reply" capability (KDE Plasma) this becomes a text field and the answer
+        // arrives as NotificationReplied; elsewhere it is a button and opens the window.
+        v.extend(["inline-reply".to_string(), "Reply".to_string()]);
+    }
+    v.extend(["default".to_string(), "Open Tether".to_string()]);
+    v
+}
+
+fn click(p: &Popup, key: &str, reply: Option<&str>) -> Click {
+    use tether_core::plugins::notification;
+    if let Some(text) = reply {
+        return match (&p.reply_id, text.trim().is_empty()) {
+            (Some(id), false) => Click::Phone(notification::reply(id, text)),
+            _ => Click::Nothing,
+        };
+    }
+    match key {
+        "default" | "inline-reply" => Click::OpenWindow,
+        "copy" if p.screenshot => Click::Screenshot("copy"),
+        "save" if p.screenshot => Click::Screenshot("save"),
+        k => k
+            .strip_prefix('a')
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| p.actions.get(i))
+            .map_or(Click::Nothing, |a| {
+                Click::Phone(notification::action(&p.phone_id, a))
+            }),
+    }
+}
+
+/// Pop-ups for phone notifications go over one session connection kept for the daemon's life:
+/// KDE Plasma sends ActionInvoked and NotificationReplied only to the connection that created
+/// the notification.
+struct Desk {
+    conn: zbus::Connection,
+    caps: Vec<String>,
+}
+
+impl Desk {
+    async fn open() -> Option<(Desk, Option<zbus::MessageStream>)> {
+        let conn = zbus::Connection::session().await.ok()?;
+        let caps = conn
+            .call_method(
+                Some(NOTIFICATIONS),
+                PATH,
+                Some(NOTIFICATIONS),
+                "GetCapabilities",
+                &(),
+            )
+            .await
+            .ok()
+            .and_then(|r| r.body().deserialize::<Vec<String>>().ok())
+            .unwrap_or_default();
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(NOTIFICATIONS)
+            .interface(NOTIFICATIONS)
+            .build()
+            .ok();
+        let stream = match rule {
+            Some(rule) => {
+                zbus::MessageStream::for_match_rule(rule, &conn, std::num::NonZeroUsize::new(64))
+                    .await
+                    .ok()
+            }
+            None => None,
+        };
+        Some((Desk { conn, caps }, stream))
+    }
+
+    async fn show(&self, n: &Notification, p: &Popup, replaces: u32) -> Option<u32> {
+        let summary = if n.title.is_empty() { &n.app } else { &n.title };
+        // A phone can send megabytes of text; a pop-up shows a few lines.
+        let body: String = n.text.chars().take(MAX_BODY_CHARS).collect();
+        let actions = popup_actions(p, &self.caps);
+        let mut hints: HashMap<&str, zbus::Variant> = HashMap::new();
+        hints.insert("x-tether-mirrored", "true".into());
+        // KDE Connect's sendnotifications (and GSConnect, Valent) skip this hint, so a phone
+        // notification isn't sent back to the phone when they run alongside.
+        hints.insert("x-kdeconnect-source-device", p.device.as_str().into());
+        if p.reply_id.is_some() {
+            hints.insert("x-kde-reply-placeholder-text", "Reply".into());
+        }
+        let reply = self
+            .conn
+            .call_method(
+                Some(NOTIFICATIONS),
+                PATH,
+                Some(NOTIFICATIONS),
+                "Notify",
+                &(
+                    n.app.as_str(),
+                    replaces,
+                    p.icon.as_deref().unwrap_or(""),
+                    summary.as_str(),
+                    escape(&body),
+                    actions,
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await
+            .map_err(|e| debug!("desktop notification failed: {e}"))
+            .ok()?;
+        reply.body().deserialize::<u32>().ok()
+    }
+
+    async fn close(&self, id: u32) {
+        let _ = self
+            .conn
+            .call_method(
+                Some(NOTIFICATIONS),
+                PATH,
+                Some(NOTIFICATIONS),
+                "CloseNotification",
+                &(id,),
+            )
+            .await;
+    }
+}
+
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+const MAX_BODY_CHARS: usize = 2000;
+
+async fn next_signal(s: &mut Option<zbus::MessageStream>) -> Option<zbus::Message> {
+    use futures_util::StreamExt;
+    match s {
+        Some(st) => match st.next().await {
+            Some(Ok(m)) => Some(m),
+            Some(Err(_)) => None,
+            None => {
+                *s = None;
+                None
+            }
+        },
+        None => std::future::pending().await,
+    }
+}
+
 pub async fn mirror(service: Service) {
     let mut events = service.subscribe();
-    // phone notification id -> desktop notification id, so dismissals on the phone close ours.
-    let mut shown: HashMap<String, notify_rust::NotificationHandle> = HashMap::new();
+    let (desk, mut signals) = match Desk::open().await {
+        Some((d, s)) => (Some(d), s),
+        None => (None, None),
+    };
+    // device/phone notification id -> desktop id, so dismissals on the phone close ours.
+    let mut shown: HashMap<String, u32> = HashMap::new();
+    let mut popups: HashMap<u32, Popup> = HashMap::new();
     let mut held = Held::default();
     let mut tick = tokio::time::interval(Duration::from_secs(20));
     loop {
@@ -89,6 +279,50 @@ pub async fn mirror(service: Service) {
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             },
+            m = next_signal(&mut signals) => {
+                let Some(m) = m else { continue };
+                let header = m.header();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                let (id, key, reply) = match member.as_str() {
+                    "ActionInvoked" => match m.body().deserialize::<(u32, String)>() {
+                        Ok((id, key)) => (id, key, None),
+                        Err(_) => continue,
+                    },
+                    "NotificationReplied" => match m.body().deserialize::<(u32, String)>() {
+                        Ok((id, text)) => (id, String::new(), Some(text)),
+                        Err(_) => continue,
+                    },
+                    "NotificationClosed" => {
+                        if let Ok((id, _)) = m.body().deserialize::<(u32, u32)>() {
+                            if let Some(p) = popups.remove(&id) {
+                                if shown.get(&p.key) == Some(&id) {
+                                    shown.remove(&p.key);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let Some(p) = popups.get(&id) else { continue };
+                match click(p, &key, reply.as_deref()) {
+                    Click::Phone(packet) => {
+                        if let Err(e) = service.send(&p.device, packet) {
+                            debug!("notification action not sent: {e}");
+                        }
+                    }
+                    Click::OpenWindow => {
+                        tokio::spawn(crate::tray::open_window_with(
+                            serde_json::json!({"event": "show_notifications"}),
+                        ));
+                    }
+                    Click::Screenshot(action) => {
+                        tokio::spawn(screenshot_action(service.clone(), p.device.clone(), action));
+                    }
+                    Click::Nothing => {}
+                }
+                continue;
+            }
             _ = tick.tick() => {
                 if !ENABLED.load(Ordering::Relaxed) {
                     held = Held::default();
@@ -106,48 +340,54 @@ pub async fn mirror(service: Service) {
                 device_id,
                 update: Update::Notification(n),
             } => {
+                let key = format!("{device_id}/{}", n.id);
+                let on_screen = shown.get(&key).copied();
+                // Silent updates (resent on connect, or the icon arriving after the pop-up) only
+                // refresh a pop-up that is still on screen, as kdeconnect-kde does.
+                let refresh_only = n.silent;
                 if !ENABLED.load(Ordering::Relaxed)
                     || PAUSED.load(Ordering::Relaxed)
-                    || n.silent
+                    || (refresh_only && on_screen.is_none())
                     || (n.title.is_empty() && n.text.is_empty())
                 {
                     continue;
                 }
-                let key = format!("{device_id}/{}", n.id);
-                if quiet() && !has_code(&format!("{} {}", n.title, n.text)) {
+                if !refresh_only && quiet() && !has_code(&format!("{} {}", n.title, n.text)) {
                     held.add(key, n.app.clone());
                     continue;
                 }
-                let replaces = shown.get(&key).map(|h| h.id());
-                let summary = if n.title.is_empty() {
-                    n.app.clone()
-                } else {
-                    n.title.clone()
+                let Some(desk) = &desk else { continue };
+                let popup = Popup {
+                    device: device_id.clone(),
+                    phone_id: n.id.clone(),
+                    key: key.clone(),
+                    reply_id: n.reply_id.clone(),
+                    actions: n.actions.clone(),
+                    icon: n.icon_path.clone(),
+                    screenshot: crate::phonefiles::is_screenshot(&n.app, &n.title, &n.text),
                 };
-                let mut desk = notify_rust::Notification::new();
-                desk.hint(notify_rust::Hint::Custom(
-                    "x-tether-mirrored".into(),
-                    "true".into(),
-                ));
-                desk.appname(&n.app)
-                    .summary(&summary)
-                    .body(&escape(&n.text));
-                if let Some(icon) = &n.icon_path {
-                    desk.icon(icon);
+                if refresh_only {
+                    // Nothing new to show: don't make the server pop it up again.
+                    let same_icon = on_screen
+                        .and_then(|id| popups.get(&id))
+                        .is_some_and(|p| p.icon == popup.icon);
+                    if same_icon {
+                        continue;
+                    }
                 }
-                if let Some(id) = replaces {
-                    desk.id(id);
-                }
-                if crate::phonefiles::is_screenshot(&n.app, &n.title, &n.text) {
-                    // Waiting for the click owns the handle, so this one isn't closed from the phone.
-                    desk.action("copy", "Copy").action("save", "Save");
-                    shown.remove(&key);
-                    tokio::spawn(screenshot_actions(service.clone(), device_id, desk));
-                    continue;
-                }
-                match show(desk).await {
-                    Some(h) => {
-                        shown.insert(key, h);
+                let replaces = on_screen.unwrap_or(0);
+                match desk.show(&n, &popup, replaces).await {
+                    Some(id) => {
+                        if replaces != 0 && replaces != id {
+                            popups.remove(&replaces);
+                        }
+                        shown.insert(key, id);
+                        popups.insert(id, popup);
+                        // Resident pop-ups that never close: keep the maps bounded.
+                        if popups.len() > 512 {
+                            popups.clear();
+                            shown.clear();
+                        }
                     }
                     None => debug!("desktop notification failed"),
                 }
@@ -159,8 +399,11 @@ pub async fn mirror(service: Service) {
                 let key = format!("{device_id}/{id}");
                 // Read or dismissed on the phone before the summary: nothing to tell about.
                 held.remove(&key);
-                if let Some(h) = shown.remove(&key) {
-                    let _ = tokio::task::spawn_blocking(move || h.close()).await;
+                if let Some(id) = shown.remove(&key) {
+                    popups.remove(&id);
+                    if let Some(desk) = &desk {
+                        desk.close(id).await;
+                    }
                 }
             }
             Event::Update {
@@ -253,20 +496,8 @@ async fn missed_call_actions(
     }
 }
 
-/// Shows a screenshot notification and acts on its Copy or Save button.
-async fn screenshot_actions(service: Service, device_id: String, desk: notify_rust::Notification) {
-    let clicked = tokio::task::spawn_blocking(move || {
-        let handle = desk.show().ok()?;
-        let mut clicked = None;
-        handle.wait_for_action(|a| clicked = Some(a.to_string()));
-        clicked
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(action) = clicked.filter(|a| a == "copy" || a == "save") else {
-        return;
-    };
+/// Copy or Save on a screenshot pop-up.
+async fn screenshot_action(service: Service, device_id: String, action: &'static str) {
     let mut progress = notify_rust::Notification::new();
     progress
         .appname("Tether")
@@ -368,8 +599,9 @@ fn show_summary(text: String) {
     tokio::spawn(async move {
         let clicked = tokio::task::spawn_blocking(move || {
             let mut desk = notify_rust::Notification::new();
+            // The summary is plain text in the spec; only the body takes markup.
             desk.appname("Tether")
-                .summary(&escape(&text))
+                .summary(&text)
                 .body("Open Tether to read them.")
                 .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
                 .action("default", "Open Tether");
@@ -452,6 +684,66 @@ mod tests {
             summary_text(&apps(&["A", "A", "B", "C"])),
             "4 notifications from A, B and C"
         );
+    }
+
+    fn popup(reply: bool, actions: &[&str]) -> Popup {
+        Popup {
+            device: "d".into(),
+            phone_id: "0|com.chat|1".into(),
+            key: "d/0|com.chat|1".into(),
+            reply_id: reply.then(|| "uuid".into()),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            icon: None,
+            screenshot: false,
+        }
+    }
+
+    #[test]
+    fn popup_buttons_send_actions_and_replies_to_the_phone() {
+        let caps = vec!["actions".to_string(), "body".to_string()];
+        let p = popup(true, &["Mark as read", "Mute", "Archive"]);
+        assert_eq!(
+            popup_actions(&p, &caps),
+            [
+                "a0",
+                "Mark as read",
+                "a1",
+                "Mute",
+                "inline-reply",
+                "Reply",
+                "default",
+                "Open Tether"
+            ]
+        );
+        assert!(popup_actions(&p, &[]).is_empty(), "server without buttons");
+        let Click::Phone(action) = click(&p, "a1", None) else {
+            panic!("no action packet")
+        };
+        assert_eq!(action.kind, "kdeconnect.notification.action");
+        assert_eq!(
+            (action.str("key"), action.str("action")),
+            (Some("0|com.chat|1"), Some("Mute"))
+        );
+        let Click::Phone(reply) = click(&p, "", Some("On my way")) else {
+            panic!("no reply packet")
+        };
+        assert_eq!(reply.kind, "kdeconnect.notification.reply");
+        assert_eq!(
+            (reply.str("requestReplyId"), reply.str("message")),
+            (Some("uuid"), Some("On my way"))
+        );
+        assert_eq!(click(&p, "", Some("  ")), Click::Nothing);
+        assert_eq!(click(&p, "inline-reply", None), Click::OpenWindow);
+        assert_eq!(click(&p, "a9", None), Click::Nothing);
+        assert_eq!(click(&p, "copy", None), Click::Nothing);
+        assert_eq!(click(&popup(false, &[]), "", Some("hi")), Click::Nothing);
+        let mut shot = popup(false, &["Share"]);
+        shot.screenshot = true;
+        assert_eq!(
+            popup_actions(&shot, &caps),
+            ["copy", "Copy", "save", "Save"]
+        );
+        assert_eq!(click(&shot, "save", None), Click::Screenshot("save"));
     }
 
     #[test]
