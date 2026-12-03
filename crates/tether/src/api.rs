@@ -6,7 +6,6 @@
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
 use anyhow::{anyhow, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tether_core::{
     plugins::{self, notification, sms, telephony},
@@ -19,22 +18,18 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Request {
-    pub id: u64,
-    pub method: String,
-    #[serde(default)]
-    pub params: Value,
-}
-
 pub async fn serve(service: Service, path: &Path) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
+    // Only the daemon holding the lock gets here, so a socket left by a crashed one is stale.
     let _ = std::fs::remove_file(path);
     let listener =
         UnixListener::bind(path).with_context(|| format!("binding {}", path.display()))?;
+    // The folder is already private; this keeps the socket private too if it is ever moved or
+    // the folder is shared (the Flatpak app folder).
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     loop {
         let (stream, _) = listener.accept().await?;
         tokio::spawn(handle_conn(service.clone(), stream));
@@ -85,19 +80,24 @@ async fn handle_conn(service: Service, stream: UnixStream) {
     });
     let mut reader = BufReader::new(rd);
     while let Ok(Some(line)) = request_line(&mut reader).await {
-        let req: Request = match serde_json::from_slice(&line) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let (id, method, params) = match parse_request(&line) {
             Ok(r) => r,
-            Err(e) => {
+            Err((id, e)) => {
+                // Answer instead of dropping it, or a client waiting on this id would hang.
                 debug!("bad request: {e}");
+                let _ = tx.send(json!({"id": id, "error": e})).await;
                 continue;
             }
         };
         let (service, tx) = (service.clone(), tx.clone());
         // Each request runs on its own so a slow file transfer doesn't block the rest.
         tokio::spawn(async move {
-            let reply = match call(&service, &req.method, &req.params).await {
-                Ok(result) => json!({"id": req.id, "result": result}),
-                Err(e) => json!({"id": req.id, "error": e.to_string()}),
+            let reply = match call(&service, &method, &params).await {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(e) => json!({"id": id, "error": human_error(&e)}),
             };
             let _ = tx.send(reply).await;
         });
@@ -108,16 +108,75 @@ async fn handle_conn(service: Service, stream: UnixStream) {
     let _ = writer.await;
 }
 
+/// Splits a request line into id, method and params. On failure, the id to answer with (null
+/// when even that can't be read) and why.
+fn parse_request(line: &[u8]) -> std::result::Result<(Value, String, Value), (Value, String)> {
+    let v: Value = serde_json::from_slice(line)
+        .map_err(|e| (Value::Null, format!("Not a JSON request: {e}")))?;
+    let Some(obj) = v.as_object() else {
+        return Err((Value::Null, "A request must be a JSON object".into()));
+    };
+    let id = obj.get("id").cloned().unwrap_or(Value::Null);
+    if !(id.is_u64() || id.is_string()) {
+        return Err((id, "'id' must be a number or a string".into()));
+    }
+    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        return Err((id, "'method' must be a string".into()));
+    };
+    let params = match obj.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => return Err((id, "'params' must be an object".into())),
+    };
+    Ok((id, method.to_string(), params))
+}
+
+/// The message a person sees (the window shows it as is, the command line prints it), so the
+/// core's terse errors become sentences.
+fn human_error(e: &anyhow::Error) -> String {
+    use tether_core::Error as E;
+    // Only a bare core error: a caller that added its own context already said it better.
+    match e.chain().next().and_then(|top| top.downcast_ref::<E>()) {
+        Some(E::NotConnected(_)) => {
+            "The phone isn't connected. Open KDE Connect on it, on the same network.".into()
+        }
+        Some(E::NotPaired(_)) => "This phone isn't paired yet.".into(),
+        Some(E::UnknownDevice(_)) => "No phone with that id. It may have been forgotten.".into(),
+        Some(E::Timeout) => "The phone didn't answer in time.".into(),
+        Some(E::Protocol(m)) => sentence(m),
+        _ => format!("{e:#}"),
+    }
+}
+
+fn sentence(m: &str) -> String {
+    let mut c = m.chars();
+    match c.next() {
+        Some(f) => {
+            let mut out: String = f.to_uppercase().chain(c).collect();
+            if !out.ends_with(['.', '!', '?']) {
+                out.push('.');
+            }
+            out
+        }
+        None => m.into(),
+    }
+}
+
 fn s<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
-    p.get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("missing '{key}'"))
+    match p.get(key) {
+        Some(Value::String(v)) => Ok(v),
+        None | Some(Value::Null) => Err(anyhow!("missing '{key}'")),
+        Some(_) => Err(anyhow!("'{key}' must be text")),
+    }
 }
 
 fn i(p: &Value, key: &str) -> Result<i64> {
-    p.get(key)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| anyhow!("missing '{key}'"))
+    match p.get(key) {
+        None | Some(Value::Null) => Err(anyhow!("missing '{key}'")),
+        Some(v) => v
+            .as_i64()
+            .ok_or_else(|| anyhow!("'{key}' must be a whole number")),
+    }
 }
 
 /// Events from the service itself (not from a phone) to every connected window.
@@ -196,8 +255,10 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             ok()
         }
         "connect" => {
-            let addr = crate::config::parse_addr(s(p, "address")?)
-                .ok_or_else(|| anyhow!("not an address"))?;
+            let given = s(p, "address")?;
+            let addr = crate::config::parse_addr(given).ok_or_else(|| {
+                anyhow!("\"{given}\" isn't an address. It looks like 192.168.1.20.")
+            })?;
             svc.add_manual_address(addr);
             ok()
         }
@@ -330,8 +391,11 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "apps_windows" => Ok(crate::apps::windows()),
         "apps_close" => Ok(crate::apps::close(p.get("package").and_then(Value::as_str))),
         _ => {
-            let dev = s(p, "device")?;
-            match method {
+            // Checked after the method is known, so an unknown method says so rather than asking
+            // for a device. No device has the empty id, so a missing one can't reach a phone.
+            let given = s(p, "device");
+            let dev = *given.as_ref().unwrap_or(&"");
+            let result = match method {
                 "keyboard" => {
                     let key: plugins::mousepad::Key = serde_json::from_value(p.clone())?;
                     let packet =
@@ -411,7 +475,7 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                 }
                 "media_action" => {
                     let pkt = plugins::mpris::action(s(p, "player")?, s(p, "action")?)
-                        .ok_or_else(|| anyhow!("unknown media action"))?;
+                        .ok_or_else(|| anyhow!("Unknown media action"))?;
                     svc.send(dev, pkt)?;
                     ok()
                 }
@@ -481,7 +545,11 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                     let n = svc.share_file(dev, Path::new(s(p, "path")?)).await?;
                     Ok(json!({"bytes": n}))
                 }
-                _ => Err(anyhow!("unknown method '{method}'")),
+                _ => return Err(anyhow!("Unknown method '{method}'")),
+            };
+            match given {
+                Err(e) => Err(e),
+                Ok(_) => result,
             }
         }
     }
@@ -517,6 +585,42 @@ async fn request_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Resul
 #[cfg(test)]
 mod limit_tests {
     use super::*;
+
+    #[test]
+    fn bad_requests_get_a_reason_and_their_id() {
+        let bad = |line: &str| parse_request(line.as_bytes()).unwrap_err();
+        assert_eq!(bad("{nope").0, Value::Null);
+        assert_eq!(bad("[1]").1, "A request must be a JSON object");
+        assert_eq!(
+            bad(r#"{"id":4,"method":7}"#),
+            (json!(4), "'method' must be a string".into())
+        );
+        assert_eq!(
+            bad(r#"{"id":4.5,"method":"x"}"#).1,
+            "'id' must be a number or a string"
+        );
+        assert_eq!(bad(r#"{"id":"a","method":"x","params":[]}"#).0, json!("a"));
+        let (id, method, params) = parse_request(br#"{"id":2,"method":"devices"}"#).unwrap();
+        assert_eq!(
+            (id, method.as_str(), params),
+            (json!(2), "devices", json!({}))
+        );
+        let e = anyhow::Error::from(tether_core::Error::NotConnected("x".into()));
+        assert!(human_error(&e).starts_with("The phone isn't connected"));
+        let e = anyhow::Error::from(tether_core::Error::Protocol("no pairing request".into()));
+        assert_eq!(human_error(&e), "No pairing request.");
+        let e =
+            anyhow::Error::from(tether_core::Error::NotConnected("x".into())).context("Own words");
+        assert_eq!(human_error(&e), "Own words: device x is not connected");
+        assert_eq!(
+            s(&json!({"k": 1}), "k").unwrap_err().to_string(),
+            "'k' must be text"
+        );
+        assert_eq!(
+            i(&json!({"k": "1"}), "k").unwrap_err().to_string(),
+            "'k' must be a whole number"
+        );
+    }
     #[tokio::test]
     async fn request_lines_are_bounded() {
         let bytes = vec![b'x'; MAX_REQUEST_LINE + 1];
