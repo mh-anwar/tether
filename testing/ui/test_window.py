@@ -606,6 +606,16 @@ try:
         d.execute_script("state.transfers = state.transfers.filter((t) => t.name !== 'to-phone.txt'); renderFeed();")
     check("the files panel says which way files went", files_panel_heading)
 
+    def draft_survives_reconnect():
+        # The phone dropping out and coming back rebuilds the conversation pane; a half-typed text stays.
+        d.execute_script("showView('messages'); selectThread(heads()[0].thread_id);")
+        box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+        box.send_keys("Not finished yet")
+        d.execute_script("renderThreadPane(true)")
+        assert d.find_element(By.CSS_SELECTOR, ".composer textarea").get_attribute("value") == "Not finished yet"
+        d.execute_script("const t = document.querySelector('.composer textarea'); t.value = '';")
+    check("a half-typed text survives the phone reconnecting", draft_survives_reconnect)
+
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.
         field = (By.CSS_SELECTOR, "[data-key=set-device_name]")

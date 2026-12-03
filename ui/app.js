@@ -649,8 +649,16 @@ function renderThreadPane(rebuild) {
   if (!pane) return;
   const id = state.selected;
   if (rebuild || pane.dataset.thread !== String(id)) {
+    // The phone dropping out or coming back rebuilds the pane (the composer turns off and on);
+    // what was being typed into this conversation stays.
+    const old = pane.dataset.thread === String(id) ? $('.composer textarea', pane) : null;
+    const draft = old?.value || '', hadFocus = old && document.activeElement === old;
     pane.dataset.thread = String(id);
-    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off' }), id !== null ? buildComposer() : '');
+    const composer = id !== null ? buildComposer() : '';
+    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off' }), composer);
+    const ta = composer && $('textarea', composer);
+    if (ta && draft) { ta.value = draft; ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+    if (ta && hadFocus && !ta.disabled) ta.focus();
   }
   renderBanners();
   const head = $('.thread-head', pane);
