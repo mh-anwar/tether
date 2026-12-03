@@ -48,21 +48,19 @@ fn x11(i: &Input) -> Result<()> {
         fake(BUTTON_RELEASE_EVENT, b, 0, 0)
     };
     if i.scroll {
-        for _ in 0..((i.dy.abs() / 5.).ceil() as usize).clamp(0, 50) {
-            click(if i.dy > 0. { 5 } else { 4 })?;
-        }
-        for _ in 0..((i.dx.abs() / 5.).ceil() as usize).clamp(0, 50) {
-            click(if i.dx > 0. { 7 } else { 6 })?;
+        for b in scroll_buttons(i.dx, i.dy) {
+            click(b)?;
         }
     } else if i.dx != 0. || i.dy != 0. {
         let p = c.query_pointer(root)?.reply()?;
+        let (dx, dy) = i.motion(f64::from(c.setup().roots[screen].width_in_pixels));
         fake(
             MOTION_NOTIFY_EVENT,
             0,
-            (f64::from(p.root_x) + i.dx)
+            (f64::from(p.root_x) + dx)
                 .clamp(0., f64::from(c.setup().roots[screen].width_in_pixels) - 1.)
                 as i16,
-            (f64::from(p.root_y) + i.dy)
+            (f64::from(p.root_y) + dy)
                 .clamp(0., f64::from(c.setup().roots[screen].height_in_pixels) - 1.)
                 as i16,
         )?;
@@ -182,6 +180,15 @@ fn x11(i: &Input) -> Result<()> {
     c.flush()?;
     result
 }
+/// X11 wheel buttons for a phone scroll. Positive `dy` is wheel up (button 4), as in
+/// kdeconnect-kde plugins/mousepad/x11remoteinput.cpp (`dy > 0` -> MouseWheelUp) and its libei
+/// path (`dy * -1`); Android's MousePadActivity already applies the user's reverse-scroll setting.
+fn scroll_buttons(dx: f64, dy: f64) -> Vec<u8> {
+    let clicks = |d: f64| ((d.abs() / 5.).ceil() as usize).clamp(0, 50);
+    let mut v = vec![if dy > 0. { 4 } else { 5 }; clicks(dy)];
+    v.extend(vec![if dx > 0. { 7 } else { 6 }; clicks(dx)]);
+    v
+}
 fn key_name(sym: u32) -> Option<String> {
     Some(
         match sym {
@@ -213,12 +220,14 @@ fn key_name(sym: u32) -> Option<String> {
 }
 async fn wayland(i: &Input) -> Result<()> {
     use tokio::io::AsyncWriteExt;
+    // Wayland doesn't tell other programs the screen size; presenter movement assumes a common one.
+    let (mx, my) = i.motion(1920.);
     if has("dotool") {
         let mut text = String::new();
         if i.scroll {
             text += &format!("wheel {}\nhwheel {}\n", i.dy as i32, i.dx as i32);
         } else {
-            text += &format!("mousemove {} {}\n", i.dx as i32, i.dy as i32);
+            text += &format!("mousemove {} {}\n", mx as i32, my as i32);
         }
         for (on, line) in [
             (i.singleclick, "click left\n"),
@@ -299,8 +308,8 @@ async fn wayland(i: &Input) -> Result<()> {
                 &[
                     "mousemove",
                     "--",
-                    &(i.dx as i32).to_string(),
-                    &(i.dy as i32).to_string(),
+                    &(mx as i32).to_string(),
+                    &(my as i32).to_string(),
                 ],
             )
             .await?;
@@ -384,4 +393,18 @@ async fn wayland(i: &Input) -> Result<()> {
         return Ok(());
     }
     bail!("remote input needs X11, dotool or ydotool")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn phone_scroll_up_is_wheel_up() {
+        assert_eq!(scroll_buttons(0., 3.), [4]);
+        assert_eq!(scroll_buttons(0., -12.), [5, 5, 5]);
+        assert_eq!(scroll_buttons(6., 0.), [7, 7]);
+        assert_eq!(scroll_buttons(-1., 0.), [6]);
+        assert!(scroll_buttons(0., 0.).is_empty());
+        assert_eq!(scroll_buttons(0., 1e9).len(), 50);
+    }
 }
