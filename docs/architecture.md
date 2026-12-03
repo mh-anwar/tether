@@ -191,7 +191,14 @@ uses the same API. Native GTK file selection adds rfd with only its gtk3 backend
   players, or their saved per-player volume when mute-instead is enabled.
 - `sendnotifications` uses a dedicated BecomeMonitor connection (eavesdrop fallback). Notify replies
   provide the actual notification IDs for phone dismissals. It is off by default; mirrored notifications
-  carry `x-tether-mirrored` to prevent loops. An app-name blocklist is in Settings.
+  carry `x-tether-mirrored` to prevent loops; notifications with `x-kdeconnect-source-device` (mirrored by
+  KDE Connect, GSConnect or Valent) or without a summary are skipped too. An app-name blocklist is in Settings.
+- Phone notification pop-ups (`notify.rs`) go over one long-lived session connection (Plasma sends
+  ActionInvoked/NotificationReplied only to the creating connection). Buttons: up to three of the phone's
+  actions (`a<index>` -> `kdeconnect.notification.action`), Reply (`inline-reply`: an inline text field on
+  servers with that capability, sent as `kdeconnect.notification.reply`; elsewhere opens the window), and
+  `default` opens the window. Screenshots get Copy/Save instead. A silent update only refreshes a pop-up
+  still on screen whose icon arrived late; it never pops one up.
 - `received` owns shared text's clipboard and handles file notifications and xdg-open with the window
   closed. The window keeps recent transfers in a "Received from your phone" section at the top of its notifications column (progress while receiving or sending); `received_list` recovers the
   daemon's recent completed files when reopening it. `share_files` sends one batch sequentially.
