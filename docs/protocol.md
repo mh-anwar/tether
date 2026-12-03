@@ -225,6 +225,13 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
   - D->P `kdeconnect.sms.request`: `version: 2`, `addresses: [{address}]` (fallback legacy `phoneNumber`),
     `messageBody`, optional `subID: i64` (camelCase in code; doc comment says `sub_id`, wrong),
     `attachments: [{fileName, base64EncodedFile, mimeType}]`. Desktop sends the same (`K:plugins/sms/smsplugin.cpp` `sendSms`).
+    The phone (`sms/SmsMmsUtils.kt` `sendMessage`) puts the decoded bytes into the MMS untouched: no
+    shrinking, no conversion, and a failure (over the carrier's size limit, no mobile data) is only logged
+    ("TODO: Notify other end"). All three attachment keys are required or the whole list is dropped
+    (`SMSHelper.jsonArrayToAttachmentsList`). Its line reader takes packets up to 32 MB
+    (`backends/lan/LanLink.kt` `MAX_PACKET_SIZE`). Tether: `plugins/mms.rs` caps a message at 1 MB and
+    10 files, and the app re-encodes JPEG/PNG photos to about 280 KB (Android's default carrier limit
+    is 300 KB, `CarrierConfigManager.KEY_MMS_MAX_MESSAGE_SIZE_INT`).
   - D->P `kdeconnect.sms.request_attachment`: `part_id: i64`, `unique_identifier`; P->D
     `kdeconnect.sms.attachment_file`: `filename` (= unique_identifier) + payload (`sms/SmsMmsUtils.kt`).
 - **telephony** (`telephony/TelephonyPlugin.kt`): P->D `kdeconnect.telephony`: `event` = `ringing`|`talking`|`missedCall`,

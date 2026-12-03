@@ -133,8 +133,6 @@ If it fails, capture: A, C, and `tether threads`.
 
 ### 5. Picture messages
 
-Tether shows and saves picture messages; sending pictures from the computer is not a feature yet.
-
 1. Have someone send your phone a picture message.
 2. Open that conversation. Expected: a thumbnail in the conversation.
 3. Click it. Expected: "Picture message" opens, shows "Getting it from your phone", then the picture.
@@ -142,6 +140,22 @@ Tether shows and saves picture messages; sending pictures from the computer is n
 5. Repeat with a short video if you can. Expected: it plays in the viewer.
 
 If it fails, capture: A, C. If it says "Your phone didn't send it", note whether the phone was locked.
+
+Sending a picture (needs mobile data on the phone; Wi-Fi alone can't send MMS):
+
+6. Open a conversation with a friend. Click the paperclip next to the message box, pick a photo taken
+   with a phone camera (a few MB). Expected: a chip with a preview, its size and "made smaller to fit".
+7. Type "Photo test" and press Enter. Expected: the bubble shows the picture and "Sending" until the phone
+   reports it sent (can take up to a minute), then the time. Ask the friend: it arrives as one picture
+   message with the text, upright.
+8. Drag a picture from the file manager onto the open conversation. Expected: "Drop to add to the
+   message", then a chip, not a file sent to the phone.
+9. In a terminal: `tether sms --to <friend's number> --attach ~/Pictures/<photo>.jpg "From the terminal"`.
+   Expected: "Handed to the phone for sending." and it arrives as in step 7.
+10. Try a group conversation, and a HEIC picture if you have one.
+
+If a picture never arrives: capture A, C, the photo's size, and whether the phone's own messages app can
+send the same picture.
 
 ### 6. Notifications
 

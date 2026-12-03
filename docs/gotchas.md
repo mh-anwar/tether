@@ -66,6 +66,9 @@ Traps that already cost time. Add new ones here with the symptom first.
   next announcement. Run `connect` again.
 - Telephony `isCancel` is the string `"true"`; there is no request packet for battery or signal.
 - Sharing UDP 1716 with KDE Connect/Valent (SO_REUSEADDR) splits the phone's announcements; bind exclusively.
+- **A picture message "sends" but never arrives**: the phone sends attachment bytes exactly as given and
+  fails silently over the carrier's MMS limit (300 KB by default, ~1 MB on big carriers). Shrink on the
+  computer (`crates/tether/src/mms.rs`); nothing comes back to say it failed, only a missing echo.
 
 ## Window
 - **Copied text vanishes on X11**: the clipboard owner must stay alive; keep one `arboard::Clipboard`.
