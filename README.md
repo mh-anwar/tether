@@ -72,9 +72,13 @@ tether apps spotify                   # open a phone app in a window
 tether call pickup                    # answer a ringing call, or hang up (good on a shortcut key)
 tether call mute                      # microphone off, or back on
 tether call 5551234567                # call a number through the phone
+tether -d galaxy ping                 # choose a phone by name or id when several are paired
+tether status --json                  # JSON for scripts (also devices, threads, thread)
+tether log                            # where the service's log is, for bug reports
 ```
 
-Run `tether --help` for the full list.
+Run `tether --help` for the full list. Commands exit with status 1 and a one-line reason when
+something goes wrong (Tether isn't running, no phone is paired, the phone is away).
 
 ## Troubleshooting
 
@@ -88,7 +92,9 @@ Connect app. On Samsung phones, also set Settings > Apps > KDE Connect > Battery
 Remote input from the phone works on X11 without extra tools. On Wayland, install `ydotool`, `wtype` or
 `dotool`. Volume control from the phone needs `pactl` (PulseAudio or PipeWire) or `wpctl`.
 
-Calls are only reported. The audio stays on the phone.
+KDE Connect on its own only reports calls; the sound stays on the phone. To answer and talk on the
+computer, pair the phone with the computer over Bluetooth too (PipeWire 1.4 or newer). Settings, Calls
+says what's missing and shows the steps.
 
 ## Building
 
