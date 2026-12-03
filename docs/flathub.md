@@ -22,6 +22,13 @@ Release workflow by hand with workflow_dispatch) or use a machine of your own.
 `cargo-sources.json` is generated, not committed: CI makes it from the tagged commit's `Cargo.lock`, so it
 can't go stale. The Flathub repo will need a committed copy, regenerated with each release.
 
+Linting without flatpak on the box: `appstreamcli validate --pedantic` and `desktop-file-validate` on the
+files in `packaging/flatpak/`; for `flatpak-builder-lint manifest`, install it from its git repo into a venv
+with system site packages (it needs PyGObject plus the `gir1.2-appstream-1.0` and `gir1.2-ostree-1.0`
+typelibs) and put a stand-in `flatpak-builder` on `PATH` that answers `--show-manifest <file>` with the
+manifest as JSON, string sources (`cargo-sources.json`) inlined. Its app-id check downloads and parses
+Flathub's whole app list, which takes minutes on a loaded box.
+
 ## How the sandbox changes Tether
 
 - Start at login goes through the Background portal (`RequestBackground` with `autostart`, command
@@ -62,14 +69,32 @@ The Flatpak has not been built yet (no flatpak-builder run outside CI). First: d
 workflow, install the bundle on a real desktop, and check start at login (the portal dialog), the tray
 icon, notifications and the runtime-programs list above.
 
-1. Point the manifest's source at a release tag (`type: git`, `tag`, `commit`) instead of `type: dir`, and
-   commit `cargo-sources.json` next to it in the Flathub repo.
+Done (2026-12-03, without a build):
+- `packaging/flatpak/flathub-manifest.sh <tag>` writes the Flathub copy of the manifest: the same build with
+  a `type: git` source pinned to the tag and its commit (plus `x-checker-data`, so Flathub's checker opens
+  a PR for each new `vX.Y.Z` tag). The checkout manifest keeps `type: dir` for CI and hand builds. Run it
+  from the Flathub repo checkout and commit the result next to `cargo-sources.json` made from the same tag.
+- `cargo-sources.sh` checked: its pinned flatpak-cargo-generator is the newest version of that file
+  upstream and the hash matches.
+- Lint: `appstreamcli validate --pedantic` passes the metainfo (one pedantic note: the id has capitals,
+  which Flathub allows and changing the id is not worth it). `desktop-file-validate` passes the desktop
+  file after dropping the second main category (`Network;Utility;` listed Tether twice in some menus).
+  `flatpak-builder-lint manifest` on both manifests reports only "GNOME 51 runtime available".
+  Without flatpak on the dev box the linter ran from source with a stand-in for
+  `flatpak-builder --show-manifest`; `flatpak-builder-lint repo` needs a built repo and has not run.
+- Release notes in the metainfo cover every tag (0.1.0 to 1.1.0).
+
+Left:
+1. Move to the GNOME 51 runtime (the linter's one warning): `runtime-version: '51'` in the manifest and the
+   `gnome-51` builder image in `release.yml` together, then a dispatched Release build to prove it.
 2. Bundle `adb` (android-tools) and `scrcpy` (meson; SDL3 + FFmpeg) as modules and set `TETHER_ADB` /
    `TETHER_SCRCPY`, so phone apps need no download (Flathub prefers no runtime downloads).
 3. Pinned phone apps through the Dynamic Launcher portal (`org.freedesktop.portal.DynamicLauncher`,
    `PrepareInstall` then `Install`), with Exec `flatpak run --command=tether io.github.mh_anwar.Tether apps <package>`.
 4. Sending this computer's notifications: needs `--socket=session-bus` (Flathub asks for a reason) or a
    different source of notifications; until then it stays hidden.
-5. Screenshots in the metainfo (hosted in the public repo).
-6. Run `flatpak-builder-lint manifest` and `flatpak-builder-lint repo` and fix what they report.
+5. Screenshots in the metainfo, hosted in the public repo (Flathub's `metainfo-missing-screenshots` is an
+   error at submission). Take them after the window redesign settles; the one in `docs/screenshots/`
+   predates it.
+6. Run `flatpak-builder-lint repo` on a real build and fix what it reports.
 7. Submit: fork `flathub/flathub`, add the manifest on a `new-pr` branch, open the PR, answer review.
