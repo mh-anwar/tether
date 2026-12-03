@@ -7,6 +7,7 @@ function reportError(msg) {
   if (!el) return;
   const t = document.createElement('div');
   t.className = 'toast error';
+  t.setAttribute('role', 'alert');
   t.textContent = `Tether ran into a problem: ${msg}`;
   el.append(t);
   setTimeout(() => t.remove(), 8000);
@@ -196,6 +197,14 @@ function dayLabel(ms) {
   if (now - d < 6 * 864e5) return d.toLocaleDateString([], { weekday: 'long' });
   return d.toLocaleDateString([], { month: 'long', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
+/** "Last seen just now", "Last seen 5 min ago", "Last seen yesterday": reads as a sentence. */
+function lastSeen(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'Last seen just now';
+  if (s < 86400) return `Last seen ${ago(ms)} ago`;
+  const when = shortTime(ms);
+  return `Last seen ${when === 'Yesterday' ? 'yesterday' : /^\d/.test(when) ? `at ${when}` : when}`;
+}
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return 'now';
@@ -317,7 +326,7 @@ function render() {
     app.className = 'app single';
     swap(app, () => h('div', { class: 'boot' },
       state.bootFailed ? icon('alert', 'lg') : h('div', { class: 'spinner', 'aria-hidden': 'true' }),
-      h('p', { text: state.bootFailed ? "Tether's background service isn't running." : 'Starting Tether' }),
+      h('p', { text: state.bootFailed ? "Tether's background service isn't running." : state.daemonLost ? "Reconnecting to Tether's background service" : 'Starting Tether' }),
       state.bootFailed && h('p', { class: 'hint', text: 'Tether keeps trying to start it. If this stays, close Tether and open it again.' })));
     return;
   }
@@ -443,7 +452,7 @@ function renderRail() {
         ...Object.values(state.signal).slice(0, 1).map((s) => h('span', { title: 'Signal' }, signalIcon(s.strength), s.network_type))) : null,
       h('div', { class: 'conn' },
         h('span', { class: `dot ${d && d.connected ? 'on' : 'wait'}` }),
-        d && d.connected ? `Connected${d.address ? ' over network' : ''}` : (d?.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Out of reach. Reconnecting')),
+        d && d.connected ? `Connected${d.address ? ' over network' : ''}` : (d?.last_seen ? `${lastSeen(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting')),
       h('div', { class: 'card-actions' },
         h('button', { class: 'btn', disabled: !(d && d.connected), onclick: ringPhone, title: 'Ring the phone at full volume' }, icon('ring', 'sm'), 'Ring'),
         h('button', { class: 'btn', disabled: !(d && d.connected), onclick: () => quick('ping', 'Ping sent'), title: 'Send a ping' }, icon('bolt', 'sm'), 'Ping'))),
@@ -548,10 +557,22 @@ function renderList() {
       const d = device();
       // Texts take a few seconds to arrive after connecting, so the setup steps sit under the spinner.
       const missing = d?.readiness?.some((f) => f.id === 'texts' && !f.ready);
+      const waiting = d && d.connected && !missing;
+      if (!waiting) { clearTimeout(textsWait.timer); textsWait.since = 0; }
+      else if (!textsWait.since) { textsWait.since = Date.now(); textsWait.timer = setTimeout(renderList, TEXTS_SLOW_MS); }
+      // A spinner that never ends says nothing; after a while, say nothing came and offer to ask again.
+      const slow = waiting && Date.now() - textsWait.since >= TEXTS_SLOW_MS;
       return h('div', { class: 'empty' },
-        d && d.connected && !missing ? h('div', { class: 'spinner' }) : icon('message'),
-        h('p', { text: d && d.connected ? (missing ? 'Texts are not available on this phone.' : 'Loading conversations') : 'Conversations appear when your phone is in reach.' }), readinessHint('texts'));
+        waiting && !slow ? h('div', { class: 'spinner' }) : icon('message'),
+        h('p', { text: !(d && d.connected) ? 'Conversations appear when your phone is in reach.' : missing ? 'Texts are not available on this phone.'
+          : slow ? 'No texts have come from your phone yet.' : 'Loading conversations' }),
+        readinessHint('texts'),
+        slow ? h('button', { class: 'btn', 'data-key': 'texts-retry', onclick: () => {
+          textsWait.since = 0; renderList();
+          api('request_threads', { device: state.deviceId }).catch((e) => toast(String(e), 'error'));
+        } }, icon('refresh', 'sm'), 'Ask again') : null);
     }
+    clearTimeout(textsWait.timer); textsWait.since = 0;
     if (!items.length) return h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` }));
     // The selected conversation is always drawn, however far down it is.
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
@@ -576,6 +597,8 @@ function renderList() {
 }
 
 let listRows = new Map(); // thread id -> { sig, el }
+const TEXTS_SLOW_MS = 20000;
+const textsWait = { since: 0, timer: 0 }; // when the window started waiting for the first texts
 // Only the rows near what is on screen are drawn; scrolling towards the end draws the next batch.
 // Hundreds of rows made every new text re-lay out the whole list.
 const LIST_STEP = 80;
@@ -611,7 +634,10 @@ function selectThread(id) {
   if (msgs.length) state.seen[id] = msgs[msgs.length - 1].date;
   saveSeen();
   state.loadingThread = id;
-  api('request_thread', { device: state.deviceId, thread_id: id, count: 60 }).catch(() => {});
+  api('request_thread', { device: state.deviceId, thread_id: id, count: 60 }).catch((e) => {
+    // Out of reach is already on screen as a banner; anything else is worth saying.
+    if (device()?.connected) toast(String(e), 'error');
+  });
   setTimeout(() => { if (state.loadingThread === id) { state.loadingThread = null; renderThreadPane(false); } }, 5000);
   renderList();
   renderRail();
@@ -624,7 +650,7 @@ function renderThreadPane(rebuild) {
   const id = state.selected;
   if (rebuild || pane.dataset.thread !== String(id)) {
     pane.dataset.thread = String(id);
-    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', 'aria-live': 'polite' }), id !== null ? buildComposer() : '');
+    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off' }), id !== null ? buildComposer() : '');
   }
   renderBanners();
   const head = $('.thread-head', pane);
@@ -1034,6 +1060,10 @@ const group = (title, sub, ...rows) => h('section', { class: 'settings-group' },
 /** Settings, Calls: whether calls go through this computer, and the way to set them up if not. */
 function callsReadiness() {
   const st = calls.status;
+  if (!st && calls.loadError) {
+    return group('Calls through this computer', '', h('div', { class: 'setting' }, h('b', { text: "Couldn't check Bluetooth" }), h('small', { text: calls.loadError }),
+      h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'calls-retry', onclick: () => { loadCalls(); renderSettings(); } }, icon('refresh', 'sm'), 'Try again'))));
+  }
   if (!st) return group('Calls through this computer', '', h('div', { class: 'setting' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('small', { text: 'Checking Bluetooth' })));
   if (st.blocker) {
     const info = callSetup[st.blocker] || callSetup.service;
@@ -1233,18 +1263,30 @@ function renderPhotos() {
         h('div', { class: 'row' },
           canTakePhoto(d) ? h('button', { class: 'btn', 'data-key': 'photos-camera', onclick: takePhoto }, icon('camera', 'sm'), 'Take a photo') : null,
           h('button', { class: 'btn', 'data-key': 'photos-refresh', disabled: photos.status === 'loading', onclick: loadPhotos }, icon('refresh', 'sm'), 'Refresh'))),
-      photos.status === 'ready' ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Kind of picture' },
-        photos.folders.map((f, i) => h('button', { role: 'tab', 'data-key': `photos-tab-${i}`, 'aria-selected': photos.tab === i ? 'true' : 'false',
-          onclick: () => { photos.tab = i; renderPhotos(); pumpThumbs(); } }, f.name, h('span', { class: 'count', text: String(f.items.length) })))) : null);
+      photos.status === 'ready' ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Kind of picture',
+        // Arrow keys move between tabs, as in Settings; Tab goes on to the pictures.
+        onkeydown: (e) => {
+          const n = photos.folders.length;
+          const next = { ArrowRight: photos.tab + 1, ArrowLeft: photos.tab - 1, Home: 0, End: n - 1 }[e.key];
+          if (next === undefined || !n) return;
+          e.preventDefault();
+          pickPhotoTab((next + n) % n);
+          $(`[data-key="photos-tab-${photos.tab}"]`)?.focus();
+        } },
+        photos.folders.map((f, i) => h('button', { role: 'tab', id: `photos-tab-${i}`, 'data-key': `photos-tab-${i}`, 'aria-selected': photos.tab === i ? 'true' : 'false',
+          'aria-controls': 'photos-panel', tabindex: photos.tab === i ? '0' : '-1',
+          onclick: () => pickPhotoTab(i) }, f.name, h('span', { class: 'count', text: String(f.items.length) })))) : null);
     if (device()?.readiness?.some((f) => f.id === 'sftp' && !f.ready)) return [head, h('div', { class: 'empty' }, icon('folder'), readinessHint('sftp'))];
     if (photos.status === 'loading' || photos.status === 'idle') return [head, h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Getting your pictures from the phone' }))];
     if (photos.status === 'error') return [head, h('div', { class: 'empty' }, icon('alert'), h('p', { text: photos.error }), h('p', { text: phoneSetup('sftp') }),
       h('button', { class: 'btn', 'data-key': 'photos-retry', onclick: loadPhotos }, icon('refresh', 'sm'), 'Try again'))];
     const folder = photos.folders[photos.tab];
     if (!folder || !folder.items.length) return [head, h('div', { class: 'empty' }, icon('image'), h('p', { text: 'No pictures here yet.' }))];
-    return [head, h('div', { class: 'photo-grid', role: 'tabpanel', 'aria-label': folder.name }, folder.items.map(photoTile))];
+    return [head, h('div', { class: 'photo-grid', id: 'photos-panel', role: 'tabpanel', 'aria-labelledby': `photos-tab-${photos.tab}` }, folder.items.map(photoTile))];
   });
 }
+
+function pickPhotoTab(i) { photos.tab = i; renderPhotos(); pumpThumbs(); }
 
 function openPhoto(path) {
   const act = (method, done) => async (e) => {
@@ -1899,8 +1941,15 @@ async function copy(text, done) {
   try { await T.core.invoke('copy_text', { text }); toast(done); } catch (e) { toast(`Couldn't copy: ${e}`, 'error'); }
 }
 
+/** Says something to screen readers only. */
+function announce(text) {
+  const el = document.getElementById('announce');
+  if (el) el.textContent = text;
+}
+
 function toast(text, kind = '', ms = 2600) {
-  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}` }, kind === 'progress' ? h('div', { class: 'spinner' }) : null, text);
+  // Errors interrupt a screen reader; everything else waits its turn.
+  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}`, role: kind === 'error' ? 'alert' : null }, kind === 'progress' ? h('div', { class: 'spinner', 'aria-hidden': 'true' }) : null, text);
   $('#toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 5000 : ms);
   return el;
@@ -2114,6 +2163,8 @@ function onEvent(ev) {
     case 'messages':
       mergeMessages(u.messages);
       if (u.messages.some((m) => m.thread_id === state.selected)) {
+        // Only a new text is read out; a live message list read the whole conversation on opening.
+        for (const m of u.messages) if (m.thread_id === state.selected && m.type === 1 && Date.now() - m.date < 60e3) announce(`${nameFor(m.addresses?.[0]?.address)}: ${m.body || attachmentWord(m.attachments)}`);
         state.loadingThread = null;
         const msgs = threadMessages(state.selected);
         state.seen[state.selected] = msgs[msgs.length - 1].date; saveSeen();
@@ -2156,19 +2207,27 @@ setInterval(async () => {
 // Relative times ("5 min") go stale; refresh them once a minute.
 setInterval(() => { if (state.deviceId && $('.rail')) { renderList(); renderFeed(); } }, 60000);
 
+let daemonLostTimer = 0;
 async function start() {
   await T.event.listen('tether', (e) => onEvent(e.payload));
   await T.event.listen('daemon', (e) => {
     const was = state.daemon;
     state.daemon = !!e.payload.connected;
-    if (state.daemon && !was) { state.bootFailed = false; loadAll(); }
-    else if (!state.daemon && was) render();
+    if (state.daemon && !was) { state.bootFailed = false; state.daemonLost = false; clearTimeout(daemonLostTimer); loadAll(); }
+    else if (!state.daemon && was) {
+      // It restarts by itself (settings that need a restart, an update); say so, and only call it
+      // a failure if it stays away.
+      state.daemonLost = true;
+      clearTimeout(daemonLostTimer);
+      daemonLostTimer = setTimeout(() => { if (!state.daemon) { state.bootFailed = true; render(); } }, 15000);
+      render();
+    }
   });
   setTimeout(() => { if (!state.daemon) { state.bootFailed = true; render(); } }, 6000);
   // Belt and braces: if the "connected" event fired before we listened, a direct call still finds it.
   setInterval(async () => {
     if (state.daemon) return;
-    try { await api('identity'); state.daemon = true; state.bootFailed = false; loadAll(); } catch { /* still starting */ }
+    try { await api('identity'); state.daemon = true; state.bootFailed = false; state.daemonLost = false; clearTimeout(daemonLostTimer); loadAll(); } catch { /* still starting */ }
   }, 1500);
   setupDrop();
   // The connection may already be up before we started listening.
@@ -2327,7 +2386,7 @@ function renderTools() {
           h('div', { class: 'device-title' }, icon('phone'),
             h('div', {}, h('h2', { dir: 'auto', text: d.name }),
               h('p', {}, h('span', { class: `dot ${d.connected ? 'on' : 'wait'}` }),
-                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
+                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `${lastSeen(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
           h('div', { class: 'row' }, d.id === state.deviceId ? null : toolButton('Use this phone', () => switchDevice(d.id)),
             toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id),
               { text: 'Its texts and notifications leave this computer, and you pair again to bring it back.', action: 'Forget this phone' })))),
@@ -2398,7 +2457,7 @@ async function switchDevice(id) {
 // ---------- Calls through this computer (Bluetooth hands-free, crates/tether/src/calls.rs) ----------
 // The daemon pushes `calls` events with {blocker, phone, audio_here, can_mute, muted, calls}; the
 // banner floats over every view so a ringing call can be answered from anywhere.
-const calls = { status: null, busy: null, timer: null, muting: false, keypad: null, keyed: '', tones: Promise.resolve() };
+const calls = { status: null, loadError: '', busy: null, timer: null, muting: false, keypad: null, keyed: '', tones: Promise.resolve() };
 
 const callSetup = {
   service: { why: 'Calling from this computer needs PipeWire 1.4 or newer with its Bluetooth support.',
@@ -2417,7 +2476,12 @@ function btCallsLive() { return liveCalls().length > 0; }
 function callTitle(c) { return c.name || (c.number ? prettyNumber(c.number) : 'Unknown caller'); }
 
 function loadCalls() {
-  api('call_status').then(onCalls).catch(() => {});
+  calls.loadError = '';
+  api('call_status').then(onCalls).catch((e) => {
+    // Settings, Calls would otherwise say "Checking Bluetooth" for ever.
+    calls.loadError = e.message || String(e);
+    if (state.view === 'settings' && settings.tab === 'calls') renderSettings();
+  });
 }
 
 function onCalls(status) {
