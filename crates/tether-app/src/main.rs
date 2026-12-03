@@ -167,13 +167,22 @@ async fn call(daemon: State<'_, Daemon>, method: String, params: Value) -> Resul
             daemon.pending.lock().await.remove(&id);
             return Err("Tether's background service isn't running".into());
         };
-        w.write_all(&line).await.map_err(|e| e.to_string())?;
+        if let Err(e) = w.write_all(&line).await {
+            daemon.pending.lock().await.remove(&id);
+            return Err(format!("Couldn't reach Tether's background service: {e}"));
+        }
     }
     // File transfers can take a while; everything else answers immediately.
-    let reply = tokio::time::timeout(Duration::from_secs(600), rx)
-        .await
-        .map_err(|_| "Timed out".to_string())?
-        .map_err(|_| "No answer".to_string())?;
+    let reply = match tokio::time::timeout(Duration::from_secs(600), rx).await {
+        Ok(Ok(reply)) => reply,
+        // The reader drops every waiting call when the service goes away.
+        Ok(Err(_)) => return Err("Tether's background service stopped before answering".into()),
+        Err(_) => {
+            // Nobody will answer now; don't keep the slot for ever.
+            daemon.pending.lock().await.remove(&id);
+            return Err("Tether's background service didn't answer in time".into());
+        }
+    };
     if let Some(e) = reply.get("error").and_then(Value::as_str) {
         return Err(e.to_string());
     }
@@ -236,7 +245,7 @@ fn copy_text(clip: State<'_, Clip>, text: String) -> Result<(), String> {
     }
     match guard.as_mut() {
         Some(cb) => cb.set_text(text).map_err(|e| e.to_string()),
-        None => Err("No clipboard".into()),
+        None => Err("This desktop has no clipboard Tether can use".into()),
     }
 }
 

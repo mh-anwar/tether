@@ -141,7 +141,7 @@ async def check(bus, name, item, received):
     # The phone has connected once its name is in the tooltip.
     async def connected():
         tip = await item.get_tool_tip()
-        return ": " in tip[3] and "not connected" not in tip[3]
+        return ": " in tip[3] and "out of reach" not in tip[3]
     await wait_for(connected, 20, "the tooltip never showed a connected phone")
     tip = await item.get_tool_tip()
     print("tooltip", tip[2], "|", tip[3].replace("\n", " | "))

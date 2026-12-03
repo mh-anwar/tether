@@ -138,6 +138,28 @@ pub(crate) struct TrayCall {
     pub muted: bool,
 }
 
+/// A name from the phone (or any device on the network) made fit for a menu row or tooltip line:
+/// no control or bidi-override characters (a newline split the tooltip, an override could
+/// reverse the text around it), runs of spaces collapsed, and long names cut short.
+pub(crate) fn label(name: &str, fallback: &str) -> String {
+    const MAX: usize = 40;
+    let bidi = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|&c| !bidi(c))
+        .collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return fallback.into();
+    }
+    if clean.chars().count() <= MAX {
+        return clean;
+    }
+    let cut: String = clean.chars().take(MAX - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
 fn tray_call() -> Option<TrayCall> {
     let st = crate::calls::current()?;
     let c = st
@@ -148,7 +170,13 @@ fn tray_call() -> Option<TrayCall> {
         .or_else(|| st.calls.first())?;
     Some(TrayCall {
         id: c.id.clone(),
-        who: c.name.clone().unwrap_or_else(|| c.number.clone()),
+        who: label(
+            c.name
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(&c.number),
+            "Unknown caller",
+        ),
         ringing: crate::calls::is_ringing(c),
         can_mute: st.can_mute,
         muted: st.muted,
@@ -173,7 +201,7 @@ fn snapshot(service: &Service) -> TrayState {
                 .map(|b| (b.charge, b.charging));
             Phone {
                 id: d.id,
-                name: d.name,
+                name: label(&d.name, "Phone"),
                 connected: d.connected,
                 battery,
             }
@@ -371,7 +399,7 @@ pub(crate) fn tooltip(state: &TrayState) -> Vec<String> {
             (true, Some((charge, true))) => format!("{}: {charge}% battery, charging", p.name),
             (true, Some((charge, false))) => format!("{}: {charge}% battery", p.name),
             (true, None) => format!("{}: connected", p.name),
-            (false, _) => format!("{}: not connected", p.name),
+            (false, _) => format!("{}: out of reach", p.name),
         })
         .collect();
     if lines.is_empty() {
@@ -605,6 +633,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn labels_are_one_short_plain_line() {
+        assert_eq!(label("Galaxy S24", "Phone"), "Galaxy S24");
+        assert_eq!(label("  Leo\nPark\t ", "Phone"), "Leo Park");
+        assert_eq!(label("\u{202e}evil\u{202c}", "Phone"), "evil");
+        assert_eq!(label(" \n ", "Unknown caller"), "Unknown caller");
+        let long = label(&"x".repeat(100), "Phone");
+        assert_eq!(long.chars().count(), 40);
+        assert!(long.ends_with('\u{2026}'));
+        assert_eq!(label(&"é".repeat(41), "Phone").chars().count(), 40);
+    }
+
+    #[test]
     fn badge_appears_only_with_unread() {
         let plain = icon(24, 0);
         let one = icon(24, 3);
@@ -649,7 +689,7 @@ mod tests {
             tooltip(&s),
             [
                 "Galaxy: connected",
-                "Pixel: not connected",
+                "Pixel: out of reach",
                 "1 unread conversation",
                 "Notification pop-ups paused"
             ]
