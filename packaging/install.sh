@@ -43,6 +43,7 @@ Comment=Your phone on your desktop
 Exec="$bin/tether-app"
 Icon=tether
 Categories=Network;Telephony;
+StartupWMClass=tether-app
 EOF
 
 "$bin/tether" autostart on
