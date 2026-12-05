@@ -9,7 +9,7 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 ## Features
 
 - Read and send texts with names from the phone's contacts. Picture messages from the phone show in the
-  thread and can be saved; sending pictures isn't supported yet.
+  thread and can be saved. Send pictures from the computer too: photos are made smaller to fit.
 - Phone notifications on the desktop. Reply to messaging apps, use the notification's buttons, or
   dismiss it on the phone. Optionally send the computer's notifications to the phone.
 - Send files and links to the phone by dropping them on the window. Files shared from the phone go to
@@ -63,6 +63,7 @@ page).
 tether status                         # battery, signal, notifications
 tether threads                        # list conversations
 tether sms --to +15551234567 "On my way"
+tether sms --to +15551234567 --attach photo.jpg "Look at this"
 tether share ~/Pictures/photo.jpg     # send a file or a link
 tether clip "some text"               # set the phone's clipboard
 tether type "hello"                   # type into the phone

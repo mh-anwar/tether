@@ -237,7 +237,8 @@ function mergeMessages(list) {
     state.threads.get(m.thread_id).set(m._id, m);
     if (m.type === 2) {
       // The phone confirmed a text we sent: drop the matching "Sending" bubble.
-      const i = state.pending.findIndex((p) => p.body === m.body && (p.thread === m.thread_id || sameAddrs(p.addresses, m.addresses)));
+      const i = state.pending.findIndex((p) => p.body === m.body && (p.thread === m.thread_id || sameAddrs(p.addresses, m.addresses))
+        && !p.files?.length === !m.attachments?.length);
       if (i >= 0) state.pending.splice(i, 1);
     }
   }
@@ -707,8 +708,9 @@ function messageNodes(id, msgs) {
     const last = !next || next.type !== m.type || next.date - m.date > 10 * 60e3;
     const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${m._pending ? m.state : ''}` });
     if (group && !out && first) row.append(h('div', { class: 'sender', dir: 'auto', text: nameFor(m.addresses?.[0]?.address) }));
-    if (m.body || !m.attachments?.length) row.append(h('div', { class: 'bubble', dir: 'auto', text: m.body || '' }));
+    if (m.body || !(m.attachments?.length || m.files?.length)) row.append(h('div', { class: 'bubble', dir: 'auto', text: m.body || '' }));
     if (m.attachments?.length) row.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentThumb)));
+    if (m.files?.length) row.append(h('div', { class: 'attachments' }, m.files.map(sendingThumb)));
     const chips = [];
     const code = !out && findCode(m.body);
     if (code) chips.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
@@ -730,14 +732,82 @@ function messageNodes(id, msgs) {
   return nodes;
 }
 
+// Files chosen for the message being written, for one conversation at a time.
+const draft = { key: '', files: [] };
+const MAX_FILES = 10; // tether_core::plugins::mms::MAX_FILES
+function draftFiles() {
+  const key = `${state.deviceId}:${state.selected}`;
+  if (draft.key !== key) Object.assign(draft, { key, files: [] });
+  return draft.files;
+}
+
+async function attachFiles(paths) {
+  const list = draftFiles();
+  for (const path of paths) {
+    if (list.some((f) => f.path === path)) continue;
+    if (list.length >= MAX_FILES) { toast(`A picture message can carry up to ${MAX_FILES} files`, 'error'); break; }
+    const f = { path, name: path.split('/').pop(), state: 'checking' };
+    list.push(f);
+    renderDraftFiles();
+    try {
+      // The service reads the file, shrinks a big photo and says why one can't go.
+      Object.assign(f, await api('sms_attachment_check', { device: state.deviceId, path }), { state: 'ready' });
+    } catch (e) {
+      list.splice(list.indexOf(f), 1);
+      toast(String(e), 'error');
+    }
+    renderDraftFiles();
+  }
+}
+
+async function pickAttachments() {
+  let paths;
+  try { paths = await T.core.invoke('choose_files', { title: 'Add to the message' }); } catch (e) { return toast(`The file picker didn't open: ${e}`, 'error'); }
+  await attachFiles(paths || []);
+  $('.composer textarea')?.focus();
+}
+
+const thumbSrc = (f) => (f.thumbnail && /^[A-Za-z0-9+/=]+$/.test(f.thumbnail) ? `data:image/jpeg;base64,${f.thumbnail}` : null);
+
+function renderDraftFiles() {
+  const row = $('.composer-files');
+  if (!row) return;
+  const list = draftFiles();
+  row.hidden = !list.length;
+  swap(row, () => list.map((f) => {
+    const src = thumbSrc(f);
+    const remove = () => {
+      const i = list.indexOf(f);
+      if (i >= 0) list.splice(i, 1);
+      renderDraftFiles();
+      $('.composer textarea')?.focus();
+    };
+    return h('div', { class: 'file-chip', 'data-state': f.state },
+      f.state === 'checking' ? h('div', { class: 'spinner', role: 'status', 'aria-label': `Getting ${f.name} ready` })
+        : src ? h('img', { src, alt: '' }) : icon('image'),
+      h('div', { class: 'meta' }, h('span', { class: 'name', title: f.name, text: f.name }),
+        h('span', { text: f.state === 'checking' ? 'Getting it ready' : `${f.size_text}${f.shrunk ? ', made smaller to fit' : ''}` })),
+      h('button', { class: 'btn ghost icon-only', 'aria-label': `Remove ${f.name}`, title: 'Remove', onclick: remove }, icon('x', 'sm')));
+  }));
+}
+
+/** A picture in a message that is still on its way: the preview made when it was attached. */
+function sendingThumb(f) {
+  const src = thumbSrc(f);
+  return h('div', { class: 'attach', title: f.name }, src ? h('img', { src, alt: f.name }) : icon('image'));
+}
+
 function buildComposer() {
   const d = device();
   const ta = h('textarea', { rows: 1, 'data-key': 'composer', placeholder: d && d.connected ? 'Text message' : 'Your phone is out of reach', 'aria-label': 'Message',
     disabled: !(d && d.connected),
     oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(ta); } } });
+  setTimeout(renderDraftFiles, 0);
   return h('div', { class: 'composer' },
+    h('div', { class: 'composer-files', hidden: true, 'aria-label': 'Attached files', role: 'group' }),
     h('div', { class: 'composer-box' }, ta,
+      h('button', { class: 'btn ghost icon-only', 'aria-label': 'Add a picture', title: 'Add a picture', 'data-key': 'attach', disabled: !(d && d.connected), onclick: pickAttachments }, icon('paperclip')),
       laterButton(ta, d),
       h('button', { class: 'btn primary icon-only', 'aria-label': 'Send', title: 'Send (Enter)', onclick: () => send(ta), disabled: !(d && d.connected) }, icon('send'))),
     h('div', { class: 'note' }, h('span', { text: 'Sent as a text from your phone' }), h('span', { text: 'Shift+Enter for a new line' })));
@@ -745,7 +815,10 @@ function buildComposer() {
 
 async function send(ta) {
   const body = ta.value.trim();
-  if (!body) return;
+  const attached = draftFiles();
+  if (attached.some((f) => f.state === 'checking')) return toast('Wait until the attached files are ready', 'error');
+  const files = attached.slice();
+  if (!body && !files.length) return;
   let addresses, thread = state.selected;
   if (thread === 'new') {
     addresses = state.newTo;
@@ -756,19 +829,22 @@ async function send(ta) {
   }
   ta.value = '';
   ta.style.height = 'auto';
-  const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending' };
+  attached.length = 0;
+  renderDraftFiles();
+  const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending', files };
   state.pending.push(p);
   if (thread !== null) renderThreadPane(false);
   else toast('Sending', 'progress', 4000);
   try {
-    await api('sms_send', { device: state.deviceId, addresses, body });
+    await api('sms_send', { device: state.deviceId, addresses, body, ...(files.length ? { attachments: files.map((f) => f.path) } : {}) });
   } catch (e) {
     p.state = 'failed';
     renderThreadPane(false);
     return toast(String(e), 'error');
   }
-  // No echo within 45 s: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
-  setTimeout(() => { if (state.pending.includes(p)) { p.state = 'unconfirmed'; renderThreadPane(false); } }, 45000);
+  // No echo in time: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
+  // A picture message goes out over mobile data and takes longer than a text.
+  setTimeout(() => { if (state.pending.includes(p)) { p.state = 'unconfirmed'; renderThreadPane(false); } }, files.length ? 120000 : 45000);
 }
 
 function retry(m) {
@@ -776,7 +852,10 @@ function retry(m) {
   const i = state.pending.findIndex((p) => p.key === m.key);
   if (i >= 0) state.pending.splice(i, 1);
   const ta = $('.composer textarea');
-  if (ta) { ta.value = m.body; send(ta); }
+  if (!ta) return;
+  draftFiles().splice(0, Infinity, ...(m.files || []));
+  ta.value = m.body;
+  send(ta);
 }
 
 // ---------- new message ----------
@@ -2088,11 +2167,15 @@ async function setupDrop() {
   const wv = T.webview?.getCurrentWebview?.();
   if (!wv) return;
   const overlay = $('#drop');
+  // Only `enter` and `drop` carry the paths; remember whether this drag goes into the message.
+  let toMessage = false;
   await wv.onDragDropEvent(async (e) => {
     const d = device();
     const t = e.payload.type;
+    if (t === 'enter') toMessage = dropsIntoMessage(e.payload.paths);
     if (t === 'enter' || t === 'over') {
       $('#drop-text').textContent = !(d && d.connected) ? 'Your phone is out of reach'
+        : toMessage ? 'Drop to add to the message'
         : state.view === 'files' ? (files.path ? `Drop to upload to ${files.path.split('/').pop() || 'this folder'}` : 'Open a folder to upload into') : `Drop to send to ${d.name}`;
       overlay.hidden = false;
     } else if (t === 'leave') {
@@ -2100,9 +2183,18 @@ async function setupDrop() {
     } else if (t === 'drop') {
       overlay.hidden = true;
       if (!(d && d.connected)) return toast('Your phone is out of reach', 'error');
+      if (dropsIntoMessage(e.payload.paths)) return attachFiles(e.payload.paths);
       if (state.view === 'files') { for (const path of e.payload.paths || []) await uploadFile(path); } else sendFiles(e.payload.paths || [], d);
     }
   });
+}
+
+// Pictures dropped on an open conversation go into the message, as in a phone's messages app;
+// anything else (or a mix) is still sent to the phone as files.
+const PICTURE_EXT = /\.(jpe?g|png|gif|webp|heic|heif)$/i;
+function dropsIntoMessage(paths) {
+  return state.view === 'messages' && state.selected !== null && !!$('.composer textarea:not([disabled])')
+    && !!paths?.length && paths.every((p) => PICTURE_EXT.test(p));
 }
 
 // "Send files..." in the tray menu.
@@ -2742,6 +2834,7 @@ function laterButton(ta, d) {
   return h('button', { class: 'btn ghost icon-only', 'aria-label': 'Send later', title: 'Send later', 'data-key': 'send-later', disabled: !(d && d.connected),
     onclick: () => {
       if (!ta.value.trim()) { ta.focus(); return toast('Write the message first', 'error'); }
+      if (draftFiles().length) return toast('Messages with pictures can only be sent now, not later', 'error');
       openSchedule({ body: ta.value.trim(), composer: ta });
     } }, icon('clock'));
 }

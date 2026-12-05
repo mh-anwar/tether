@@ -85,6 +85,9 @@ Traps that already cost time. Add new ones here with the symptom first.
   connection that created the notification, so pop-ups with buttons go over one long-lived connection.
 - **Phone reconnects only half a minute after its Wi-Fi came back**: we used to ignore UDP announcements from
   devices with a link, but that link is already dead on the phone's side. Upstream dials on every announcement.
+- **A picture message "sends" but never arrives**: the phone sends attachment bytes exactly as given and
+  fails silently over the carrier's MMS limit (300 KB by default, ~1 MB on big carriers). Shrink on the
+  computer (`crates/tether/src/mms.rs`); nothing comes back to say it failed, only a missing echo.
 
 ## Window
 - **Copied text vanishes on X11**: the clipboard owner must stay alive; keep one `arboard::Clipboard`.

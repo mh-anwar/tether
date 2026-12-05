@@ -376,6 +376,41 @@ try:
             " && !scheduled.items.length"))
     check("a due scheduled text is sent once", scheduled_text_sends)
 
+    def picture_message():
+        # The native file picker can't be driven, so attach the way a drop or the picker ends:
+        # attachFiles(paths). The fake phone echoes the MMS back with the picture.
+        photo = Path(__file__).resolve().parents[2] / "testing/fake-art/photo-dog.jpg"
+        d.execute_script("showView('messages')")
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".threads .thread-item"))).click()
+        box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-label='Add a picture']")))
+        d.execute_script("attachFiles(arguments[0])", [str(photo)])
+        chip = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".file-chip[data-state=ready]")))
+        assert chip.find_elements(By.CSS_SELECTOR, "img"), "no preview on the attached picture"
+        d.save_screenshot(str(shots_dir() / "mms-attached.png"))
+        # Removing it by keyboard leaves nothing attached.
+        chip.find_element(By.CSS_SELECTOR, "button[aria-label^='Remove']").send_keys(Keys.ENTER)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".file-chip"))
+        # Something that can't go in an MMS is refused with the reason, not attached.
+        notes = shots_dir() / "notes.txt"
+        notes.write_text("plain words")
+        d.execute_script("attachFiles(arguments[0])", [str(notes)])
+        text_shown("can't go in a picture message")
+        assert not d.find_elements(By.CSS_SELECTOR, ".file-chip"), "unsupported file was attached"
+        d.execute_script("attachFiles(arguments[0])", [str(photo)])
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".file-chip[data-state=ready]")))
+        box.send_keys("Picture from the window test", Keys.ENTER)
+        assert not d.find_elements(By.CSS_SELECTOR, ".file-chip"), "attachment not cleared after sending"
+        WebDriverWait(d, 30, ignored_exceptions=(StaleElementReferenceException,)).until(lambda _: d.execute_script(
+            "return threadMessages(state.selected).some((m) => m.type === 2 && m.body === 'Picture from the window test'"
+            " && m.attachments && m.attachments.length) && !state.pending.length"))
+        row = wait.until(EC.visibility_of_element_located(
+            (By.XPATH, "//div[contains(@class,'bubble-row') and contains(@class,'out')]"
+                       "[.//div[text()='Picture from the window test']]")))
+        wait.until(lambda _: row.find_elements(By.CSS_SELECTOR, ".attachments .attach img"))
+        d.save_screenshot(str(shots_dir() / "mms-sent.png"))
+    check("send a picture message and see it come back", picture_message)
+
     def notification_icons():
         # The fake phone sends WhatsApp's and Spotify's icons as payloads; other apps keep a letter.
         wait.until(lambda _: d.execute_script(

@@ -13,6 +13,7 @@ mod desktopmedia;
 mod exec;
 mod flatpak;
 mod mdns_probe;
+mod mms;
 mod mprisd;
 mod notify;
 mod phonefiles;
@@ -90,8 +91,13 @@ enum Cmd {
         /// Phone number to send to. Repeat it for a group message.
         #[arg(short, long = "to", required = true, value_name = "NUMBER")]
         to: Vec<String>,
+        /// A picture, video or sound clip to send with it as a picture message; repeat for more.
+        /// Large photos are made smaller to fit.
+        #[arg(short, long = "attach", value_name = "FILE")]
+        attach: Vec<PathBuf>,
         /// The text to send.
-        message: String,
+        #[arg(required_unless_present = "attach")]
+        message: Option<String>,
     },
     /// Send a file or a link to the phone.
     Share {

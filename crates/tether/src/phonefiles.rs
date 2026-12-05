@@ -295,7 +295,7 @@ pub async fn thumbs(svc: &Service, dev: &str, remotes: &[String]) -> Result<serd
     Ok(out.into())
 }
 
-fn open_upright(path: &Path) -> Result<image::DynamicImage> {
+pub(crate) fn open_upright(path: &Path) -> Result<image::DynamicImage> {
     use image::ImageDecoder;
     let mut decoder = image::ImageReader::open(path)?
         .with_guessed_format()?

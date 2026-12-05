@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -572,14 +572,27 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                 println!("{who}: {}", str_of(&m, "body"));
             }
         }
-        Cmd::Sms { to, message } => {
-            if message.trim().is_empty() {
-                bail!("Write a message to send.");
+        Cmd::Sms {
+            to,
+            attach,
+            message,
+        } => {
+            if attach.is_empty() && message.as_deref().is_none_or(|m| m.trim().is_empty()) {
+                bail!("Write a message to send, or attach a file.");
             }
             let d = c.device(&device, Want::Paired).await?;
+            // The service runs elsewhere, so it needs full paths.
+            let attachments = attach
+                .iter()
+                .map(|p| {
+                    std::path::absolute(p)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .with_context(|| format!("{} isn't a usable path", p.display()))
+                })
+                .collect::<Result<Vec<_>>>()?;
             c.call(
                 "sms_send",
-                json!({"device": d, "addresses": to, "body": message}),
+                json!({"device": d, "addresses": to, "body": message.unwrap_or_default(), "attachments": attachments}),
             )
             .await?;
             println!("Handed to the phone for sending.");
