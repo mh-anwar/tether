@@ -885,7 +885,7 @@ def clipboard(r: Run):
     r.ensure_paired()
     text = f"clip {r.nonce} ünïcode"
     after = r.tether.mark()
-    r.tether.call("clipboard", device=r.peer_id, text=text)
+    r.tether.call("clipboard", device=r.peer_id, content=text)
     time.sleep(1)
     # The peer has no way to set its clipboard from outside; sendClipboard() sends what it now holds, which
     # is what Tether just set (clipboardplugin.cpp receivePacket -> ClipboardListener::setText).
@@ -898,7 +898,7 @@ def clipboard(r: Run):
 def clipboard_connect(r: Run):
     r.ensure_paired()
     text = f"clip-connect {r.nonce}"
-    r.tether.call("clipboard", device=r.peer_id, text=text)
+    r.tether.call("clipboard", device=r.peer_id, content=text)
     time.sleep(1)
     restart_tether(r)
     after_restart = r.tether.events[:]  # events since reconnect (relay is fresh)
@@ -939,8 +939,11 @@ def battery(r: Run):
 def runcommand(r: Run):
     r.ensure_paired()
     path = r.peer.dev(r.tether_id) + "/remotecommands"
-    out = wait_until(lambda: (lambda o: "interop_touch" in o and o)(
-        r.peer.prop(path, f"{KDC}.device.remotecommands", "commands", check=False)), 10, what="the command list at the peer")
+    # `commands` is a QByteArray (remotecommandsplugin.h), which gdbus prints as `[byte 0x7b, ...]`.
+    def commands() -> str:
+        raw = r.peer.prop(path, f"{KDC}.device.remotecommands", "commands", check=False)
+        return bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", raw)).decode("utf-8", "replace") or raw
+    out = wait_until(lambda: (lambda o: "interop_touch" in o and o)(commands()), 10, what="the command list at the peer")
     if "Interop touch" not in out and "Interop" not in out:
         log(f"  note: command list as the peer sees it: {out.strip()[:200]}")
     D.exec(TETHER, "rm", "-f", f"{HELPER_LOG}/ran-interop_touch", check=False)
@@ -1009,7 +1012,8 @@ def notifications(r: Run):
     active = r.peer.dev_call(r.tether_id, "activeNotifications", plugin="notifications", check=False)
     time.sleep(3)
     # No echo: the peer's note must not come back to the peer, Tether's must not come back to Tether.
-    echoes = [n for n in r.peer.jsonl("notifications.jsonl") if title in n.get("summary", "") + n.get("body", "")]
+    # The peer's stand-in server logs every Notify on its bus, the original included: only a second copy is an echo.
+    echoes = [n for n in r.peer.jsonl("notifications.jsonl") if title in n.get("summary", "") + n.get("body", "")][1:]
     if echoes:
         raise Fail(f"the peer's own notification came back to it through Tether: {echoes[0]}")
     back = [u for u in r.tether.updates("notification", after) if title2 in json.dumps(u)]

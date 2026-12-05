@@ -35,6 +35,16 @@ def check(name, fn):
         traceback.print_exc(limit=3)
         failures.append(name)
         print(f"FAIL  {name}: {type(e).__name__} {str(e).splitlines()[0] if str(e) else ''}")
+        # What the window looked like and which phone it was on, for the log.
+        try:
+            shots = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
+            shots.mkdir(parents=True, exist_ok=True)
+            d.save_screenshot(str(shots / f"fail-{len(failures)}.png"))
+            print("      window:", d.execute_script(
+                "return JSON.stringify({view: state.view, device: state.deviceId, filter: state.filter,"
+                " devices: state.devices.map((x) => [x.name, x.pair, x.connected])})"))
+        except Exception as dump_error:  # the window may be gone; the failure above is what matters
+            print("      no window state:", type(dump_error).__name__)
 
 
 def button(text):
@@ -569,9 +579,10 @@ try:
         phone_sends("11-xss-note", {"type": "kdeconnect.notification", "body": {
             "id": "xss-test", "appName": "<i class=xss>App</i>", "title": hostile, "text": "\u05e9\u05dc\u05d5\u05dd world",
             "ticker": "", "isClearable": True, "time": now}})
+        # textContent: the on-screen text of a one-line preview is cut with an ellipsis.
         d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();")
-        wait.until(lambda _: any(hostile in e.text for e in d.find_elements(By.CSS_SELECTOR, ".thread-item .preview")))
-        wait.until(lambda _: any(hostile in e.text for e in d.find_elements(By.CSS_SELECTOR, ".note-card .t")))
+        wait.until(lambda _: any(hostile in (e.get_attribute("textContent") or "") for e in d.find_elements(By.CSS_SELECTOR, ".thread-item .preview")))
+        wait.until(lambda _: any(hostile in (e.get_attribute("textContent") or "") for e in d.find_elements(By.CSS_SELECTOR, ".note-card .t")))
         assert not d.find_elements(By.CSS_SELECTOR, ".xss"), "phone text was parsed as HTML"
         assert d.execute_script("return window.__xss") is None, "phone text ran a script"
         # Right-to-left text lays itself out: the element picks its direction from its content.
@@ -654,6 +665,7 @@ try:
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.
         field = (By.CSS_SELECTOR, "[data-key=set-device_name]")
+        d.execute_script("showView('settings')")
         old = wait.until(EC.element_to_be_clickable(field)).get_attribute("value")
         new = "Desk" if old != "Desk" else "Workstation"
 
