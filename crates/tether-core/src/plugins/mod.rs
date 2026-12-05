@@ -10,11 +10,11 @@ pub mod runcommand;
 pub mod systemvolume;
 
 pub mod contacts;
+pub mod mms;
 pub mod mpris;
 pub mod notification;
 pub mod photo;
 pub mod sftp;
-pub mod mms;
 pub mod sms;
 pub mod telephony;
 

@@ -49,7 +49,7 @@ impl TlsContext {
         })
     }
 
-    // All clones and both connection roles share this budget, independently of other peers/services.
+    // Shared by all clones, independently of other peers/services.
     pub(crate) fn dial_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
         self.dials
             .clone()
@@ -57,6 +57,7 @@ impl TlsContext {
             .map_err(|_| crate::Error::Protocol("too many connection attempts at once".into()))
     }
 
+    // Connections the phone makes to us; shared by all clones.
     pub(crate) fn handshake_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
         self.handshakes
             .clone()

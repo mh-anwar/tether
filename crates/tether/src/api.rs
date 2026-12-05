@@ -400,186 +400,209 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             // for a device. No device has the empty id, so a missing one can't reach a phone.
             let given = s(p, "device");
             let dev = *given.as_ref().unwrap_or(&"");
-            let result = match method {
-                "keyboard" => {
-                    let key: plugins::mousepad::Key = serde_json::from_value(p.clone())?;
-                    let packet =
-                        plugins::mousepad::request(&key).context("Invalid or empty key")?;
-                    svc.send(dev, packet)?;
-                    ok()
-                }
-                "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
-                "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
-                "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
-                "contacts" => Ok(json!(svc
-                    .contacts(dev)?
-                    .into_iter()
-                    .map(|(name, number)| json!({"name": name, "number": number}))
-                    .collect::<Vec<_>>())),
-                "contact_name" => Ok(json!(svc.contact_name(dev, s(p, "number")?))),
-                "request_thread" => {
-                    let before = p.get("before").and_then(Value::as_i64);
-                    let count = p.get("count").and_then(Value::as_i64);
-                    svc.send(
-                        dev,
-                        sms::request_conversation(i(p, "thread_id")?, before, count),
-                    )?;
-                    ok()
-                }
-                "request_threads" => {
-                    svc.send(dev, sms::request_conversations())?;
-                    ok()
-                }
-                "pair" => Ok(svc.pair(dev).map(|_| json!(true))?),
-                "accept" => Ok(svc.accept_pair(dev).map(|_| json!(true))?),
-                "reject" => Ok(svc.reject_pair(dev).map(|_| json!(true))?),
-                "unpair" => Ok(svc.unpair(dev).map(|_| json!(true))?),
-                "ping" => Ok(svc.send(dev, plugins::ping()).map(|_| json!(true))?),
-                "ring" => Ok(svc.send(dev, plugins::ring_phone()).map(|_| json!(true))?),
-                "photo_take" => Ok(svc.take_photo(dev).map(|_| json!(true))?),
-                "mute" => Ok(svc
-                    .send(dev, telephony::mute_ringer())
-                    .map(|_| json!(true))?),
-                "sms_send" => {
-                    let to: Vec<String> =
-                        serde_json::from_value(p.get("addresses").cloned().unwrap_or(Value::Null))
-                            .context("missing 'addresses'")?;
-                    let sub = p.get("sub_id").and_then(Value::as_i64);
-                    // Optional `attachments`: file paths, which make it a picture message.
-                    let paths: Vec<String> =
-                        serde_json::from_value(p.get("attachments").cloned().unwrap_or(json!([])))
-                            .context("'attachments' must be a list of file paths")?;
-                    if paths.is_empty() {
-                        svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
-                    } else {
-                        let files = tokio::task::spawn_blocking(move || {
-                            paths
-                                .iter()
-                                .map(|p| crate::mms::load(Path::new(p)).map(|(a, _)| a))
-                                .collect::<Result<Vec<_>>>()
-                        })
-                        .await??;
-                        let body = p.get("body").and_then(Value::as_str).unwrap_or("");
-                        svc.send(dev, plugins::mms::send(&to, body, sub, &files)?)?;
+            // In a block so an arm's `?` still reaches the missing-device check below.
+            let result: Result<Value> = async {
+                match method {
+                    "keyboard" => {
+                        let key: plugins::mousepad::Key = serde_json::from_value(p.clone())?;
+                        let packet =
+                            plugins::mousepad::request(&key).context("Invalid or empty key")?;
+                        svc.send(dev, packet)?;
+                        ok()
                     }
-                    ok()
-                }
-                "sms_attachment_check" => {
-                    let path = s(p, "path")?.to_string();
-                    tokio::task::spawn_blocking(move || crate::mms::preview(Path::new(&path)))
-                        .await?
-                }
-                "notification_dismiss" => Ok(svc
-                    .send(dev, notification::dismiss(s(p, "id")?))
-                    .map(|_| json!(true))?),
-                "notification_reply" => Ok(svc
-                    .send(
-                        dev,
-                        notification::reply(s(p, "reply_id")?, s(p, "message")?),
-                    )
-                    .map(|_| json!(true))?),
-                "notification_action" => Ok(svc
-                    .send(dev, notification::action(s(p, "id")?, s(p, "action")?))
-                    .map(|_| json!(true))?),
-                "clipboard" => Ok(svc
-                    .send(dev, plugins::clipboard(s(p, "content")?))
-                    .map(|_| json!(true))?),
-                "share_url" => Ok(svc
-                    .send(dev, plugins::share_url(s(p, "url")?))
-                    .map(|_| json!(true))?),
-                "share_text" => Ok(svc
-                    .send(dev, plugins::share_text(s(p, "text")?))
-                    .map(|_| json!(true))?),
-                "sms_attachment" => {
-                    let path =
-                        svc.sms_attachment(dev, i(p, "part_id")?, s(p, "unique_identifier")?)?;
-                    Ok(json!({"path": path.map(|p| p.to_string_lossy().into_owned())}))
-                }
-                "sms_attachment_save" => {
-                    let to = svc.save_attachment(s(p, "unique_identifier")?)?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "media_action" => {
-                    let pkt = plugins::mpris::action(s(p, "player")?, s(p, "action")?)
-                        .ok_or_else(|| anyhow!("Unknown media action"))?;
-                    svc.send(dev, pkt)?;
-                    ok()
-                }
-                "media_volume" => Ok(svc
-                    .send(
-                        dev,
-                        plugins::mpris::set_volume(s(p, "player")?, i(p, "volume")?),
-                    )
-                    .map(|_| json!(true))?),
-                "media_seek" => Ok(svc
-                    .send(
-                        dev,
-                        plugins::mpris::set_position(s(p, "player")?, i(p, "position_ms")?),
-                    )
-                    .map(|_| json!(true))?),
-                "files_list" => {
-                    crate::phonefiles::list_files(svc, dev, p.get("path").and_then(Value::as_str))
+                    "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
+                    "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
+                    "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
+                    "contacts" => Ok(json!(svc
+                        .contacts(dev)?
+                        .into_iter()
+                        .map(|(name, number)| json!({"name": name, "number": number}))
+                        .collect::<Vec<_>>())),
+                    "contact_name" => Ok(json!(svc.contact_name(dev, s(p, "number")?))),
+                    "request_thread" => {
+                        let before = p.get("before").and_then(Value::as_i64);
+                        let count = p.get("count").and_then(Value::as_i64);
+                        svc.send(
+                            dev,
+                            sms::request_conversation(i(p, "thread_id")?, before, count),
+                        )?;
+                        ok()
+                    }
+                    "request_threads" => {
+                        svc.send(dev, sms::request_conversations())?;
+                        ok()
+                    }
+                    "pair" => Ok(svc.pair(dev).map(|_| json!(true))?),
+                    "accept" => Ok(svc.accept_pair(dev).map(|_| json!(true))?),
+                    "reject" => Ok(svc.reject_pair(dev).map(|_| json!(true))?),
+                    "unpair" => Ok(svc.unpair(dev).map(|_| json!(true))?),
+                    "ping" => Ok(svc.send(dev, plugins::ping()).map(|_| json!(true))?),
+                    "ring" => Ok(svc.send(dev, plugins::ring_phone()).map(|_| json!(true))?),
+                    "photo_take" => Ok(svc.take_photo(dev).map(|_| json!(true))?),
+                    "mute" => Ok(svc
+                        .send(dev, telephony::mute_ringer())
+                        .map(|_| json!(true))?),
+                    "sms_send" => {
+                        let to: Vec<String> = serde_json::from_value(
+                            p.get("addresses").cloned().unwrap_or(Value::Null),
+                        )
+                        .context("missing 'addresses'")?;
+                        let sub = p.get("sub_id").and_then(Value::as_i64);
+                        // Optional `attachments`: file paths, which make it a picture message.
+                        let paths: Vec<String> = serde_json::from_value(
+                            p.get("attachments").cloned().unwrap_or(json!([])),
+                        )
+                        .context("'attachments' must be a list of file paths")?;
+                        if paths.is_empty() {
+                            svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
+                        } else {
+                            let files = tokio::task::spawn_blocking(move || {
+                                paths
+                                    .iter()
+                                    .map(|p| crate::mms::load(Path::new(p)).map(|(a, _)| a))
+                                    .collect::<Result<Vec<_>>>()
+                            })
+                            .await??;
+                            let body = p.get("body").and_then(Value::as_str).unwrap_or("");
+                            svc.send(dev, plugins::mms::send(&to, body, sub, &files)?)?;
+                        }
+                        ok()
+                    }
+                    "sms_attachment_check" => {
+                        let path = s(p, "path")?.to_string();
+                        tokio::task::spawn_blocking(move || crate::mms::preview(Path::new(&path)))
+                            .await?
+                    }
+                    "notification_dismiss" => Ok(svc
+                        .send(dev, notification::dismiss(s(p, "id")?))
+                        .map(|_| json!(true))?),
+                    "notification_reply" => Ok(svc
+                        .send(
+                            dev,
+                            notification::reply(s(p, "reply_id")?, s(p, "message")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "notification_action" => Ok(svc
+                        .send(dev, notification::action(s(p, "id")?, s(p, "action")?))
+                        .map(|_| json!(true))?),
+                    "clipboard" => Ok(svc
+                        .send(dev, plugins::clipboard(s(p, "content")?))
+                        .map(|_| json!(true))?),
+                    "share_url" => Ok(svc
+                        .send(dev, plugins::share_url(s(p, "url")?))
+                        .map(|_| json!(true))?),
+                    "share_text" => Ok(svc
+                        .send(dev, plugins::share_text(s(p, "text")?))
+                        .map(|_| json!(true))?),
+                    "sms_attachment" => {
+                        let path =
+                            svc.sms_attachment(dev, i(p, "part_id")?, s(p, "unique_identifier")?)?;
+                        Ok(json!({"path": path.map(|p| p.to_string_lossy().into_owned())}))
+                    }
+                    "sms_attachment_save" => {
+                        let to = svc.save_attachment(s(p, "unique_identifier")?)?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "media_action" => {
+                        let pkt = plugins::mpris::action(s(p, "player")?, s(p, "action")?)
+                            .ok_or_else(|| anyhow!("Unknown media action"))?;
+                        svc.send(dev, pkt)?;
+                        ok()
+                    }
+                    "media_volume" => Ok(svc
+                        .send(
+                            dev,
+                            plugins::mpris::set_volume(s(p, "player")?, i(p, "volume")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "media_seek" => Ok(svc
+                        .send(
+                            dev,
+                            plugins::mpris::set_position(s(p, "player")?, i(p, "position_ms")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "files_list" => {
+                        crate::phonefiles::list_files(
+                            svc,
+                            dev,
+                            p.get("path").and_then(Value::as_str),
+                        )
                         .await
-                }
-                "file_operation" => {
-                    crate::phonefiles::file_operation(
-                        svc,
-                        dev,
-                        s(p, "action")?,
-                        s(p, "path")?,
-                        p.get("target").and_then(Value::as_str),
-                        p.get("directory").and_then(Value::as_bool).unwrap_or(false),
-                    )
-                    .await
-                }
-                "photos_list" => crate::phonefiles::list_photos(svc, dev).await,
-                "photos_thumbs" => {
-                    let paths: Vec<String> =
-                        serde_json::from_value(p.get("paths").cloned().unwrap_or(Value::Null))
-                            .context("missing 'paths'")?;
-                    crate::phonefiles::thumbs(svc, dev, &paths).await
-                }
-                "photo_get" => {
-                    let to = crate::phonefiles::full_picture(svc, dev, s(p, "path")?).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "photo_copy" => {
-                    crate::phonefiles::copy_picture(svc, dev, s(p, "path")?).await?;
-                    ok()
-                }
-                "photo_save" => {
-                    let to = crate::phonefiles::save_picture(svc, dev, s(p, "path")?).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "screenshot_copy" => {
-                    crate::phonefiles::copy_screenshot(svc, dev).await?;
-                    ok()
-                }
-                "screenshot_save" => {
-                    let to = crate::phonefiles::save_screenshot(svc, dev).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "share_files" => {
-                    let paths: Vec<std::path::PathBuf> =
-                        serde_json::from_value(p.get("paths").cloned().context("missing paths")?)?;
-                    if paths.is_empty() || paths.len() > 256 {
-                        anyhow::bail!("Choose between 1 and 256 files");
                     }
-                    Ok(json!({"bytes": svc.share_files(dev, &paths).await?}))
+                    "file_operation" => {
+                        crate::phonefiles::file_operation(
+                            svc,
+                            dev,
+                            s(p, "action")?,
+                            s(p, "path")?,
+                            p.get("target").and_then(Value::as_str),
+                            p.get("directory").and_then(Value::as_bool).unwrap_or(false),
+                        )
+                        .await
+                    }
+                    "photos_list" => crate::phonefiles::list_photos(svc, dev).await,
+                    "photos_thumbs" => {
+                        let paths: Vec<String> =
+                            serde_json::from_value(p.get("paths").cloned().unwrap_or(Value::Null))
+                                .context("missing 'paths'")?;
+                        crate::phonefiles::thumbs(svc, dev, &paths).await
+                    }
+                    "photo_get" => {
+                        let to = crate::phonefiles::full_picture(svc, dev, s(p, "path")?).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "photo_copy" => {
+                        crate::phonefiles::copy_picture(svc, dev, s(p, "path")?).await?;
+                        ok()
+                    }
+                    "photo_save" => {
+                        let to = crate::phonefiles::save_picture(svc, dev, s(p, "path")?).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "screenshot_copy" => {
+                        crate::phonefiles::copy_screenshot(svc, dev).await?;
+                        ok()
+                    }
+                    "screenshot_save" => {
+                        let to = crate::phonefiles::save_screenshot(svc, dev).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "share_files" => {
+                        let paths: Vec<std::path::PathBuf> = serde_json::from_value(
+                            p.get("paths").cloned().context("missing paths")?,
+                        )?;
+                        if paths.is_empty() || paths.len() > 256 {
+                            anyhow::bail!("Choose between 1 and 256 files");
+                        }
+                        Ok(json!({"bytes": svc.share_files(dev, &paths).await?}))
+                    }
+                    "share_file" => {
+                        let n = svc.share_file(dev, Path::new(s(p, "path")?)).await?;
+                        Ok(json!({"bytes": n}))
+                    }
+                    _ => Err(UnknownMethod(method.to_string()).into()),
                 }
-                "share_file" => {
-                    let n = svc.share_file(dev, Path::new(s(p, "path")?)).await?;
-                    Ok(json!({"bytes": n}))
-                }
-                _ => return Err(anyhow!("Unknown method '{method}'")),
-            };
-            match given {
-                Err(e) => Err(e),
-                Ok(_) => result,
+            }
+            .await;
+            match (given, result) {
+                (_, Err(e)) if e.is::<UnknownMethod>() => Err(e),
+                (Err(e), _) => Err(e),
+                (Ok(_), result) => result,
             }
         }
     }
 }
+
+#[derive(Debug)]
+struct UnknownMethod(String);
+
+impl std::fmt::Display for UnknownMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unknown method '{}'", self.0)
+    }
+}
+
+impl std::error::Error for UnknownMethod {}
 
 // fill_buf bounds allocation even when a client never sends a newline.
 const MAX_REQUEST_LINE: usize = 1024 * 1024;

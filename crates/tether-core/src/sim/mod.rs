@@ -221,7 +221,21 @@ impl Simulator {
                     out = rx.recv() => {
                         let Some(out) = out else { break };
                         if out.kind == "kdeconnect.pair" {
-                            requested = out.bool("pair") == Some(true);
+                            let wants = out.bool("pair") == Some(true);
+                            // kdeconnect-android PairingHandler.kt `requestPairing`: a paired
+                            // phone that asks again (reset) is Requested, not Paired, and sends
+                            // nothing else until the desktop answers.
+                            if wants && paired {
+                                incoming = false;
+                                if let Some(inner) = weak.upgrade() {
+                                    let _ = std::fs::remove_file(inner.dir.join("paired"));
+                                }
+                            }
+                            requested = wants;
+                            // Saying no also ends the desktop's pending request.
+                            if !wants {
+                                incoming = false;
+                            }
                             paired = requested && incoming;
                             if paired { scenario::greet(&task_tx).await; }
                         }
@@ -241,6 +255,10 @@ impl Simulator {
                         inner.changed.notify_waiters();
                         if p.kind == "kdeconnect.pair" {
                             incoming = p.bool("pair") == Some(true);
+                            // A desktop that says no ends our own pending request too.
+                            if !incoming {
+                                requested = false;
+                            }
                             paired = incoming && requested;
                             if paired {
                                 let _ = std::fs::write(inner.dir.join("paired"), b"1");
