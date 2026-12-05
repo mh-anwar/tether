@@ -98,7 +98,12 @@ impl Identity {
         if !is_valid_device_id(&id.device_id) {
             return Err(Error::Protocol("invalid device id".into()));
         }
-        id.device_name = sanitize_name(&id.device_name);
+        // kdeconnect-kde deviceinfo.h and kdeconnect-android DeviceInfo.kt
+        // `isValidIdentityPacket`: a name that filters down to nothing makes the identity invalid.
+        id.device_name = filter_name(&id.device_name);
+        if id.device_name.is_empty() {
+            return Err(Error::Protocol("identity without a device name".into()));
+        }
         Ok(id)
     }
 }
@@ -117,13 +122,18 @@ pub fn new_device_id() -> String {
 }
 
 /// kdeconnect-kde:core/deviceinfo.h `filterName`: drop quoting/punctuation, cap at 32 chars.
-pub fn sanitize_name(name: &str) -> String {
+fn filter_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !"\"',;:.!?()[]<>".contains(*c) && !c.is_control())
         .take(32)
         .collect();
-    let cleaned = cleaned.trim().to_string();
+    cleaned.trim().to_string()
+}
+
+/// Our own name: like `filter_name`, but never empty.
+pub fn sanitize_name(name: &str) -> String {
+    let cleaned = filter_name(name);
     if cleaned.is_empty() {
         "Unnamed device".into()
     } else {
@@ -185,5 +195,21 @@ mod tests {
             br#"{"id":1,"type":"kdeconnect.identity","body":{"deviceId":"../../etc/passwd_aaaaaaaaaaaaaaaaaaaaaa","deviceName":"x"}}"#,
         );
         assert!(bad.and_then(|p| Identity::from_packet(&p)).is_err());
+    }
+
+    #[test]
+    fn identity_without_a_usable_name_is_refused() {
+        let mut id = Identity {
+            device_id: new_device_id(),
+            device_name: " ?!.. ".into(),
+            device_type: "phone".into(),
+            protocol_version: 8,
+            incoming_capabilities: vec![],
+            outgoing_capabilities: vec![],
+            tcp_port: None,
+        };
+        assert!(Identity::from_packet(&id.to_packet()).is_err());
+        id.device_name = "Pixel".into();
+        assert!(Identity::from_packet(&id.to_packet()).is_ok());
     }
 }
