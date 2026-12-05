@@ -1,12 +1,48 @@
-# Handoff: testing plan (live, 2026-12-03, branch `t3/ultra-dec3`)
+# Handoff: testing plan (branch `t3/ultra-dec3`, test session 2026-12-05)
 
 Read first: `AGENTS.md`, `QUEUE.md`, `docs/README.md`. Branch `t3/ultra-dec3` sits on `work/2026-11-26`
-(draft PR #15, calls). Nothing is pushed. Two side branches wait to merge (see "Unmerged branches").
-The session was stopped by the owner; nothing is half-edited on `t3/ultra-dec3` itself.
+(draft PR #15, calls). Nothing is pushed. Both side branches are merged (mms merged, core-wip merged and
+checked); the side branches can be deleted.
 
-**The owner's orders for 2026-12-03:** all development first, with only `cargo check` and one targeted unit
-test per change. **The next session is the testing session.** Everything below is untested unless a line
-says otherwise. Work through this file top to bottom, fix what fails, then tick items off in QUEUE.
+**2026-12-03** was the development day (only `cargo check` and one unit test per change). **2026-12-05**
+was the test session; its results are directly below. Items further down still say "not run" where they
+were written on 12-03; the results section overrides them.
+
+## Test session results (2026-12-05)
+
+Ran on the final build of this branch:
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 191 passed, 0 failed (all 14 `edge_e2e` simulator tests included, plus a new
+  `empty_file_without_a_payload_is_saved`).
+- Window (`testing/ui/wd.sh`): 34 of 35 on the last run. `test_calls.py`: all passed.
+- Interop against kdeconnectd 26.08.2 (`testing/kdeconnect-peer/interop.py`, full run): every scenario
+  passes or reports INFO except `share_files` (see below). Network drop noticed after ~30 s, reconnect
+  after either side restarts: confirmed against real KDE Connect.
+
+Fixed in the session:
+- API: a request without `device` said "No phone with that id" (an arm's `?` skipped the check).
+- Simulator: pairs like Android (a pair:false ends the other side's request; a paired phone asking again
+  is Requested, not Paired). `phone_cancels_mid_request_then_pairs` failed on this.
+- Core: an empty file from KDE (share.request with a filename and no payload) was dropped; now saved.
+- Core: sending files to a KDE desktop failed outright, because KDE doesn't list
+  `kdeconnect.share.request.update` and the 12-03 capability check refused it; the batch hint is now
+  skipped there.
+- Test scripts: interop clipboard used `text` instead of `content`; the notification echo check counted
+  the original; the command list is a QByteArray and needed decoding. Window tests: the rename check now
+  opens Settings itself (the new draft test left Messages open); the HTML check reads `textContent`
+  (the one-line preview is cut with an ellipsis); a failed check saves `fail-N.png` and the window state.
+
+Still open:
+- Interop `share_files`, Tether to KDE: the bytes arrive (Tether reports the full download) but kdeconnectd
+  in the container never writes the file to Downloads, not even an empty one. Suspect KIO in the image
+  (no kioworker ever runs). KDE to Tether works, empty file included.
+- Window check "notifications show app icons" failed 2 of 4 runs: the icons were on disk but the window
+  kept the letter badges. Not investigated further.
+- Window test runs see an unpaired KDE Connect device named "Ix" connect to the test service (it listens
+  on the LAN). It did not break any check, but test runs aren't isolated from the network.
+- Run the window tests and the interop run one after the other, never together: the interop containers
+  reach the host's test service over the Docker bridge. Use a short `TETHER_UI_DIR` such as
+  `/tmp/tw-ui`; a long path breaks the service socket (`SUN_LEN`).
 
 ## How to run the test session
 
@@ -324,20 +360,11 @@ first call listed.
   an AppImage and from a plain install.
 - `04e19f7` docs: README no longer claims sending pictures (change it back if the MMS branch merges).
 
-### Unmerged branches
+### Side branches (merged 2026-12-05)
 
-- `t3/ultra-dec3-mms` (picture messages, entry above): merge into `t3/ultra-dec3` first in the test
-  session; expect small conflicts in `api.rs`, `client.rs`, `main.rs`, `ui/app.js`,
-  `docs/real-phone-checklist.md`. Its worktree is `.claude/worktrees/agent-adc5fc8ecada60025` in the main
-  checkout; remove it after merging.
-- `t3/ultra-dec3-core-wip` (`da62e1d`, one commit on top of `49915c4`, **never compiled**): the core
-  track's unfinished second round in `identity.rs`, `link.rs`, `service.rs`, `tls.rs` (per-IP
-  announcement rate limit as upstream, KDE 500 ms / Android 1 s; drop announcements from public
-  addresses; dials that can't starve handshake slots; redial matched on more than the IP so two devices
-  behind one NAT don't block each other; blank device names refused; contacts cache saved after uid-list
-  removals). Finish it, `cargo check`, add one test each, then merge. Problem it fixes today: 256 fake ids
-  in 5 s block UDP discovery, and about 8 announcements to unreachable addresses take all 8 handshake slots
-  for 10 s.
+- `t3/ultra-dec3-mms` and `t3/ultra-dec3-core-wip` are merged into `t3/ultra-dec3`. Core-wip compiled
+  clean on first try and its tests pass (rate limit, local-address filter, dial slots, blank names).
+  The mms worktree in the main checkout (`.claude/worktrees/agent-adc5fc8ecada60025`) can be removed.
 
 ### Left for development (small)
 

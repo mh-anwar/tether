@@ -51,6 +51,16 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Next
 
+- [~] Q42 **Dec 3 batch on `t3/ultra-dec3`** (2026-12-05): protocol fixes, plugin fixes against upstream,
+  CLI and window polish, sending picture messages, discovery limits. Format, lint, all 191 tests, window
+  tests (34 of 35) and the interop run against real KDE Connect pass; HANDOFF.md lists what was fixed and
+  what is open (KDE container not saving received files, an intermittent icon check). Done when: the
+  branch is pushed, the PR is green and merged, and the real-phone checklist is worked through.
+- [ ] Q43 **Window test: app icons sometimes stay letters** (2026-12-05): icons are on disk, the window
+  keeps the letter badge (2 of 4 runs). Done when: 5 window runs in a row pass that check.
+- [ ] Q44 **Interop: kdeconnectd in the container doesn't save received files** (2026-12-05): bytes
+  arrive, nothing lands in Downloads. Done when: `interop.py --only share_files` passes.
+
 - [~] Q41 **Window redesign** (2026-11-19): tabbed Settings, Devices page that leads with what needs
   fixing, Notifications panel closed until opened, draggable column widths, Quit in Settings and Ctrl+K,
   tray tooltip names the right-click menu. Checked by the WebDriver tests and screenshots under Xvfb.

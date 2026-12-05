@@ -85,6 +85,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   connection that created the notification, so pop-ups with buttons go over one long-lived connection.
 - **Phone reconnects only half a minute after its Wi-Fi came back**: we used to ignore UDP announcements from
   devices with a link, but that link is already dead on the phone's side. Upstream dials on every announcement.
+- **An empty file from a KDE desktop never arrives**: KDE's `hasPayload` is `payloadSize != 0`, so an empty
+  file is a share.request with a filename and no payload info at all. Save it as an empty file.
+- **Sending files to a KDE desktop fails with "doesn't support this"**: KDE 26.08 doesn't list
+  `kdeconnect.share.request.update` in its incoming capabilities; it's only a progress hint, so skip it.
 - **A picture message "sends" but never arrives**: the phone sends attachment bytes exactly as given and
   fails silently over the carrier's MMS limit (300 KB by default, ~1 MB on big carriers). Shrink on the
   computer (`crates/tether/src/mms.rs`); nothing comes back to say it failed, only a missing echo.
