@@ -580,7 +580,12 @@ impl Service {
         for path in paths {
             total = total.saturating_add(tokio::fs::metadata(path).await?.len());
         }
-        self.send(id, plugins::share_batch(paths.len(), total))?;
+        // The batch total is only a progress hint. KDE desktops (26.08) don't list
+        // share.request.update among the packets they take, so skip it there rather than fail.
+        match self.send(id, plugins::share_batch(paths.len(), total)) {
+            Err(Error::Unsupported(_)) => {}
+            other => other?,
+        }
         let mut sent = 0;
         for path in paths {
             sent += self.share_file_batch(id, path, paths.len(), total).await?;
@@ -957,6 +962,39 @@ impl Inner {
             return;
         }
 
+        // kdeconnect-kde networkpacket.h `hasPayload` is `payloadSize != 0`: an empty file comes
+        // as a share.request with a filename and no payload at all.
+        if p.kind == plugins::SHARE
+            && p.payload_port().is_none()
+            && p.payload_size.unwrap_or(0) == 0
+        {
+            if let Some(name) = p.str("filename") {
+                tokio::spawn(
+                    self.clone().receive_file(
+                        id.to_string(),
+                        None,
+                        cert,
+                        0,
+                        IncomingShare {
+                            name: name.to_string(),
+                            open: p.bool("open").unwrap_or(false),
+                            count: p
+                                .i64("numberOfFiles")
+                                .or(d.data.share_count)
+                                .unwrap_or(1)
+                                .max(1),
+                            total: p
+                                .i64("totalPayloadSize")
+                                .or(d.data.share_total)
+                                .unwrap_or(0),
+                            photo: false,
+                        },
+                    ),
+                );
+                return;
+            }
+        }
+
         // Payload-bearing packets need the network; start the transfer outside the lock.
         if let Some(port) = p.payload_port() {
             let size = p.payload_size.unwrap_or(-1);
@@ -987,7 +1025,7 @@ impl Inner {
                     });
                     tokio::spawn(self.clone().receive_file(
                         id.to_string(),
-                        target,
+                        Some(target),
                         cert,
                         size,
                         IncomingShare {
@@ -1008,7 +1046,7 @@ impl Inner {
                     d.photos_wanted -= 1;
                     tokio::spawn(self.clone().receive_file(
                         id.to_string(),
-                        target,
+                        Some(target),
                         cert,
                         size,
                         IncomingShare {
@@ -1192,7 +1230,8 @@ impl Inner {
     async fn receive_file(
         self: Arc<Self>,
         id: String,
-        target: SocketAddr,
+        // None for an empty file: there are no bytes to fetch.
+        target: Option<SocketAddr>,
         cert: Vec<u8>,
         size: i64,
         share: IncomingShare,
@@ -1219,6 +1258,10 @@ impl Inner {
                     .create_new(true)
                     .open(&partial)
                     .await?;
+                let Some(target) = target else {
+                    tokio::fs::rename(&partial, &path).await?;
+                    return Ok(());
+                };
                 let mut last = std::time::Instant::now();
                 payload::fetch_with_progress(target, &self.tls, &cert, size, &mut f, |bytes| {
                     if last.elapsed() < Duration::from_millis(150) && bytes != size.max(0) as u64 {

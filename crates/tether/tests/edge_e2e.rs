@@ -295,6 +295,28 @@ async fn short_and_unsized_payloads() -> Result<()> {
     Ok(())
 }
 
+/// kdeconnect-kde sends an empty file as a share.request with a filename and no payload at all
+/// (networkpacket.h `hasPayload` is `payloadSize != 0`); it still lands as an empty file.
+#[tokio::test]
+async fn empty_file_without_a_payload_is_saved() -> Result<()> {
+    let api = start_daemon().await?;
+    let sim = api.paired().await?;
+    let downloads = api.dir.join("downloads");
+    sim.send(Packet::new(
+        "kdeconnect.share.request",
+        json!({"filename":"empty.txt"}),
+    ))
+    .await?;
+    wait_file(&downloads.join("empty.txt"), b"").await?;
+    tokio::time::timeout(WAIT, async {
+        while downloads.join("empty.txt.part").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
 /// Our own announcement (looped back by the network) never creates a device.
 #[tokio::test]
 async fn own_announcement_is_ignored() -> Result<()> {
