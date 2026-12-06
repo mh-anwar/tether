@@ -23,8 +23,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn bind_payload_listener() -> Result<(TcpListener, u16)> {
+    let ip = crate::discovery::bind_ip()?;
     for port in MIN_PAYLOAD_PORT..=MAX_PAYLOAD_PORT {
-        if let Ok(l) = TcpListener::bind(("0.0.0.0", port)).await {
+        if let Ok(l) = TcpListener::bind((ip, port)).await {
             return Ok((l, port));
         }
     }
