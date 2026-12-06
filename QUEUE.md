@@ -51,16 +51,6 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Next
 
-- [~] Q42 **Dec 3 batch on `t3/ultra-dec3`** (2026-12-05): protocol fixes, plugin fixes against upstream,
-  CLI and window polish, sending picture messages, discovery limits. Format, lint, all 191 tests, window
-  tests (34 of 35) and the interop run against real KDE Connect pass; HANDOFF.md lists what was fixed and
-  what is open (KDE container not saving received files, an intermittent icon check). Done when: the
-  branch is pushed, the PR is green and merged, and the real-phone checklist is worked through.
-- [ ] Q43 **Window test: app icons sometimes stay letters** (2026-12-05): icons are on disk, the window
-  keeps the letter badge (2 of 4 runs). Done when: 5 window runs in a row pass that check.
-- [ ] Q44 **Interop: kdeconnectd in the container doesn't save received files** (2026-12-05): bytes
-  arrive, nothing lands in Downloads. Done when: `interop.py --only share_files` passes.
-
 - [~] Q41 **Window redesign** (2026-11-19): tabbed Settings, Devices page that leads with what needs
   fixing, Notifications panel closed until opened, draggable column widths, Quit in Settings and Ctrl+K,
   tray tooltip names the right-click menu. Checked by the WebDriver tests and screenshots under Xvfb.
@@ -92,7 +82,31 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q16 **Forked Android app** only if a feature can't go through KDE Connect (for example call control
   without Bluetooth).
 
+## Later (small leftovers, from the Dec 3 batch)
+
+- [ ] Q45 **Small leftovers**: Contacts page has no loading or error state of its own, and narrow windows
+  show the unread count only in the nav button's spoken name. `apps::close(package)` ignores which phone a
+  window belongs to, and there is no rollback after a failed app update. Simulator: a `clipboard.connect`
+  scenario, and a paired simulator doesn't unpair on `pair:true` with a timestamp as Android does.
+  Calls: `calls::rings_here()` hides KDE Connect's ringing pop-up whenever any phone is ready for calls
+  (needs a matched-phone flag and a `notify.rs` change), a pop-up left over from before a restart has dead
+  buttons, and with calls on two phones "Use this computer" moves the sound of the first call listed.
+  Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop.
+  Done when: each is fixed or dropped with a reason.
+- [ ] Q46 **Two stand-in test scripts fail on this box before any change** (2026-12-06):
+  `testing/media/e2e.py` (the desktop stand-in never becomes ready) and `testing/computer/test_computer.py`
+  (times out waiting for its first step, needs `python-xlib`). Both fail the same way on `main`.
+  Done when: each passes here or is removed from docs/testing.md.
+
 ## Done
+
+- 2026-12-06 Q42/Q43/Q44 and test hygiene (PR below): the Dec 3 batch merged in #15. Window flakes fixed at
+  their cause: an app icon arriving while the window loads (or right after its notification) no longer
+  leaves the letter badge, and a text scheduled for "now" no longer sticks in the thread; five other
+  checks no longer fail when the window redraws mid-step. The interop `share_files` scenario passes:
+  Tether sent empty files with a payload port, which hangs kdeconnect-kde's queue (nothing behind the
+  empty file was saved). Test daemons listen on loopback only (`TETHER_BIND`), checked by
+  `testing/ui/assert_hermetic.sh`. CI: the window job's flaky checks; pr-record skips dependency bots.
 
 - 2026-12-05 Q37: the window CI job is required (no `continue-on-error`).
 - 2026-11-26 Q23: the command palette is an ARIA combobox (active option announced, match count in a
