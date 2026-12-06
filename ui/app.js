@@ -297,8 +297,15 @@ async function loadAll() {
   api('ui_pending').then((ev) => { if (ev) onEvent(ev); }).catch(() => {});
 }
 
+// Notifications that changed while a snapshot was on its way. The snapshot may have been taken
+// before them, and replacing the list with it would undo them for good (an app icon that arrived
+// just then stayed a letter until the notification came again).
+const liveNotes = new Map();
+let loadsInFlight = 0;
+
 async function loadDevice() {
   const id = state.deviceId;
+  loadsInFlight++;
   try {
     const [data, threads, contacts] = await Promise.all([
       api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }),
@@ -309,6 +316,7 @@ async function loadDevice() {
     state.battery = data.battery;
     state.signal = data.signal || {};
     state.notifications = data.notifications || {};
+    for (const [nid, n] of liveNotes) { if (n) state.notifications[nid] = n; else delete state.notifications[nid]; }
     state.call = data.call;
     state.media = data.media || {};
     state.keyboardActive = data.keyboard_active;
@@ -316,6 +324,8 @@ async function loadDevice() {
     mergeMessages(threads);
   } catch (e) {
     toast(String(e), 'error');
+  } finally {
+    if (--loadsInFlight === 0) liveNotes.clear();
   }
 }
 
@@ -2258,8 +2268,8 @@ function onEvent(ev) {
     case 'attachment': waitingAttachments.get(u.unique_identifier)?.resolve(u.path); waitingAttachments.delete(u.unique_identifier); break;
     case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); renderRail(); break;
     case 'signal': state.signal = u.signal; renderRail(); break;
-    case 'notification': state.notifications[u.id] = u; invalidate('feed', 'rail'); break;
-    case 'notification_removed': delete state.notifications[u.id]; replies.delete(u.id); invalidate('feed', 'rail'); break;
+    case 'notification': state.notifications[u.id] = u; if (loadsInFlight) liveNotes.set(u.id, u); invalidate('feed', 'rail'); break;
+    case 'notification_removed': delete state.notifications[u.id]; if (loadsInFlight) liveNotes.set(u.id, null); replies.delete(u.id); invalidate('feed', 'rail'); break;
     case 'messages':
       mergeMessages(u.messages);
       if (u.messages.some((m) => m.thread_id === state.selected)) {
@@ -2892,7 +2902,10 @@ function openSchedule({ body = '', composer = null, item = null }) {
       const saved = item
         ? await api('schedule_edit', { id: item.id, body: value, at })
         : await api('schedule_add', { device: state.deviceId, ...target, body: value, at });
-      scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }];
+      // Ask the service for the list instead of adding what it replied with: a text due right away has
+      // been sent already, and the service sends no event for a list that looks the same as before.
+      try { scheduled.items = await api('scheduled_list'); }
+      catch { scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }]; }
       if (composer) { composer.value = ''; composer.style.height = 'auto'; }
       close();
       invalidate('thread');
