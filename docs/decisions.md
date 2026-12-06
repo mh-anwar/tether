@@ -45,7 +45,11 @@
   with sound; rewriting that buys nothing. Tether owns the parts scrcpy lacks: QR pairing, finding the phone,
   the app list, errors in plain words. Helpers come from `TETHER_ADB`/`TETHER_SCRCPY`, our download, next to
   the binary, then PATH.
-- **Proposed, waiting on the owner (2026-11-19): phone apps without wireless debugging.** The owner finds
+- **Chosen (2026-12-06): phone apps without wireless debugging through the companion app "Tether Screen"**
+  (design: companion-app.md). Pairing goes as a link over the KDE Connect connection rather than a QR
+  code: it is already trusted, and the phone needs no camera scanner. Frames are JPEG rather than H.264
+  so no desktop needs a video decoder. The proposal it came from:
+- **Proposed (2026-11-19): phone apps without wireless debugging.** The owner finds
   Developer options and Wireless debugging too much to ask. Options weighed:
   - A small optional companion app, "Tether Screen" (recommended). MediaProjection streams the screen or
     a single app (Android 14+ can share one app), an AccessibilityService taps and types, and launching an
