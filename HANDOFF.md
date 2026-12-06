@@ -375,8 +375,6 @@ first call listed.
 - `apps::close(package)` ignores which phone a window belongs to; no rollback after a failed update.
 - Simulator: add a `clipboard.connect` scenario; a paired simulator doesn't unpair on pair:true with a
   timestamp as Android does.
-- QUEUE Q37: data says make the window CI job blocking (36 of 40 passed, the one failure fixed the same
-  day); owner to approve.
 
 ## Still unverified on any real device
 

@@ -81,8 +81,6 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q17 **Flathub**: the Flatpak builds and ships with releases; left: source from a tag, bundled adb +
   scrcpy, Dynamic Launcher for pinned apps, screenshots, lint, then the Flathub PR (docs/flathub.md, "Work
   left"). Needs Q17a.
-- [ ] Q37 **Window CI job blocking**: the WebDriver job in `.github/workflows/ci.yml` is still
-  `continue-on-error`; make it required once it has passed reliably for a week.
 
 ## Later
 
@@ -96,6 +94,7 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
+- 2026-12-05 Q37: the window CI job is required (no `continue-on-error`).
 - 2026-11-26 Q23: the command palette is an ARIA combobox (active option announced, match count in a
   live region, Tab stays in the dialog); checked in `test_window.py` (branch `work/2026-11-26`).
 
