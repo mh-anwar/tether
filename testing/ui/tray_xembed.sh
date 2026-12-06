@@ -13,7 +13,7 @@ PORT=${TETHER_PORT:-14740}
 DISPLAY_NUM=${WD_DISPLAY:-:58}
 rm -rf "$W" && mkdir -p "$W"/cfg/tether "$W"/data "$W"/run "$W"/fc && chmod 700 "$W"/run
 echo '{"device_name":"Workstation","mirror_notifications":true,"clipboard_sync":false,"mdns":false}' > "$W/cfg/tether/config.json"
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run TETHER_PORT=$PORT
+export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run TETHER_PORT=$PORT TETHER_BIND=127.0.0.1
 export XDG_CURRENT_DESKTOP=i3 XDG_SESSION_TYPE=x11 TOKIO_WORKER_THREADS=2 DISPLAY=$DISPLAY_NUM
 unset WAYLAND_DISPLAY RUST_LOG
 

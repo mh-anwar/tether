@@ -11,7 +11,7 @@ W=${TETHER_UI_DIR:-/tmp/tether-ui-$USER}/tray
 PORT=${TETHER_PORT:-14740}
 rm -rf "$W" && mkdir -p "$W"/cfg/tether "$W"/data "$W"/run "$W"/fc && chmod 700 "$W"/run
 echo '{"device_name":"Workstation","mirror_notifications":true,"clipboard_sync":false,"mdns":false}' > "$W/cfg/tether/config.json"
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run TETHER_PORT=$PORT
+export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run TETHER_PORT=$PORT TETHER_BIND=127.0.0.1
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland TOKIO_WORKER_THREADS=2
 unset DISPLAY WAYLAND_DISPLAY
 # Call mute goes through a stand-in wpctl.

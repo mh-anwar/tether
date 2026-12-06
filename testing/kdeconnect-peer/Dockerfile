@@ -10,7 +10,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user; its config (identity key + certificate, paired devices) lives in a volume.
-RUN useradd -m -u 1000 peer && mkdir -p /home/peer/.config/kdeconnect && chown -R peer:peer /home/peer/.config
+# Downloads exists up front: kdeconnectd saves received files under QStandardPaths::DownloadLocation and,
+# in a bare container with no desktop session, does not create the folder itself, so every file it
+# received from Tether was lost.
+RUN useradd -m -u 1000 peer && mkdir -p /home/peer/.config/kdeconnect /home/peer/Downloads \
+ && chown -R peer:peer /home/peer/.config /home/peer/Downloads
 USER peer
 WORKDIR /home/peer
 ENV QT_QPA_PLATFORM=offscreen \

@@ -9,7 +9,7 @@ BIN=${CARGO_TARGET_DIR:-$ROOT/target}/debug
 # Keep this path short: Unix socket paths are limited to ~100 characters.
 W=${TETHER_UI_DIR:-/tmp/tether-ui-$USER}
 DISPLAY_NUM=:57
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run
+export TETHER_BIND=127.0.0.1 XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run
 case "${1:-}" in
   start)
     mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run

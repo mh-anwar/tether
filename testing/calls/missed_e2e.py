@@ -14,7 +14,7 @@ for d in ("cfg/tether", "data", "run", "control"):
 os.chmod(f"{W}/run", 0o700)
 open(f"{W}/cfg/tether/config.json", "w").write('{"device_name":"MissedTest","mirror_notifications":true,"clipboard_sync":false,"mdns":false}')
 env = dict(os.environ, XDG_CONFIG_HOME=f"{W}/cfg", XDG_DATA_HOME=f"{W}/data", XDG_STATE_HOME=f"{W}/state", XDG_RUNTIME_DIR=f"{W}/run",
-           TETHER_PORT=os.environ.get("TETHER_PORT", "14910"), FAKE_PHONE_CONTROL=f"{W}/control", TOKIO_WORKER_THREADS="2")
+           TETHER_PORT=os.environ.get("TETHER_PORT", "14910"), TETHER_BIND="127.0.0.1", FAKE_PHONE_CONTROL=f"{W}/control", TOKIO_WORKER_THREADS="2")
 env.pop("DISPLAY", None)
 bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], stdout=subprocess.PIPE, text=True)
 env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
