@@ -31,5 +31,6 @@ INFO:     -->   (tcpip)  127.0.0.1:37199             device  SM_S911B
 LIST
     ;;
   *"--start-app=com.example.broken"*) echo "ERROR: Could not create virtual display" >&2; exit 1 ;;
-  *) exec sleep 600 ;;
+  # The window's process id, so a test can check none outlive the service (exec keeps it).
+  *) echo $$ >> "$D/windows.pid"; exec sleep 600 ;;
 esac

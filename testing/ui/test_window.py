@@ -5,6 +5,7 @@ Finds things by role and text, the way a person would, so layout changes don't b
 
 import os
 import sys
+import time
 from pathlib import Path
 
 from selenium import webdriver
@@ -34,6 +35,16 @@ def check(name, fn):
         traceback.print_exc(limit=3)
         failures.append(name)
         print(f"FAIL  {name}: {type(e).__name__} {str(e).splitlines()[0] if str(e) else ''}")
+        # What the window looked like and which phone it was on, for the log.
+        try:
+            shots = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
+            shots.mkdir(parents=True, exist_ok=True)
+            d.save_screenshot(str(shots / f"fail-{len(failures)}.png"))
+            print("      window:", d.execute_script(
+                "return JSON.stringify({view: state.view, device: state.deviceId, filter: state.filter,"
+                " devices: state.devices.map((x) => [x.name, x.pair, x.connected])})"))
+        except Exception as dump_error:  # the window may be gone; the failure above is what matters
+            print("      no window state:", type(dump_error).__name__)
 
 
 def button(text):
@@ -309,9 +320,20 @@ try:
     def palette():
         d.find_element(By.TAG_NAME, "body").send_keys(Keys.CONTROL, "k")
         wait.until(EC.visibility_of_element_located((By.XPATH, "//*[contains(@class, 'palette')]//*[normalize-space(.)='Check for updates']")))
-        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        # A combobox for screen readers: the highlighted option follows the arrow keys.
+        field = d.switch_to.active_element
+        assert field.get_attribute("role") == "combobox"
+        assert field.get_attribute("aria-activedescendant") == "palette-opt-0"
+        field.send_keys(Keys.ARROW_DOWN)
+        second = d.find_element(By.ID, "palette-opt-1")
+        assert field.get_attribute("aria-activedescendant") == "palette-opt-1"
+        assert second.get_attribute("aria-selected") == "true"
+        field.send_keys("zzzz no such command")
+        wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".palette [role='status']").get_attribute("textContent") == "No matches")
+        assert field.get_attribute("aria-activedescendant") is None
+        field.send_keys(Keys.ESCAPE)
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
-    check("Ctrl+K offers Check for updates", palette)
+    check("Ctrl+K offers Check for updates, as a combobox", palette)
 
     def shots_dir():
         output = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
@@ -363,6 +385,41 @@ try:
             "return threadMessages(state.selected).some((m) => m.type === 2 && m.body === 'Sent later by the window test')"
             " && !scheduled.items.length"))
     check("a due scheduled text is sent once", scheduled_text_sends)
+
+    def picture_message():
+        # The native file picker can't be driven, so attach the way a drop or the picker ends:
+        # attachFiles(paths). The fake phone echoes the MMS back with the picture.
+        photo = Path(__file__).resolve().parents[2] / "testing/fake-art/photo-dog.jpg"
+        d.execute_script("showView('messages')")
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".threads .thread-item"))).click()
+        box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-label='Add a picture']")))
+        d.execute_script("attachFiles(arguments[0])", [str(photo)])
+        chip = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".file-chip[data-state=ready]")))
+        assert chip.find_elements(By.CSS_SELECTOR, "img"), "no preview on the attached picture"
+        d.save_screenshot(str(shots_dir() / "mms-attached.png"))
+        # Removing it by keyboard leaves nothing attached.
+        chip.find_element(By.CSS_SELECTOR, "button[aria-label^='Remove']").send_keys(Keys.ENTER)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".file-chip"))
+        # Something that can't go in an MMS is refused with the reason, not attached.
+        notes = shots_dir() / "notes.txt"
+        notes.write_text("plain words")
+        d.execute_script("attachFiles(arguments[0])", [str(notes)])
+        text_shown("can't go in a picture message")
+        assert not d.find_elements(By.CSS_SELECTOR, ".file-chip"), "unsupported file was attached"
+        d.execute_script("attachFiles(arguments[0])", [str(photo)])
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".file-chip[data-state=ready]")))
+        box.send_keys("Picture from the window test", Keys.ENTER)
+        assert not d.find_elements(By.CSS_SELECTOR, ".file-chip"), "attachment not cleared after sending"
+        WebDriverWait(d, 30, ignored_exceptions=(StaleElementReferenceException,)).until(lambda _: d.execute_script(
+            "return threadMessages(state.selected).some((m) => m.type === 2 && m.body === 'Picture from the window test'"
+            " && m.attachments && m.attachments.length) && !state.pending.length"))
+        row = wait.until(EC.visibility_of_element_located(
+            (By.XPATH, "//div[contains(@class,'bubble-row') and contains(@class,'out')]"
+                       "[.//div[text()='Picture from the window test']]")))
+        wait.until(lambda _: row.find_elements(By.CSS_SELECTOR, ".attachments .attach img"))
+        d.save_screenshot(str(shots_dir() / "mms-sent.png"))
+    check("send a picture message and see it come back", picture_message)
 
     def notification_icons():
         # The fake phone sends WhatsApp's and Spotify's icons as payloads; other apps keep a letter.
@@ -456,9 +513,23 @@ try:
         shell.send_keys("printf test")
         saved.find_element(By.XPATH, ".//button[text()='Save command']").click()
         wait.until(lambda _: any(c["command"] == "printf test" for c in json.loads(cfg.read_text()).get("commands", [])))
-        saved = wait.until(EC.visibility_of_element_located((By.XPATH, "//form[.//b[text()='Test command']]")))
-        saved.find_element(By.XPATH, ".//button[text()='Remove command']").click()
-        wait.until(lambda _: not any(c["name"] == "Test command" for c in json.loads(cfg.read_text()).get("commands", [])))
+        # Saving re-renders Settings once the reply arrives, which can replace the form between finding
+        # the button and clicking it; find it again then.
+        # A click on a form that is being replaced is lost without an error, so click until it lands.
+        remove = (By.XPATH, "//form[.//b[text()='Test command']]//button[text()='Remove command']")
+        gone = lambda: not any(c["name"] == "Test command" for c in json.loads(cfg.read_text()).get("commands", []))
+        for _ in range(5):
+            try:
+                wait.until(EC.element_to_be_clickable(remove)).click()
+            except StaleElementReferenceException:
+                pass
+            for _ in range(20):
+                if gone():
+                    break
+                time.sleep(0.1)
+            if gone():
+                break
+        assert gone(), "Remove command didn't save"
     check("Commands editor adds, edits and removes", commands_editor)
 
     def tray_note():
@@ -487,9 +558,114 @@ try:
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "[data-key=tray-note]"))
     check("Settings explains the missing tray on GNOME, once", tray_note)
 
+    # ---- window polish checks (dialogs, untrusted phone text, copy) ----
+    import json
+
+    def phone_sends(name, packet):
+        # The fake phone sends every *.json dropped in FAKE_PHONE_CONTROL (wd.sh sets it). Write then
+        # rename, so it never reads half a file.
+        ctl = Path(os.environ["FAKE_PHONE_CONTROL"])
+        tmp = ctl / f".{name}.tmp"
+        tmp.write_text(json.dumps(packet))
+        tmp.rename(ctl / f"{name}.json")
+
+    def hostile_text_stays_text():
+        # Texts, names and notifications come from the phone: they must show as text, never run.
+        hostile = '<img src=x onerror="window.__xss=1"><b class=xss>bold</b>'
+        now = int(time.time() * 1000)
+        phone_sends("10-xss-sms", {"type": "kdeconnect.sms.messages", "body": {"version": 2, "messages": [
+            {"_id": 990001, "thread_id": 99001, "body": hostile, "date": now, "type": 1, "read": 0,
+             "addresses": [{"address": "+15550109999"}], "sub_id": 1, "event": 1}]}})
+        phone_sends("11-xss-note", {"type": "kdeconnect.notification", "body": {
+            "id": "xss-test", "appName": "<i class=xss>App</i>", "title": hostile, "text": "\u05e9\u05dc\u05d5\u05dd world",
+            "ticker": "", "isClearable": True, "time": now}})
+        # textContent: the on-screen text of a one-line preview is cut with an ellipsis.
+        d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();")
+        wait.until(lambda _: any(hostile in (e.get_attribute("textContent") or "") for e in d.find_elements(By.CSS_SELECTOR, ".thread-item .preview")))
+        wait.until(lambda _: any(hostile in (e.get_attribute("textContent") or "") for e in d.find_elements(By.CSS_SELECTOR, ".note-card .t")))
+        assert not d.find_elements(By.CSS_SELECTOR, ".xss"), "phone text was parsed as HTML"
+        assert d.execute_script("return window.__xss") is None, "phone text ran a script"
+        # Right-to-left text lays itself out: the element picks its direction from its content.
+        assert d.execute_script("return [...document.querySelectorAll('.note-card .b')].every((e) => e.dir === 'auto')")
+        phone_sends("12-xss-gone", {"type": "kdeconnect.notification", "body": {"id": "xss-test", "isCancel": True}})
+    check("phone text with HTML in it shows as text", hostile_text_stays_text)
+
+    def reply_box_survives_redraw():
+        card = wait.until(EC.visibility_of_element_located((By.XPATH,
+            "//article[contains(@class,'note-card')][.//button[normalize-space(.)='Reply']]")))
+        card.find_element(By.XPATH, ".//button[normalize-space(.)='Reply']").click()
+        field = wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".reply-box input"))
+        assert d.switch_to.active_element == field, "the reply box didn't take focus"
+        field.send_keys("Half a sentence")
+        # Another notification redraws the panel; the typed reply must still be there, with focus.
+        phone_sends("13-redraw", {"type": "kdeconnect.notification", "body": {
+            "id": "redraw-test", "appName": "Clock", "title": "Timer", "text": "Done", "ticker": "", "isClearable": True,
+            "time": int(time.time() * 1000)}})
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, "article.note-card[aria-label^='Clock']"))
+        assert d.find_element(By.CSS_SELECTOR, ".reply-box input").get_attribute("value") == "Half a sentence"
+        assert (d.switch_to.active_element.get_attribute("data-key") or "").startswith("reply-"), "focus left the reply box"
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".reply-box"))
+        # Escape closed only the reply box: the panel stays, and focus is back on Reply.
+        assert d.find_element(By.CSS_SELECTOR, ".feed").is_displayed()
+        assert d.switch_to.active_element.text.strip() == "Reply"
+        phone_sends("14-redraw-gone", {"type": "kdeconnect.notification", "body": {"id": "redraw-test", "isCancel": True}})
+    check("a reply being typed survives new notifications; Escape closes only it", reply_box_survives_redraw)
+
+    def dialog_keyboard():
+        click("Devices")
+        opener = button("Connect by address")
+        opener.click()
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".palette-backdrop [role=dialog]"))
+        assert d.switch_to.active_element.get_attribute("aria-label") == "Phone address"
+        # Tab stays inside the dialog, however many times it is pressed.
+        for _ in range(6):
+            d.switch_to.active_element.send_keys(Keys.TAB)
+            assert d.execute_script("return !!document.activeElement.closest('.palette-backdrop')"), "Tab left the dialog"
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        assert d.switch_to.active_element.text.strip() == "Connect by address", "focus didn't return to the opener"
+        # The command palette gives focus back too.
+        d.switch_to.active_element.send_keys(Keys.CONTROL, "k")
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".palette-backdrop"))
+        assert d.switch_to.active_element.text.strip() == "Connect by address"
+    check("dialogs keep Tab inside, close on Escape and return focus", dialog_keyboard)
+
+    def forget_phone_words():
+        click("Devices")
+        click("Forget phone")
+        dlg = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog.file-dialog[open]")))
+        assert "pair again" in dlg.text and "Folders" not in dlg.text, dlg.text
+        assert dlg.find_elements(By.XPATH, ".//button[normalize-space(.)='Forget this phone']")
+        dlg.find_element(By.XPATH, ".//button[normalize-space(.)='Cancel']").click()
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "dialog[open]"))
+    check("Forget phone asks in its own words", forget_phone_words)
+
+    def files_panel_heading():
+        # A file going to the phone isn't "Received from your phone".
+        d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();"
+                         "transferProgress({ name: 'to-phone.txt', sending: true, bytes: 10, total: 100 }); flushRender();")
+        head = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".received-panel h3"))).text
+        assert head in ("Sent to your phone", "Files to and from your phone"), head
+        d.execute_script("state.transfers = state.transfers.filter((t) => t.name !== 'to-phone.txt'); renderFeed();")
+    check("the files panel says which way files went", files_panel_heading)
+
+    def draft_survives_reconnect():
+        # The phone dropping out and coming back rebuilds the conversation pane; a half-typed text stays.
+        d.execute_script("showView('messages'); selectThread(heads()[0].thread_id);")
+        box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+        box.send_keys("Not finished yet")
+        d.execute_script("renderThreadPane(true)")
+        assert d.find_element(By.CSS_SELECTOR, ".composer textarea").get_attribute("value") == "Not finished yet"
+        d.execute_script("const t = document.querySelector('.composer textarea'); t.value = '';")
+    check("a half-typed text survives the phone reconnecting", draft_survives_reconnect)
+
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.
         field = (By.CSS_SELECTOR, "[data-key=set-device_name]")
+        d.execute_script("showView('settings')")
         old = wait.until(EC.element_to_be_clickable(field)).get_attribute("value")
         new = "Desk" if old != "Desk" else "Workstation"
 

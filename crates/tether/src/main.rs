@@ -13,6 +13,7 @@ mod desktopmedia;
 mod exec;
 mod flatpak;
 mod mdns_probe;
+mod mms;
 mod mprisd;
 mod notify;
 mod phonefiles;
@@ -25,14 +26,19 @@ mod update;
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "tether", version, about = "Your phone, on your Linux desktop")]
+#[command(
+    name = "tether",
+    version,
+    about = "Your phone, on your Linux desktop.",
+    after_help = "Most commands need the background service: run `tether daemon`, or open the Tether window.\nThe service's log is in ~/.local/state/tether/tether.log (`tether log` prints the path)."
+)]
 struct Cli {
-    /// Device id or the start of its name. Defaults to the only paired device.
-    #[arg(short, long, global = true)]
+    /// The phone to use, by name or the start of its id. Needed when more than one phone is paired.
+    #[arg(short, long, global = true, value_name = "PHONE")]
     device: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
@@ -43,55 +49,93 @@ enum Cmd {
     /// Run the background service.
     Daemon,
     /// List phones that are nearby or paired.
-    Devices,
-    /// Ask a phone to pair. Confirm the code on both screens.
+    Devices {
+        /// Print JSON for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a phone to pair. Check that the code matches on both screens.
     Pair,
     /// Accept a pairing request from a phone.
     Accept,
-    /// Decline a pairing request.
+    /// Decline a pairing request from a phone.
     Reject,
     /// Forget a paired phone.
     Unpair,
-    /// Send a ping.
+    /// Check that the phone answers.
     Ping,
-    /// Make the phone ring at full volume.
+    /// Make the phone ring at full volume, to find it.
     Ring,
-    /// Show battery, signal and notifications.
-    Status,
-    /// List text conversations.
-    Threads,
-    /// Show one conversation.
-    Thread { thread_id: i64 },
+    /// Show the phone's battery, signal and notifications.
+    Status {
+        /// Print JSON for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List text conversations, newest first.
+    Threads {
+        /// Print JSON for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the messages in one conversation.
+    Thread {
+        /// The conversation's number, from `tether threads`.
+        thread_id: i64,
+        /// Print JSON for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send a text message.
     Sms {
-        /// Phone number; repeat for a group message.
-        #[arg(short, long = "to", required = true)]
+        /// Phone number to send to. Repeat it for a group message.
+        #[arg(short, long = "to", required = true, value_name = "NUMBER")]
         to: Vec<String>,
-        message: String,
+        /// A picture, video or sound clip to send with it as a picture message; repeat for more.
+        /// Large photos are made smaller to fit.
+        #[arg(short, long = "attach", value_name = "FILE")]
+        attach: Vec<PathBuf>,
+        /// The text to send.
+        #[arg(required_unless_present = "attach")]
+        message: Option<String>,
     },
     /// Send a file or a link to the phone.
-    Share { target: String },
+    Share {
+        /// A file, or a link starting with http:// or https://.
+        target: String,
+    },
     /// Copy text to the phone's clipboard.
     Clip { text: String },
-    /// Type into the active text field on the phone.
+    /// Type text into the field that has focus on the phone.
     Type { text: String },
-    /// Control what plays on the phone: play, pause, next, previous, or no argument to show it.
+    /// Control what plays on the phone. Without an action, show what is playing.
     Media { action: Option<MediaAction> },
     /// Open a phone app in its own window, by name. No name lists the apps; `screen` shows the whole
     /// phone screen; `doctor` explains why the phone isn't found. Set up once from the Apps page.
     Apps { app: Option<String> },
-    /// Silence a ringing call.
+    /// Silence the phone's ringer during an incoming call.
     Mute,
-    /// Look for phones now.
+    /// Calls through this computer over Bluetooth. No argument shows the call. `answer`, `decline`,
+    /// `hangup`, `pickup` (answer if ringing, else hang up: one key for both), `mute` (the
+    /// microphone off, or back on), `here` (sound on this computer), `keys 1#` (keypad), or a number
+    /// to call it.
+    #[command(verbatim_doc_comment)]
+    Call { args: Vec<String> },
+    /// Look for phones on the network now.
     Refresh,
-    /// Reach a phone by address, for networks where it can't be found automatically.
-    Connect { address: String },
-    /// Print events as they happen.
+    /// Reach a phone by its address, for networks where it can't be found by itself.
+    Connect {
+        /// An IP address like 192.168.1.20, with :port if it isn't 1716.
+        address: String,
+    },
+    /// Print events from the service as JSON lines, until Ctrl+C.
     Watch,
     /// Start Tether when you log in: `on`, `off`, or no argument to check.
     Autostart { state: Option<Toggle> },
     /// Check for a newer Tether and install it.
     Update,
+    /// Print where the service's log is, to attach to a bug report.
+    Log,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -109,27 +153,37 @@ pub enum Toggle {
     Off,
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
     phonefiles::answer_askpass();
     let cli = Cli::parse();
     if let Cmd::Daemon = cli.cmd {
         clipsync::guess_display_env();
     }
-    tokio::runtime::Builder::new_multi_thread()
+    let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(run(cli))
+        .build()
+        .map_err(anyhow::Error::from)
+        .and_then(|rt| rt.block_on(run(cli)));
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            // One line a person can read, not anyhow's "Caused by:" listing.
+            eprintln!("{e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 async fn run(cli: Cli) -> Result<()> {
     if let Cmd::Daemon = cli.cmd {
-        tracing_subscriber::fmt()
-            .with_env_filter(
-                tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| "info".into()),
-            )
-            .init();
-        return daemon::run(config::Config::load()?).await;
+        daemon::init_logging();
+        let (cfg, problems) = config::Config::load_reporting()?;
+        return daemon::run(cfg, problems).await;
+    }
+    if let Cmd::Log = cli.cmd {
+        let path = daemon::log_path().context("No folder for the log on this system.")?;
+        println!("{}", path.display());
+        return Ok(());
     }
     if let Cmd::Autostart { state } = cli.cmd {
         match state {

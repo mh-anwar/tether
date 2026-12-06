@@ -85,6 +85,30 @@ pub fn exe_path() -> Option<PathBuf> {
     })
 }
 
+/// The AppImage this copy runs from. `APPIMAGE` alone isn't proof: every program started from
+/// inside any AppImage inherits it (a terminal in an editor shipped as an AppImage), and trusting it
+/// there made updates overwrite that other AppImage and start-at-login run it. The running binary
+/// must also sit inside that AppImage's mount, which its runtime names in `APPDIR`.
+pub fn own_appimage() -> Option<PathBuf> {
+    appimage_of(
+        &exe_path()?,
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+    )
+}
+
+fn appimage_of(
+    exe: &Path,
+    image: Option<std::ffi::OsString>,
+    appdir: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let image = image.filter(|a| !a.is_empty())?;
+    let appdir = PathBuf::from(appdir.filter(|a| !a.is_empty())?);
+    // The exe path is resolved (/proc/self/exe); APPDIR may not be.
+    let mount = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    exe.starts_with(&mount).then(|| PathBuf::from(image))
+}
+
 /// `flatpak`: inside a Flatpak, whether a store updates it.
 fn detect(exe: &Path, appimage: Option<PathBuf>, flatpak: Option<bool>) -> Kind {
     match flatpak {
@@ -127,9 +151,7 @@ fn writable(dir: &Path) -> bool {
 
 fn kind() -> Kind {
     let exe = exe_path().unwrap_or_default();
-    let appimage = std::env::var_os("APPIMAGE")
-        .filter(|a| !a.is_empty())
-        .map(PathBuf::from);
+    let appimage = own_appimage();
     let flatpak = crate::flatpak::active().then(crate::flatpak::store_updates);
     detect(&exe, appimage, flatpak)
 }
@@ -291,8 +313,12 @@ pub async fn check(install: bool) -> Result<Value> {
     let result = fetch_release(&url).await;
     let newer = {
         let mut s = state();
-        // A finished install or a saved installer stays on screen until the restart.
-        s.phase = before;
+        // A finished install or a saved installer stays on screen until the restart. An install
+        // started while this check ran owns the phase now; resetting it would let a second install
+        // start and delete the first one's download under it.
+        if s.phase == Phase::Checking {
+            s.phase = before;
+        }
         s.no_releases = matches!(result, Ok(None));
         match result {
             Ok(Some(r)) => {
@@ -371,6 +397,10 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
     let asset = r
         .asset(|n| k.asset_matches(n))
         .ok_or_else(|| anyhow!("this release has no download for this kind of install"))?;
+    // The name comes from the release server and becomes a path in the data and Downloads folders.
+    if !plain_file_name(&asset.name) {
+        bail!("the release names its download oddly ({:?})", asset.name);
+    }
     let sums_asset = r
         .asset(|n| n == SUMS)
         .ok_or_else(|| anyhow!("this release has no checksums, so it can't be verified"))?;
@@ -387,7 +417,11 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
     let file = work.join(&asset.name);
-    download(&asset.browser_download_url, &file, Duration::from_secs(900)).await?;
+    if let Err(e) = download(&asset.browser_download_url, &file, Duration::from_secs(900)).await {
+        // A timed-out download can leave a partial file of up to a few hundred MB behind.
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(e);
+    }
     let got = hex::encode(Sha256::digest(std::fs::read(&file)?));
     if got != want {
         let _ = std::fs::remove_dir_all(&work);
@@ -410,9 +444,21 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
     result
 }
 
+/// A single file name, safe to join onto a folder: no separators, not `..`, not hidden.
+fn plain_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
+}
+
 /// Puts `new` at `target` in one step: copy next to it, make it runnable, rename over. Running
 /// copies keep the old file until they exit.
 fn replace(new: &Path, target: &Path) -> Result<()> {
+    let tmp = stage(new, target)?;
+    swap_in(&tmp, target)
+}
+
+/// Copies `new` next to `target` as a hidden runnable file, ready for `swap_in`. The copy is the
+/// step that fails (disk full, no permission); the rename after it practically never does.
+fn stage(new: &Path, target: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let dir = target
         .parent()
@@ -422,10 +468,22 @@ fn replace(new: &Path, target: &Path) -> Result<()> {
         .ok_or_else(|| anyhow!("no file name"))?
         .to_string_lossy();
     let tmp = dir.join(format!(".{name}.new"));
-    std::fs::copy(new, &tmp).with_context(|| format!("writing in {}", dir.display()))?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&tmp, target).inspect_err(|_| {
+    let staged = std::fs::copy(new, &tmp)
+        .with_context(|| format!("writing in {}", dir.display()))
+        .and_then(|_| {
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+                .map_err(Into::into)
+        });
+    if let Err(e) = staged {
         let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(tmp)
+}
+
+fn swap_in(tmp: &Path, target: &Path) -> Result<()> {
+    std::fs::rename(tmp, target).inspect_err(|_| {
+        let _ = std::fs::remove_file(tmp);
     })?;
     Ok(())
 }
@@ -455,11 +513,31 @@ async fn replace_folder(tarball: &Path, work: &Path, dir: &Path) -> Result<()> {
             bail!("the download is missing {bin}");
         }
     }
+    swap_all(&src, dir)
+}
+
+/// Both binaries are copied in first and only then renamed over the old ones: a copy that fails
+/// halfway (a full disk) used to leave the new daemon next to the old window, which speak different
+/// versions of the socket API.
+fn swap_all(src: &Path, dir: &Path) -> Result<()> {
+    let mut staged = Vec::new();
     for bin in ["tether", "tether-app"] {
         let target = dir.join(bin);
-        if bin == "tether" || target.exists() {
-            replace(&src.join(bin), &target)?;
+        if bin != "tether" && !target.exists() {
+            continue;
         }
+        match stage(&src.join(bin), &target) {
+            Ok(tmp) => staged.push((tmp, target)),
+            Err(e) => {
+                for (tmp, _) in &staged {
+                    let _ = std::fs::remove_file(tmp);
+                }
+                return Err(e);
+            }
+        }
+    }
+    for (tmp, target) in &staged {
+        swap_in(tmp, target)?;
     }
     Ok(())
 }
@@ -538,6 +616,67 @@ mod tests {
         assert!(!Kind::Folder(p("/x")).asset_matches("Tether_0.3.0_amd64.deb"));
         assert!(Kind::Deb.asset_matches("Tether_0.3.0_amd64.deb"));
         assert!(Kind::AppImage(p("/x")).asset_matches("Tether_0.3.0_amd64.AppImage"));
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_both_binaries_old() {
+        let base = std::env::temp_dir().join(format!("tether-swap-{}", uuid::Uuid::new_v4()));
+        let (src, dir) = (base.join("new"), base.join("installed"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        for bin in ["tether", "tether-app"] {
+            std::fs::write(dir.join(bin), "old").unwrap();
+        }
+        // The new daemon is there, the new window isn't readable: the second copy fails.
+        std::fs::write(src.join("tether"), "new").unwrap();
+        std::fs::create_dir(src.join("tether-app")).unwrap();
+        assert!(swap_all(&src, &dir).is_err());
+        for bin in ["tether", "tether-app"] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join(bin)).unwrap(),
+                "old",
+                "{bin}"
+            );
+        }
+        assert!(!dir.join(".tether.new").exists());
+
+        std::fs::remove_dir(src.join("tether-app")).unwrap();
+        std::fs::write(src.join("tether-app"), "new").unwrap();
+        swap_all(&src, &dir).unwrap();
+        for bin in ["tether", "tether-app"] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join(bin)).unwrap(),
+                "new",
+                "{bin}"
+            );
+        }
+        assert!(!plain_file_name("../../.bashrc.deb"));
+        assert!(!plain_file_name(".hidden.AppImage"));
+        assert!(plain_file_name("Tether_0.3.0_amd64.deb"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_our_own_appimage_counts() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        let mount = "/nonexistent/.mount_TetherAb";
+        let ours = Path::new("/nonexistent/.mount_TetherAb/usr/bin/tether");
+        assert_eq!(
+            appimage_of(ours, os("/home/a/Tether.AppImage"), os(mount)),
+            Some(PathBuf::from("/home/a/Tether.AppImage"))
+        );
+        // Started from a terminal inside another AppImage: both variables are inherited.
+        let installed = Path::new("/home/a/.local/bin/tether");
+        assert_eq!(
+            appimage_of(
+                installed,
+                os("/home/a/Editor.AppImage"),
+                os("/nonexistent/.mount_EditorX")
+            ),
+            None
+        );
+        assert_eq!(appimage_of(ours, os("/home/a/Tether.AppImage"), None), None);
+        assert_eq!(appimage_of(ours, os(""), os(mount)), None);
     }
 
     #[test]

@@ -20,8 +20,10 @@ Every claim cites `repo:path` and, where useful, the function. "Phone" = stock A
   (`A:NetworkPacket.kt` `serialize`, `hasPayload`).
 - Phone body getters are lenient: `getInt`/`getLong` parse strings and doubles, `getBoolean` accepts `"true"`/`"false"`
   strings, `getString` returns any primitive's text (`A:NetworkPacket.kt`).
-- Phone max packet line on the main link: 32 MiB; longer lines are skipped (`A:backends/lan/LanLink.kt` `MAX_PACKET_SIZE`,
-  `startListening`). Max identity line: 512 KiB (`A:backends/lan/LanLinkProvider.kt` `MAX_IDENTITY_PACKET_SIZE`).
+- Phone max packet line on the main link: 32 MiB (`A:backends/lan/LanLink.kt` `MAX_PACKET_SIZE`). It `continue`s past
+  `LineTooLongException`, but any packet that fails to parse (bad JSON, no `type`/`body`) ends `startListening` and
+  **drops the link**, and the tail of an over-long line usually does. Max identity line: 512 KiB
+  (`A:backends/lan/LanLinkProvider.kt` `MAX_IDENTITY_PACKET_SIZE`); desktop 8 KiB (`K:...lanlinkprovider.cpp`).
 - Protocol version is 8 on both sides (`A:helpers/DeviceHelper.kt` `PROTOCOL_VERSION`; `K:core/networkpacket.cpp`
   `s_protocolVersion`).
 
@@ -101,7 +103,8 @@ TCP server I will be the SSL client"; `K:...lanlinkprovider.cpp` `tcpSocketConne
 
 Case A, phone broadcast, we connect (`A:...LanLinkProvider.kt` `tcpPacketReceived`):
 1. We TCP-connect to phone's `tcpPort` and send one plaintext identity line. Must pass `isValidIdentityPacket`
-   (so include `deviceName`). Optional `targetDeviceId` (must equal phone id) and `targetProtocolVersion` (must equal 8).
+   (so include `deviceName`). Optional `targetDeviceId` (must equal phone id) and `targetProtocolVersion` (must equal 8);
+   a kdeconnect-kde 26.12+ desktop requires `targetDeviceId` (section 8).
 2. Phone becomes TLS **client**; we are TLS **server** and must request a client certificate.
 
 Case B, we broadcast, phone connects (`A:...LanLinkProvider.kt` `udpPacketReceived`):
@@ -202,12 +205,14 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
   (0 none, 1 battery low) (`battery/BatteryPlugin.kt`). No request packet exists.
 - **clipboard** `kdeconnect.clipboard` both ways: `content: string`. `kdeconnect.clipboard.connect` both ways on
   connect: `content`, `timestamp: i64 ms`; phone ignores it if timestamp is 0 or older than its own clipboard
-  (`clipboard/ClipboardPlugin.kt` `onPacketReceived`, `sendConnectPacket`).
+  (`clipboard/ClipboardPlugin.kt` `onPacketReceived`, `sendConnectPacket`). Tether does the same both ways
+  (`clipsync.rs`): it sends its clipboard with the time it last changed when a phone connects (0 for text that
+  was there before Tether started) and drops a phone's connect packet that is older than its own copy.
 - **notification** (`notifications/NotificationsPlugin.kt`):
   - P->D `kdeconnect.notification`: `id: string` (Android key), `isClearable: bool`, `appName`, `time: string` (ms),
     `silent: bool`, `title`, `text`, `ticker`, optional `requestReplyId: string` (UUID, repliable), `actions: string[]`
     (titles of non-reply actions), `conversation: [{sender, content}]`, `groupName`, `payloadHash: string`
-    (MD5 of PNG icon, uppercase hex). Icon payload is attached only when the hash changed for that `id`. Removal:
+    (MD5 of PNG icon, lowercase hex: `bytesToHex` builds uppercase then calls `lowercase()`). Icon payload is attached only when the hash changed for that `id`. Removal:
     `{id, isCancel: true}`. On plugin start the phone resends all current ones with `silent: true`.
   - D->P `kdeconnect.notification.request`: `{request: true}` = send all; `{cancel: "<id>"}` = dismiss on phone.
   - D->P `kdeconnect.notification.reply`: `requestReplyId`, `message`.
@@ -225,6 +230,13 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
   - D->P `kdeconnect.sms.request`: `version: 2`, `addresses: [{address}]` (fallback legacy `phoneNumber`),
     `messageBody`, optional `subID: i64` (camelCase in code; doc comment says `sub_id`, wrong),
     `attachments: [{fileName, base64EncodedFile, mimeType}]`. Desktop sends the same (`K:plugins/sms/smsplugin.cpp` `sendSms`).
+    The phone (`sms/SmsMmsUtils.kt` `sendMessage`) puts the decoded bytes into the MMS untouched: no
+    shrinking, no conversion, and a failure (over the carrier's size limit, no mobile data) is only logged
+    ("TODO: Notify other end"). All three attachment keys are required or the whole list is dropped
+    (`SMSHelper.jsonArrayToAttachmentsList`). Its line reader takes packets up to 32 MB
+    (`backends/lan/LanLink.kt` `MAX_PACKET_SIZE`). Tether: `plugins/mms.rs` caps a message at 1 MB and
+    10 files, and the app re-encodes JPEG/PNG photos to about 280 KB (Android's default carrier limit
+    is 300 KB, `CarrierConfigManager.KEY_MMS_MAX_MESSAGE_SIZE_INT`).
   - D->P `kdeconnect.sms.request_attachment`: `part_id: i64`, `unique_identifier`; P->D
     `kdeconnect.sms.attachment_file`: `filename` (= unique_identifier) + payload (`sms/SmsMmsUtils.kt`).
 - **telephony** (`telephony/TelephonyPlugin.kt`): P->D `kdeconnect.telephony`: `event` = `ringing`|`talking`|`missedCall`,
@@ -245,7 +257,10 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
 - **contacts** (`contacts/ContactsPlugin.kt`): D->P `kdeconnect.contacts.request_all_uids_timestamps` (empty) -> P->D
   `kdeconnect.contacts.response_uids_timestamps`: `uids: string[]` plus one key per uid -> `i64` timestamp.
   D->P `kdeconnect.contacts.request_vcards_by_uid`: `uids: string[]` -> P->D `kdeconnect.contacts.response_vcards`:
-  `uids` plus uid -> vCard string (adds `X-KDECONNECT-ID-DEV-<ourId>` and `REV`). Needs a per-device user consent on the
+  `uids` plus uid -> vCard string (adds `X-KDECONNECT-ID-DEV-<ourId>` and `REV`). The vCards come from Android's
+  `CONTENT_VCARD_URI` (vCard 2.1): non-ASCII names are `FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E5=BC=A0...`
+  with `=` soft line breaks. Like `K:plugins/contacts/contactsplugin.cpp` `handleResponseUIDsTimestamps`, Tether
+  keeps cards by uid with their timestamp, asks only for new or changed uids and drops uids no longer listed. Needs a per-device user consent on the
   phone (`checkRequiredPermissions` `acceptedToTransferContacts`).
 - **connectivity_report** P->D `kdeconnect.connectivity_report`: `signalStrengths: {"<subId>": {networkType: string,
   signalStrength: int 0-4}}` (`connectivityreport/ConnectivityReportPlugin.kt`). **No request packet exists** in either
@@ -341,6 +356,54 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
 13. `telephony` `isCancel` is the string `"true"`; notification `isCancel` is a boolean.
 14. Phone only accepts LAN peers from private / CGNAT / ULA addresses; a public IPv6 source is dropped.
 
+## 8. Links and pairing edge cases
+
+Verified 2026-12-03 against `K:` @ `840e58c4` and `A:` @ `bd357fe9` (Release 1.37.6).
+
+- **Requesting while the peer already asked** accepts its request (`{pair:true}`, no timestamp); no new request is
+  sent (`K:core/backends/pairinghandler.cpp` `requestPairing`; `A:PairingHandler.kt` `requestPairing`). We do the
+  same (`Service::pair`).
+- **`pair:true` while `RequestedByPeer`** is ignored upstream. We refresh the request's timestamp instead, so the code
+  matches the phone's if it re-sent its request.
+- **`pair:true` without timestamp while not paired**: desktop ignores, phone unpairs. It is a late accept of a request
+  that already timed out; we answer `pair:false` so the phone doesn't stay paired alone.
+- **Timeouts**: desktop 30 s both ways and sends `pair:false`; phone 30 s for its own request, 25 s for an incoming
+  one, and sends nothing.
+- **Non-pair packet from an unpaired device**: both call `unpair()`, which sends `pair:false` **and cancels a pending
+  request in either direction** (`K:core/device.cpp` `privateReceivedPacket`; `A:Device.kt` `onPacketReceived`).
+- **Second connection for an id with a live link**: same certificate replaces the old socket (old one closed);
+  a different certificate is refused and the live link kept (`K:...lanlinkprovider.cpp` `addLink`,
+  `K:...landevicelink.cpp` `reset`; `A:...LanLinkProvider.kt` `addOrUpdateLink`, `A:...LanLink.kt` `reset`).
+- **UDP announcement from a device that already has a link**: both dial anyway and the new link replaces the old;
+  only Android's mDNS path skips connected devices (`K:...lanlinkprovider.cpp` `udpBroadcastReceived`;
+  `A:...LanLinkProvider.kt` `udpPacketReceived`; `A:...MdnsDiscovery.kt` `onServiceFound`). We match.
+- **Rate limits**: desktop 500 ms per IP and per device id, table of 1024; phone 1 s, see 1.1.
+- **Dead links**: desktop and phone (Android 10+) set keepalive 30 s idle / 10 s interval / 3 probes and
+  `TCP_USER_TIMEOUT` 60 s (`K:...lanlinkprovider.cpp` `configureSocket`, BUG 476747; `A:...LanLinkProvider.kt`
+  `configureSocket`). We use 10/5/3 and a 30 s user timeout: keepalive alone never fires while sent data is
+  unacknowledged, and Linux then retransmits for ~15 min.
+- **Silent connections**: desktop aborts an incoming socket with no TLS + identity within 1 s, and 1 s for the
+  identity after TLS; phone relies on its 10 s read timeout. We allow 10 s for the whole exchange and 8 at once.
+- **Bad lines on a live link**: desktop skips unparsable lines and discards an over-32 MiB buffer, keeping the link
+  (`K:...landevicelink.cpp` `dataReceived`). We skip both too (our limit is 16 MiB).
+- **Payload port**: desktop and phone fail the transfer if the first connection fails TLS or shows another
+  certificate (`K:core/backends/lan/compositeuploadjob.cpp` `newConnection`; `A:...LanLink.kt` `sendPayload`, 10 s
+  accept). We keep accepting until the paired device connects or 60 s pass, so a port scan can't cancel a send.
+- **Connection packet** (plain identity from the side that opened TCP): kdeconnect-kde 26.12 (`94b1f0a2`, "Drop
+  support for protocol v7") **requires** a valid `targetDeviceId` and aborts otherwise
+  (`K:...lanlinkprovider.cpp` `tcpPacketReceived`, `K:core/deviceinfo.h` `isValidConnectionPacket`); 26.04-26.08
+  sent it but tolerated its absence. Both upstreams close the socket if `targetDeviceId` isn't their id or
+  `targetProtocolVersion` isn't 8; Android treats both as optional. KDE's own packet carries `deviceId`,
+  `deviceName`, `protocolVersion`, `targetDeviceId`, `targetProtocolVersion` (int). We send both target fields
+  whenever we know the id (announcements, redials; not `tether connect <address>`) and check them when present.
+- **Sending**: kdeconnect-kde `Device::sendPacket` drops any non-protocol packet whose type the peer doesn't list
+  as incoming; Android does too once it knows the peer's capabilities (`Device.kt` `supportsPacketType`, unknown =
+  allowed). We refuse with `Error::Unsupported` (`Service::send`) and skip such packets among connect-time requests
+  and replies; a peer with an empty incoming list gets everything.
+- **Identity fields**: Android reads `protocolVersion` with `getInt` (numbers, numeric strings, doubles) and
+  capabilities with `getStringSet` (scalars as their text, nulls dropped, non-array = none). We parse the same way;
+  only `deviceId` (regex) and `deviceName` are strict.
+
 ## Not verified here
 
 - Exact cipher suites negotiated (Android defaults vary by OS version; only the protocol is pinned).
@@ -386,6 +449,10 @@ Reference: kdeconnect-kde `plugins/runcommand/runcommandplugin.cpp`,
   `kdeconnect.mousepad.echo` with original body, isAck true, sendAck removed after successful injection.
   `kdeconnect.mousepad.keyboardstate` reports state. `kdeconnect.presenter` moves the pointer; stop
   ends movement (there is no persistent laser overlay). Special-key numbering is covered by unit tests.
+  Scroll: positive `dy` is wheel **up** (`K:x11remoteinput.cpp` `dy > 0` -> MouseWheelUp; the libei path
+  negates dy); the phone already applies its own reverse-scroll setting.
+- `kdeconnect.sftp` `ip`/`user` end up in the `user@host` argument of the sftp client, so Tether accepts only
+  a parseable IP address and a plain user name (a leading `-` would be read as an ssh option).
 - `kdeconnect.lock.request`: requestLocked or setLocked; `kdeconnect.lock`: isLocked. GetActive on
   org.freedesktop.ScreenSaver supplies the observed state; absent a provider, explicit requests return
   false. Lock uses loginctl, xdg-screensaver, then ScreenSaver.Lock. Unlock uses loginctl.

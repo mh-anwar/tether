@@ -929,17 +929,21 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
     };
     let args = open_args(&serial, package, own, title);
     let log = std::env::temp_dir().join(format!("tether-scrcpy-{}.log", random_hex(6)));
-    let spawned = std::fs::File::create(&log)
+    // The temp folder is shared with other users: never follow or reuse a file already there.
+    let spawned = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&log)
         .context("creating scrcpy's log")
         .and_then(|err| {
-            Command::new(&prog)
-                .args(&args)
+            let mut cmd = Command::new(&prog);
+            cmd.args(&args)
                 .envs(scrcpy_env())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(err)
-                .spawn()
-                .context("starting scrcpy")
+                .stderr(err);
+            die_with_parent(&mut cmd);
+            cmd.spawn().context("starting scrcpy")
         });
     let mut child = match spawned {
         Ok(c) => c,
@@ -973,6 +977,26 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
             bail!("{}", friendly_open_error(&out));
         }
         _ => Ok(json!({"opened": true, "sharedScreen": !own && package.is_some()})),
+    }
+}
+
+/// App windows must close when the service stops, however it stops: `shutdown` and `quit` end
+/// with `process::exit` (no destructors run, so `kill_on_drop` never fires), and a crash or SIGKILL
+/// runs no code at all. The kernel's parent-death signal covers every case. It is tied to the thread
+/// that spawned the child, which here is a Tokio worker that lives as long as the service.
+fn die_with_parent(cmd: &mut Command) {
+    // SAFETY: the closure runs between fork and exec and only makes async-signal-safe calls
+    // (prctl, getppid, _exit), allocating nothing.
+    let parent = std::process::id() as libc::pid_t;
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            // The service may have died between fork and prctl; then nobody will signal us.
+            if libc::getppid() != parent {
+                libc::_exit(0);
+            }
+            Ok(())
+        });
     }
 }
 
@@ -1260,11 +1284,22 @@ fn menu_file(package: &str) -> Option<PathBuf> {
     menu_dir().map(|d| d.join(format!("tether-app-{package}.desktop")))
 }
 
+/// Android's rule for app package names (PackageParser.validateName with a separator required):
+/// two or more dot-separated parts, each a letter followed by letters, digits or underscores. The
+/// name reaches `adb shell`, whose argument string the phone's shell parses again, and file names in
+/// the app menu, so anything else is refused rather than escaped.
 fn valid_package(pkg: &str) -> bool {
-    !pkg.is_empty()
-        && pkg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+    let mut parts = 0;
+    for part in pkg.split('.') {
+        let mut chars = part.chars();
+        if !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return false;
+        }
+        parts += 1;
+    }
+    parts >= 2
 }
 
 /// Packages name their icon differently (deb, AppImage, tarball), so entries carry their own.
@@ -1333,12 +1368,10 @@ pub fn set_menu_entry(package: &str, name: &str, icon: Option<&str>, on: bool) -
     if !valid_package(package) {
         bail!("not an app package name");
     }
-    // The sandbox's applications folder is private, and Exec would name a path only the sandbox
-    // can run. The window hides the pin there; this guards the API.
-    if on && crate::flatpak::active() {
-        bail!("The Flatpak version can't add apps to the app menu yet.");
-    }
     let path = menu_file(package).ok_or_else(|| anyhow!("no data folder"))?;
+    if crate::flatpak::active() {
+        return set_portal_menu_entry(package, name, icon, on, &path);
+    }
     if on {
         std::fs::create_dir_all(path.parent().ok_or_else(|| anyhow!("no data folder"))?)?;
         let icon = match icon.and_then(|i| app_icon_copy(package, i)) {
@@ -1355,8 +1388,55 @@ pub fn set_menu_entry(package: &str, name: &str, icon: Option<&str>, on: bool) -
     Ok(json!(true))
 }
 
+/// The Flatpak's applications folder is private, so the entry the desktop sees goes through the
+/// Dynamic Launcher portal (flatpak.rs), which asks the user first. A copy in the private folder
+/// records the pin, so `menu_entries` lists it like any other.
+fn set_portal_menu_entry(
+    package: &str,
+    name: &str,
+    icon: Option<&str>,
+    on: bool,
+    record: &Path,
+) -> Result<Value> {
+    let id = crate::flatpak::launcher_id(package)?;
+    if on {
+        let icon_png = match icon.and_then(|i| app_icon_copy(package, i)) {
+            Some(i) => std::fs::read(i)?,
+            None => include_bytes!("../../tether-app/icons/icon.png").to_vec(),
+        };
+        let entry = portal_menu_entry(package, name);
+        let (id2, name2) = (id.clone(), name.to_string());
+        crate::flatpak::block_on(async move {
+            crate::flatpak::launcher_install(&id2, &name2, icon_png, &entry).await
+        })?;
+        std::fs::create_dir_all(record.parent().ok_or_else(|| anyhow!("no data folder"))?)?;
+        std::fs::write(record, portal_menu_entry(package, name))?;
+    } else {
+        crate::flatpak::block_on(async move { crate::flatpak::launcher_uninstall(&id).await })?;
+        match std::fs::remove_file(record) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(json!(true))
+}
+
+/// No Icon: the portal stores the icon it showed the user and adds its own Icon line. Exec names the
+/// command inside the sandbox; the portal turns it into `flatpak run --command=tether <app id> ...`.
+fn portal_menu_entry(package: &str, name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    format!(
+        "[Desktop Entry]\nType=Application\nName={name}\nComment={name} on your phone, opened by Tether\n\
+         Exec=tether apps {package}\nCategories=Network;\nStartupNotify=false\nX-Tether-Package={package}\n"
+    )
+}
+
 /// Rewrites existing entries so they point at this copy of Tether (an AppImage may have moved).
 pub fn refresh_menu_entries() {
+    // Portal entries run the sandbox's own tether, which never moves.
+    if crate::flatpak::active() {
+        return;
+    }
     let Some(Ok(rd)) = menu_dir().map(std::fs::read_dir) else {
         return;
     };
@@ -1527,12 +1607,79 @@ mod tests {
     }
 
     #[test]
+    fn portal_menu_entry_runs_the_sandbox_command() {
+        let entry = super::portal_menu_entry("com.example.maps", "Maps\nX");
+        assert!(entry.contains("\nExec=tether apps com.example.maps\n"));
+        assert!(entry.contains("\nName=MapsX\n"));
+        assert!(!entry.contains("Icon="));
+    }
+
+    #[test]
     fn menu_entry_text() {
         let e = menu_entry("com.spotify.music", "Spot\nify", Path::new("/x/icon.png")).unwrap();
         assert!(e.contains("\nName=Spotify\n"));
         assert!(e.contains(" apps com.spotify.music\n"));
         assert!(!valid_package("a b"));
         assert!(!valid_package(""));
+    }
+
+    #[test]
+    fn package_names_follow_android() {
+        for ok in [
+            "com.whatsapp",
+            "com.sec.android.app.popupcalculator",
+            "a.b_2",
+            "Com.X9",
+        ] {
+            assert!(valid_package(ok), "{ok}");
+        }
+        for bad in [
+            "whatsapp",
+            "com..x",
+            ".com.x",
+            "com.x.",
+            "com.1x",
+            "com._x",
+            "com.x;reboot",
+            "com.x$(id)",
+            "com.x y",
+            "com.x\n",
+            "-p.x",
+            "com.é",
+        ] {
+            assert!(!valid_package(bad), "{bad}");
+        }
+    }
+
+    /// The thread that spawned scrcpy ends (as all do when the service exits): the window goes too.
+    #[test]
+    fn app_windows_die_with_the_service() {
+        let spawner = std::thread::spawn(|| -> Option<u32> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()?;
+            rt.block_on(async {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("60");
+                die_with_parent(&mut cmd);
+                let child = cmd.spawn().ok()?;
+                let pid = child.id();
+                std::mem::forget(child);
+                pid
+            })
+        });
+        let pid = spawner.join().unwrap().expect("sleep started");
+        let gone = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')))
+                .unwrap_or(true)
+        };
+        let start = Instant::now();
+        while !gone() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone(), "scrcpy outlived the thread that started it");
     }
 
     #[test]

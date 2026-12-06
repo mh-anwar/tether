@@ -74,17 +74,29 @@ impl Default for Config {
 
 impl Config {
     pub fn load() -> Result<Self> {
+        Ok(Self::load_reporting()?.0)
+    }
+
+    /// Reads config.json without ever failing on its contents: a hand-edited file with a typo
+    /// must not stop the service. A key with a bad value keeps its default; the problems come
+    /// back as sentences for the log.
+    pub fn load_reporting() -> Result<(Self, Vec<String>)> {
         let path = config_path()?;
-        let mut cfg: Config = match std::fs::read(&path) {
-            Ok(b) => {
-                serde_json::from_slice(&b).with_context(|| format!("reading {}", path.display()))?
-            }
-            Err(_) => Config::default(),
+        let (mut cfg, problems) = match std::fs::read(&path) {
+            Ok(b) => parse(&b, &path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), vec![]),
+            Err(e) => (
+                Config::default(),
+                vec![format!(
+                    "Can't read {} ({e}); using the default settings.",
+                    path.display()
+                )],
+            ),
         };
         cfg.data_dir = dirs::data_dir()
             .context("no data directory")?
             .join("tether");
-        Ok(cfg)
+        Ok((cfg, problems))
     }
 
     pub fn core(&self) -> tether_core::Config {
@@ -107,6 +119,53 @@ impl Config {
                 .collect(),
         }
     }
+}
+
+/// Overlays each key of the file on the defaults on its own, so one wrong value doesn't throw
+/// away every other setting.
+fn parse(bytes: &[u8], path: &std::path::Path) -> (Config, Vec<String>) {
+    let shown = path.display();
+    let file: serde_json::Map<String, Value> = match serde_json::from_slice(bytes) {
+        Ok(Value::Object(m)) => m,
+        Ok(_) => {
+            return (
+                Config::default(),
+                vec![format!(
+                    "{shown} isn't a JSON object; using the default settings."
+                )],
+            )
+        }
+        Err(e) => {
+            return (
+                Config::default(),
+                vec![format!(
+                    "{shown} isn't valid JSON ({e}); using the default settings."
+                )],
+            )
+        }
+    };
+    let mut base = match serde_json::to_value(Config::default()) {
+        Ok(Value::Object(m)) => m,
+        _ => return (Config::default(), vec![]),
+    };
+    let mut problems = vec![];
+    for (key, value) in file {
+        if !base.contains_key(&key) {
+            problems.push(format!("{shown}: ignoring unknown setting \"{key}\"."));
+            continue;
+        }
+        let mut candidate = base.clone();
+        candidate.insert(key.clone(), value);
+        if serde_json::from_value::<Config>(Value::Object(candidate.clone())).is_ok() {
+            base = candidate;
+        } else {
+            problems.push(format!(
+                "{shown}: \"{key}\" has a value of the wrong kind; using the default."
+            ));
+        }
+    }
+    let cfg = serde_json::from_value(Value::Object(base)).unwrap_or_default();
+    (cfg, problems)
 }
 
 /// The summary intervals Settings offers, in minutes.
@@ -152,12 +211,33 @@ pub fn settings() -> Result<Value> {
 /// Saves the given settings into config.json, leaving every other key as it was. Returns whether
 /// the service has to restart for them (the name, folder, addresses and clipboard are read at start).
 pub fn save_settings(changes: &Value) -> Result<bool> {
+    // Two saves at once (the window and a schedule, say) would each write the file read before
+    // the other's change, losing one; they also share the temporary file.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let path = config_path()?;
-    let mut file: serde_json::Map<String, Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut file: serde_json::Map<String, Value> = match std::fs::read(&path) {
+        Ok(b) => match serde_json::from_slice(&b) {
+            Ok(m) => m,
+            Err(_) => {
+                // Writing over a file someone mistyped would lose all of it; keep a copy.
+                let kept = path.with_extension("json.broken");
+                std::fs::copy(&path, &kept).with_context(|| {
+                    format!("{} is damaged and couldn't be kept aside", path.display())
+                })?;
+                tracing::warn!(
+                    "{} wasn't valid JSON; kept it as {} and started a new one",
+                    path.display(),
+                    kept.display()
+                );
+                Default::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e).with_context(|| format!("Can't read {}", path.display())),
+    };
     let mut restart = false;
+    let mut autostart = None;
     for (key, value) in changes.as_object().context("settings must be an object")? {
         let value = match key.as_str() {
             "commands" => {
@@ -240,24 +320,46 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                 json!(value.as_bool().context("must be on or off")?)
             }
             "autostart" => {
-                if value.as_bool().context("autostart must be on or off")? {
-                    crate::autostart::enable()?;
-                } else {
-                    crate::autostart::disable()?;
-                }
+                // Applied once every other key has passed, so a rejected change has no effect.
+                autostart = Some(value.as_bool().context("autostart must be on or off")?);
                 continue;
             }
-            other => bail!("unknown setting '{other}'"),
+            other => bail!("Unknown setting '{other}'"),
         };
         file.insert(key.clone(), value);
     }
+    match autostart {
+        Some(true) => {
+            crate::autostart::enable()?;
+        }
+        Some(false) => crate::autostart::disable()?,
+        None => {}
+    }
+    write_atomic(&path, &serde_json::to_vec_pretty(&file)?)?;
+    Ok(restart)
+}
+
+/// Writes through a private temporary file and a rename, so a crash or a full disk leaves the
+/// old file whole rather than half written. Private because commands the phone may run live here.
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?)?;
-    std::fs::rename(tmp, &path)?;
-    Ok(restart)
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("Can't write {}", tmp.display()))?;
+    f.write_all(bytes)
+        .and_then(|_| f.sync_all())
+        .with_context(|| format!("Can't write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("Can't write {}", path.display()))?;
+    Ok(())
 }
 
 /// Accepts "1.2.3.4" or "1.2.3.4:1716".
@@ -286,4 +388,42 @@ fn device_type() -> String {
         })
         .unwrap_or(false);
     if has_battery { "laptop" } else { "desktop" }.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_config_keeps_defaults_and_good_keys() {
+        let path = std::path::Path::new("/x/config.json");
+        let (cfg, problems) = parse(b"{not json", path);
+        assert!(cfg.mdns && problems.len() == 1 && problems[0].contains("isn't valid JSON"));
+        let (cfg, problems) = parse(b"[1]", path);
+        assert!(cfg.allow_ring && problems[0].contains("isn't a JSON object"));
+        let (cfg, problems) = parse(
+            br#"{"device_name":"Desk","mdns":"yes","quiet_interval":-3,"colour":"red","mute_media":true}"#,
+            path,
+        );
+        assert_eq!(cfg.device_name, "Desk");
+        assert!(cfg.mdns, "a wrong kind of value keeps the default");
+        assert_eq!(cfg.quiet_interval, 60);
+        assert!(cfg.mute_media);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("\"colour\"")));
+    }
+
+    #[test]
+    fn config_writes_are_private_and_whole() {
+        let dir = std::env::temp_dir().join(format!("tether-cfg-{}", std::process::id()));
+        let path = dir.join("config.json");
+        write_atomic(&path, b"{}").unwrap();
+        write_atomic(&path, br#"{"mdns":false}"#).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"mdns":false}"#);
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

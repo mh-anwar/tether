@@ -44,7 +44,15 @@ Setup on a new machine: `cargo install tauri-driver --locked`; WebKitWebDriver i
 Calls: `testing/ui/wd.sh testing/ui/test_calls.py` starts `testing/ui/fake_telephony.py` (a stand-in for
 PipeWire's `org.pipewire.Telephony`, driven by stdin: `gateway`, `ring <number>`, `remote_hangup`) on the
 window's session bus and checks setup steps, answer, decline, sound here, dial and hang up; it saves
-`call-*.png`. `cargo test -p tether calls` runs the daemon side against a fake on a private dbus-daemon.
+`call-*.png` (mute, keypad and two calls included). Mute uses the stand-in `testing/calls/wpctl`
+(`TETHER_WPCTL`, state in `FAKE_WPCTL_STATE`). `cargo test -p tether calls` runs the daemon side against a
+fake on a private dbus-daemon, with a fake notification server for the ringing pop-up's buttons.
+`testing/ui/tray_e2e.sh` also answers, mutes and hangs up a call from the tray menu.
+`python3 testing/calls/cli_e2e.py` drives `tether call` (status, pickup, mute, keys, decline, hang up, dial)
+against the fake telephony on a private bus. `python3 testing/calls/missed_e2e.py` has the fake phone send a
+missed call and checks the pop-up's Call back and Send a text buttons through a stand-in notification
+server (`testing/calls/fake_notifications.py`); Call back must make the phone dial. Both need `tether` and
+the `fake_phone` example built, and take `TETHER_UI_DIR`/`TETHER_PORT`.
 Real Bluetooth isn't on this box: sound and the phone's side need the owner's laptop.
 
 ## Tray icon
@@ -264,3 +272,18 @@ mDNS alone, and pairs it over TLS. Other daemon fixtures disable mDNS to keep di
 The suite also holds eight silent TCP clients through their ten-second expiry, verifies the ninth is
 closed, then connects a real simulator; oversized API requests must close only their own API socket.
 Physical Android/Avahi coexistence and discovery on real Wi-Fi still need a device/network check.
+
+## Real KDE Connect interop
+`testing/kdeconnect-peer/interop.py` runs Tether against upstream kdeconnectd 26.08.2, both in containers on
+a private Docker network, and checks discovery, manual connect, pairing (accept, reject and 30 s timeout from
+each side, unpair from each side, re-pair, verification key equal on both), the plugins the peer loads for
+Tether, ping, share text/URL/files (empty, non-ASCII name, 5 MiB, both ways, checksummed), clipboard,
+find my phone, battery, run command, media control both ways, desktop notifications both ways without echo,
+sftp refusal, and reconnecting after the peer restarts, Tether restarts and a 20 s network drop. README
+"Automated interop run" in that folder has the commands and what each log holds.
+```sh
+box heavy -- cargo build -p tether -p tether-app
+testing/kdeconnect-peer/interop.py --build     # later runs without --build; --quick skips the slow ones
+```
+It exits 1 if any scenario fails; `findings.json` in the log folder lists log lines that point at protocol
+mismatches even when every scenario passed.

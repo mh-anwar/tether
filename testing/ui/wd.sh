@@ -12,13 +12,16 @@ DISPLAY_NUM=${WD_DISPLAY:-:59}
 PORT=${WD_PORT:-14444}
 TEST=${1:-$ROOT/testing/ui/test_window.py}
 export TOKIO_WORKER_THREADS=2 LP_NUM_THREADS=2 WEBKIT_DISABLE_COMPOSITING_MODE=1
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_RUNTIME_DIR=$W/run DISPLAY=$DISPLAY_NUM
+export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run DISPLAY=$DISPLAY_NUM
 mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 [ -f "$W/cfg/tether/config.json" ] || echo "{\"device_name\":\"Workstation\",\"mirror_notifications\":false,\"downloads_dir\":\"$W/dl\"}" > "$W/cfg/tether/config.json"
 
 # Every run starts from the same phone-apps state: stand-in adb/scrcpy, never paired for apps.
 export FAKE_APPS_DIR=$W/apps-wd TETHER_ADB=$ROOT/testing/apps/adb TETHER_SCRCPY=$ROOT/testing/apps/scrcpy
 rm -rf "$FAKE_APPS_DIR" "$W/data/tether/apps-paired" "$W/data/tether/apps-connect-address" && mkdir -p "$FAKE_APPS_DIR"
+# Call mute goes through a stand-in wpctl; the microphone starts unmuted.
+export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
+rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"
 
 pids=()
 cleanup() {
@@ -38,6 +41,9 @@ sleep 2
 DAEMON_PORT=$(sed -n 's/.* on tcp \([0-9]*\).*/\1/p' "$W/daemon.log" | head -1)
 export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 : > "$FAKE_MOUSEPAD_LOG"
+# The test drops packets here for the fake phone to send (untrusted text, extra notifications).
+export FAKE_PHONE_CONTROL=$W/phone-control
+rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
 Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then

@@ -105,3 +105,42 @@ docker run -d --name tether-under-test \
   --entrypoint /usr/local/bin/tether tether-kdc-peer:latest daemon
 docker exec -e XDG_RUNTIME_DIR=/tmp/run tether-under-test tether connect <peer container IP>:1716
 ```
+
+## Automated interop run
+
+`interop.py` runs Tether against this kdeconnectd and checks each feature in both directions where
+upstream supports it. Both run in containers on a private bridge network (`tether-interop`, subnet
+`172.29.71.0/24`, change with `--subnet` or `INTEROP_SUBNET`), so broadcast discovery, mDNS, TLS in both
+roles and payload connections all work, unlike the host-published peer above. It uses its own containers
+(`tether-interop-peer`, `tether-interop-tether`) and identity volume (`tether-interop-peer-config`, wiped at
+start and end unless `--keep-identity`), so it never touches `tether-kdc-peer`.
+
+```sh
+box heavy -- cargo build -p tether -p tether-app      # the binary it tests: $CARGO_TARGET_DIR/debug/tether
+testing/kdeconnect-peer/interop.py --build            # first time after editing the Dockerfile or helpers/
+testing/kdeconnect-peer/interop.py                    # all scenarios, about 5 minutes
+testing/kdeconnect-peer/interop.py --quick            # without the 30 s pairing timeouts and the network blip
+testing/kdeconnect-peer/interop.py --only ping,share_files --keep   # a subset; leave containers up to poke at
+testing/kdeconnect-peer/interop.py --list             # what each scenario checks
+```
+
+How it observes each side:
+
+- Tether: its JSON-lines API (requests and the event stream) through `docker exec -i ... sockrelay.py`,
+  and `docker logs` with `RUST_LOG=debug`.
+- The peer: kdeconnectd's own D-Bus API (`/modules/kdeconnect/devices/<id>/<plugin>`, as Plasma uses it),
+  `docker logs` with `QT_LOGGING_RULES=kdeconnect.*=true`.
+- Both containers run `helpers/`: a stand-in notification server (every `Notify` lands in
+  `/tmp/interop/notifications.jsonl`), a stand-in MPRIS player "Interop Player" (every control call lands in
+  `mpris.jsonl`) and a `dbus-monitor` (`bus.log`). The peer starts them when `PEER_HELPERS=1`; the Tether
+  container's entry point is `helpers/tether-entry.sh`.
+
+Results print as PASS / FAIL / SKIP / INFO (INFO: recorded, nothing upstream to compare with, such as the
+battery of a container). Everything is saved in `--logs` (default `/tmp/tether-interop/<time>`):
+`results.json`, `findings.json` (log lines that point at mismatches, such as the peer's "discarding
+unsupported packet", and any test string Tether logged at info or above), both daemons' logs, both bus logs
+and stand-in records, `tether-events.jsonl`, `peer-plugins.json` (which plugins the peer loaded for Tether
+and which upstream's capability rule says it should). Logs carry only generated test strings.
+
+Not covered here: Android-only features (SMS, calls, contacts, the phone's sftp server, notifications with
+actions and replies); those need the phone simulator (`docs/testing.md`) or the real phone.

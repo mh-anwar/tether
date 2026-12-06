@@ -51,6 +51,16 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Next
 
+- [~] Q42 **Dec 3 batch on `t3/ultra-dec3`** (2026-12-05): protocol fixes, plugin fixes against upstream,
+  CLI and window polish, sending picture messages, discovery limits. Format, lint, all 191 tests, window
+  tests (34 of 35) and the interop run against real KDE Connect pass; HANDOFF.md lists what was fixed and
+  what is open (KDE container not saving received files, an intermittent icon check). Done when: the
+  branch is pushed, the PR is green and merged, and the real-phone checklist is worked through.
+- [ ] Q43 **Window test: app icons sometimes stay letters** (2026-12-05): icons are on disk, the window
+  keeps the letter badge (2 of 4 runs). Done when: 5 window runs in a row pass that check.
+- [ ] Q44 **Interop: kdeconnectd in the container doesn't save received files** (2026-12-05): bytes
+  arrive, nothing lands in Downloads. Done when: `interop.py --only share_files` passes.
+
 - [~] Q41 **Window redesign** (2026-11-19): tabbed Settings, Devices page that leads with what needs
   fixing, Notifications panel closed until opened, draggable column widths, Quit in Settings and Ctrl+K,
   tray tooltip names the right-click menu. Checked by the WebDriver tests and screenshots under Xvfb.
@@ -61,26 +71,32 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   on the laptop. Status 2026-11-19: built on PipeWire 1.4's `org.pipewire.Telephony` (calls.rs, call
   banner, Call buttons, Ctrl+K "Call a number", setup steps); passes a fake telephony service in unit
   and window tests (`testing/ui/test_calls.py`). Waits on the owner: pair the phone with the laptop over
-  Bluetooth and try a real call (sound both ways, answer, decline, dial). No mute yet (the API has none;
-  next: mute the laptop microphone through PipeWire).
+  Bluetooth and try a real call (sound both ways, answer, decline, dial). 2026-11-26 (branch
+  `work/2026-11-26`): Mute (this computer's microphone through wpctl/pactl, given back after the call),
+  a keypad during calls (`SendTones`), Answer/Decline on the ringing call's desktop pop-up, and
+  `tether call` for shortcuts (`pickup`, `mute`, `keys`, a number), switching between two calls
+  (SwapCalls), call rows and a tooltip line in the tray, Call back / Send a text on missed-call
+  pop-ups, decline with a text, and a "Calls through this computer" status in Settings, Calls. Checked against fakes only; on the real phone also
+  check that the keypad reaches phone menus, Mute silences the far end, and Switch works.
 - [ ] Q17 **Flathub**: the Flatpak builds and ships with releases; left: source from a tag, bundled adb +
   scrcpy, Dynamic Launcher for pinned apps, screenshots, lint, then the Flathub PR (docs/flathub.md, "Work
   left"). Needs Q17a.
-- [ ] Q37 **Window CI job blocking**: the WebDriver job in `.github/workflows/ci.yml` is still
-  `continue-on-error`; make it required once it has passed reliably for a week.
 
 ## Later
 
 - [ ] Q13 **Drag-and-drop send** verified for real (needs a session with a window manager or the owner).
 - [ ] Q18 **Real app icons for every app**: icons now come from notifications; the rest show letters. Next:
   pull icons from the phone over adb, or from the companion app if Q39 goes that way (decide after Q39).
-- [ ] Q23 **Dialogs**: the command palette as a proper combobox for screen readers (focus return is done).
 - [ ] Q24 **Phone-app workspaces** (idea): "Work" opens several pinned phone apps at once; dropping a file
   on a pinned app opens it in that app on the phone.
 - [ ] Q16 **Forked Android app** only if a feature can't go through KDE Connect (for example call control
   without Bluetooth).
 
 ## Done
+
+- 2026-12-05 Q37: the window CI job is required (no `continue-on-error`).
+- 2026-11-26 Q23: the command palette is an ARIA combobox (active option announced, match count in a
+  live region, Tab stays in the dialog); checked in `test_window.py` (branch `work/2026-11-26`).
 
 - 2026-11-16 v1.1.0: phone apps open once each in their own window and close from the Apps page, Android 9
   phones share one "Phone screen" window (#8). Tray polish: right-click menu (Open Tether, Ring my phone,

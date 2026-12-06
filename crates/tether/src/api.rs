@@ -6,7 +6,6 @@
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
 use anyhow::{anyhow, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tether_core::{
     plugins::{self, notification, sms, telephony},
@@ -19,22 +18,18 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Request {
-    pub id: u64,
-    pub method: String,
-    #[serde(default)]
-    pub params: Value,
-}
-
 pub async fn serve(service: Service, path: &Path) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
+    // Only the daemon holding the lock gets here, so a socket left by a crashed one is stale.
     let _ = std::fs::remove_file(path);
     let listener =
         UnixListener::bind(path).with_context(|| format!("binding {}", path.display()))?;
+    // The folder is already private; this keeps the socket private too if it is ever moved or
+    // the folder is shared (the Flatpak app folder).
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     loop {
         let (stream, _) = listener.accept().await?;
         tokio::spawn(handle_conn(service.clone(), stream));
@@ -85,19 +80,24 @@ async fn handle_conn(service: Service, stream: UnixStream) {
     });
     let mut reader = BufReader::new(rd);
     while let Ok(Some(line)) = request_line(&mut reader).await {
-        let req: Request = match serde_json::from_slice(&line) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let (id, method, params) = match parse_request(&line) {
             Ok(r) => r,
-            Err(e) => {
+            Err((id, e)) => {
+                // Answer instead of dropping it, or a client waiting on this id would hang.
                 debug!("bad request: {e}");
+                let _ = tx.send(json!({"id": id, "error": e})).await;
                 continue;
             }
         };
         let (service, tx) = (service.clone(), tx.clone());
         // Each request runs on its own so a slow file transfer doesn't block the rest.
         tokio::spawn(async move {
-            let reply = match call(&service, &req.method, &req.params).await {
-                Ok(result) => json!({"id": req.id, "result": result}),
-                Err(e) => json!({"id": req.id, "error": e.to_string()}),
+            let reply = match call(&service, &method, &params).await {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(e) => json!({"id": id, "error": human_error(&e)}),
             };
             let _ = tx.send(reply).await;
         });
@@ -108,16 +108,75 @@ async fn handle_conn(service: Service, stream: UnixStream) {
     let _ = writer.await;
 }
 
+/// Splits a request line into id, method and params. On failure, the id to answer with (null
+/// when even that can't be read) and why.
+fn parse_request(line: &[u8]) -> std::result::Result<(Value, String, Value), (Value, String)> {
+    let v: Value = serde_json::from_slice(line)
+        .map_err(|e| (Value::Null, format!("Not a JSON request: {e}")))?;
+    let Some(obj) = v.as_object() else {
+        return Err((Value::Null, "A request must be a JSON object".into()));
+    };
+    let id = obj.get("id").cloned().unwrap_or(Value::Null);
+    if !(id.is_u64() || id.is_string()) {
+        return Err((id, "'id' must be a number or a string".into()));
+    }
+    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        return Err((id, "'method' must be a string".into()));
+    };
+    let params = match obj.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => return Err((id, "'params' must be an object".into())),
+    };
+    Ok((id, method.to_string(), params))
+}
+
+/// The message a person sees (the window shows it as is, the command line prints it), so the
+/// core's terse errors become sentences.
+fn human_error(e: &anyhow::Error) -> String {
+    use tether_core::Error as E;
+    // Only a bare core error: a caller that added its own context already said it better.
+    match e.chain().next().and_then(|top| top.downcast_ref::<E>()) {
+        Some(E::NotConnected(_)) => {
+            "The phone isn't connected. Open KDE Connect on it, on the same network.".into()
+        }
+        Some(E::NotPaired(_)) => "This phone isn't paired yet.".into(),
+        Some(E::UnknownDevice(_)) => "No phone with that id. It may have been forgotten.".into(),
+        Some(E::Timeout) => "The phone didn't answer in time.".into(),
+        Some(E::Protocol(m)) => sentence(m),
+        _ => format!("{e:#}"),
+    }
+}
+
+fn sentence(m: &str) -> String {
+    let mut c = m.chars();
+    match c.next() {
+        Some(f) => {
+            let mut out: String = f.to_uppercase().chain(c).collect();
+            if !out.ends_with(['.', '!', '?']) {
+                out.push('.');
+            }
+            out
+        }
+        None => m.into(),
+    }
+}
+
 fn s<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
-    p.get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("missing '{key}'"))
+    match p.get(key) {
+        Some(Value::String(v)) => Ok(v),
+        None | Some(Value::Null) => Err(anyhow!("missing '{key}'")),
+        Some(_) => Err(anyhow!("'{key}' must be text")),
+    }
 }
 
 fn i(p: &Value, key: &str) -> Result<i64> {
-    p.get(key)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| anyhow!("missing '{key}'"))
+    match p.get(key) {
+        None | Some(Value::Null) => Err(anyhow!("missing '{key}'")),
+        Some(v) => v
+            .as_i64()
+            .ok_or_else(|| anyhow!("'{key}' must be a whole number")),
+    }
 }
 
 /// Events from the service itself (not from a phone) to every connected window.
@@ -196,8 +255,10 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             ok()
         }
         "connect" => {
-            let addr = crate::config::parse_addr(s(p, "address")?)
-                .ok_or_else(|| anyhow!("not an address"))?;
+            let given = s(p, "address")?;
+            let addr = crate::config::parse_addr(given).ok_or_else(|| {
+                anyhow!("\"{given}\" isn't an address. It looks like 192.168.1.20.")
+            })?;
             svc.add_manual_address(addr);
             ok()
         }
@@ -298,8 +359,13 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "apps_menu" => Ok(crate::apps::menu_entries()),
         "apps_menu_set" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
-            let icon = p.get("icon").and_then(Value::as_str);
-            crate::apps::set_menu_entry(s(p, "package")?, s(p, "name")?, icon, on)
+            let icon = p.get("icon").and_then(Value::as_str).map(str::to_owned);
+            let (package, name) = (s(p, "package")?.to_owned(), s(p, "name")?.to_owned());
+            // In the Flatpak this waits on the desktop's portal dialog; keep it off the workers.
+            tokio::task::spawn_blocking(move || {
+                crate::apps::set_menu_entry(&package, &name, icon.as_deref(), on)
+            })
+            .await?
         }
         "apps_open" => {
             let package = p.get("package").and_then(Value::as_str);
@@ -317,165 +383,226 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             .await
             .map(|_| json!(true)),
         "call_audio_here" => crate::calls::audio_here().await.map(|_| json!(true)),
+        "call_swap" => crate::calls::swap(p.get("id").and_then(Value::as_str))
+            .await
+            .map(|_| json!(true)),
+        "call_tones" => crate::calls::tones(s(p, "tones")?)
+            .await
+            .map(|_| json!(true)),
+        "call_mute" => {
+            let on = p.get("muted").and_then(Value::as_bool).unwrap_or(true);
+            crate::calls::mute(on).await.map(|_| json!(true))
+        }
         "apps_windows" => Ok(crate::apps::windows()),
         "apps_close" => Ok(crate::apps::close(p.get("package").and_then(Value::as_str))),
         _ => {
-            let dev = s(p, "device")?;
-            match method {
-                "keyboard" => {
-                    let key: plugins::mousepad::Key = serde_json::from_value(p.clone())?;
-                    let packet =
-                        plugins::mousepad::request(&key).context("Invalid or empty key")?;
-                    svc.send(dev, packet)?;
-                    ok()
-                }
-                "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
-                "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
-                "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
-                "contacts" => Ok(json!(svc
-                    .contacts(dev)?
-                    .into_iter()
-                    .map(|(name, number)| json!({"name": name, "number": number}))
-                    .collect::<Vec<_>>())),
-                "contact_name" => Ok(json!(svc.contact_name(dev, s(p, "number")?))),
-                "request_thread" => {
-                    let before = p.get("before").and_then(Value::as_i64);
-                    let count = p.get("count").and_then(Value::as_i64);
-                    svc.send(
-                        dev,
-                        sms::request_conversation(i(p, "thread_id")?, before, count),
-                    )?;
-                    ok()
-                }
-                "request_threads" => {
-                    svc.send(dev, sms::request_conversations())?;
-                    ok()
-                }
-                "pair" => Ok(svc.pair(dev).map(|_| json!(true))?),
-                "accept" => Ok(svc.accept_pair(dev).map(|_| json!(true))?),
-                "reject" => Ok(svc.reject_pair(dev).map(|_| json!(true))?),
-                "unpair" => Ok(svc.unpair(dev).map(|_| json!(true))?),
-                "ping" => Ok(svc.send(dev, plugins::ping()).map(|_| json!(true))?),
-                "ring" => Ok(svc.send(dev, plugins::ring_phone()).map(|_| json!(true))?),
-                "photo_take" => Ok(svc.take_photo(dev).map(|_| json!(true))?),
-                "mute" => Ok(svc
-                    .send(dev, telephony::mute_ringer())
-                    .map(|_| json!(true))?),
-                "sms_send" => {
-                    let to: Vec<String> =
-                        serde_json::from_value(p.get("addresses").cloned().unwrap_or(Value::Null))
-                            .context("missing 'addresses'")?;
-                    let sub = p.get("sub_id").and_then(Value::as_i64);
-                    svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
-                    ok()
-                }
-                "notification_dismiss" => Ok(svc
-                    .send(dev, notification::dismiss(s(p, "id")?))
-                    .map(|_| json!(true))?),
-                "notification_reply" => Ok(svc
-                    .send(
-                        dev,
-                        notification::reply(s(p, "reply_id")?, s(p, "message")?),
-                    )
-                    .map(|_| json!(true))?),
-                "notification_action" => Ok(svc
-                    .send(dev, notification::action(s(p, "id")?, s(p, "action")?))
-                    .map(|_| json!(true))?),
-                "clipboard" => Ok(svc
-                    .send(dev, plugins::clipboard(s(p, "content")?))
-                    .map(|_| json!(true))?),
-                "share_url" => Ok(svc
-                    .send(dev, plugins::share_url(s(p, "url")?))
-                    .map(|_| json!(true))?),
-                "share_text" => Ok(svc
-                    .send(dev, plugins::share_text(s(p, "text")?))
-                    .map(|_| json!(true))?),
-                "sms_attachment" => {
-                    let path =
-                        svc.sms_attachment(dev, i(p, "part_id")?, s(p, "unique_identifier")?)?;
-                    Ok(json!({"path": path.map(|p| p.to_string_lossy().into_owned())}))
-                }
-                "sms_attachment_save" => {
-                    let to = svc.save_attachment(s(p, "unique_identifier")?)?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "media_action" => {
-                    let pkt = plugins::mpris::action(s(p, "player")?, s(p, "action")?)
-                        .ok_or_else(|| anyhow!("unknown media action"))?;
-                    svc.send(dev, pkt)?;
-                    ok()
-                }
-                "media_volume" => Ok(svc
-                    .send(
-                        dev,
-                        plugins::mpris::set_volume(s(p, "player")?, i(p, "volume")?),
-                    )
-                    .map(|_| json!(true))?),
-                "media_seek" => Ok(svc
-                    .send(
-                        dev,
-                        plugins::mpris::set_position(s(p, "player")?, i(p, "position_ms")?),
-                    )
-                    .map(|_| json!(true))?),
-                "files_list" => {
-                    crate::phonefiles::list_files(svc, dev, p.get("path").and_then(Value::as_str))
-                        .await
-                }
-                "file_operation" => {
-                    crate::phonefiles::file_operation(
-                        svc,
-                        dev,
-                        s(p, "action")?,
-                        s(p, "path")?,
-                        p.get("target").and_then(Value::as_str),
-                        p.get("directory").and_then(Value::as_bool).unwrap_or(false),
-                    )
-                    .await
-                }
-                "photos_list" => crate::phonefiles::list_photos(svc, dev).await,
-                "photos_thumbs" => {
-                    let paths: Vec<String> =
-                        serde_json::from_value(p.get("paths").cloned().unwrap_or(Value::Null))
-                            .context("missing 'paths'")?;
-                    crate::phonefiles::thumbs(svc, dev, &paths).await
-                }
-                "photo_get" => {
-                    let to = crate::phonefiles::full_picture(svc, dev, s(p, "path")?).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "photo_copy" => {
-                    crate::phonefiles::copy_picture(svc, dev, s(p, "path")?).await?;
-                    ok()
-                }
-                "photo_save" => {
-                    let to = crate::phonefiles::save_picture(svc, dev, s(p, "path")?).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "screenshot_copy" => {
-                    crate::phonefiles::copy_screenshot(svc, dev).await?;
-                    ok()
-                }
-                "screenshot_save" => {
-                    let to = crate::phonefiles::save_screenshot(svc, dev).await?;
-                    Ok(json!({"path": to.to_string_lossy()}))
-                }
-                "share_files" => {
-                    let paths: Vec<std::path::PathBuf> =
-                        serde_json::from_value(p.get("paths").cloned().context("missing paths")?)?;
-                    if paths.is_empty() || paths.len() > 256 {
-                        anyhow::bail!("Choose between 1 and 256 files");
+            // Checked after the method is known, so an unknown method says so rather than asking
+            // for a device. No device has the empty id, so a missing one can't reach a phone.
+            let given = s(p, "device");
+            let dev = *given.as_ref().unwrap_or(&"");
+            // In a block so an arm's `?` still reaches the missing-device check below.
+            let result: Result<Value> = async {
+                match method {
+                    "keyboard" => {
+                        let key: plugins::mousepad::Key = serde_json::from_value(p.clone())?;
+                        let packet =
+                            plugins::mousepad::request(&key).context("Invalid or empty key")?;
+                        svc.send(dev, packet)?;
+                        ok()
                     }
-                    Ok(json!({"bytes": svc.share_files(dev, &paths).await?}))
+                    "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
+                    "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
+                    "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
+                    "contacts" => Ok(json!(svc
+                        .contacts(dev)?
+                        .into_iter()
+                        .map(|(name, number)| json!({"name": name, "number": number}))
+                        .collect::<Vec<_>>())),
+                    "contact_name" => Ok(json!(svc.contact_name(dev, s(p, "number")?))),
+                    "request_thread" => {
+                        let before = p.get("before").and_then(Value::as_i64);
+                        let count = p.get("count").and_then(Value::as_i64);
+                        svc.send(
+                            dev,
+                            sms::request_conversation(i(p, "thread_id")?, before, count),
+                        )?;
+                        ok()
+                    }
+                    "request_threads" => {
+                        svc.send(dev, sms::request_conversations())?;
+                        ok()
+                    }
+                    "pair" => Ok(svc.pair(dev).map(|_| json!(true))?),
+                    "accept" => Ok(svc.accept_pair(dev).map(|_| json!(true))?),
+                    "reject" => Ok(svc.reject_pair(dev).map(|_| json!(true))?),
+                    "unpair" => Ok(svc.unpair(dev).map(|_| json!(true))?),
+                    "ping" => Ok(svc.send(dev, plugins::ping()).map(|_| json!(true))?),
+                    "ring" => Ok(svc.send(dev, plugins::ring_phone()).map(|_| json!(true))?),
+                    "photo_take" => Ok(svc.take_photo(dev).map(|_| json!(true))?),
+                    "mute" => Ok(svc
+                        .send(dev, telephony::mute_ringer())
+                        .map(|_| json!(true))?),
+                    "sms_send" => {
+                        let to: Vec<String> = serde_json::from_value(
+                            p.get("addresses").cloned().unwrap_or(Value::Null),
+                        )
+                        .context("missing 'addresses'")?;
+                        let sub = p.get("sub_id").and_then(Value::as_i64);
+                        // Optional `attachments`: file paths, which make it a picture message.
+                        let paths: Vec<String> = serde_json::from_value(
+                            p.get("attachments").cloned().unwrap_or(json!([])),
+                        )
+                        .context("'attachments' must be a list of file paths")?;
+                        if paths.is_empty() {
+                            svc.send(dev, sms::send(&to, s(p, "body")?, sub))?;
+                        } else {
+                            let files = tokio::task::spawn_blocking(move || {
+                                paths
+                                    .iter()
+                                    .map(|p| crate::mms::load(Path::new(p)).map(|(a, _)| a))
+                                    .collect::<Result<Vec<_>>>()
+                            })
+                            .await??;
+                            let body = p.get("body").and_then(Value::as_str).unwrap_or("");
+                            svc.send(dev, plugins::mms::send(&to, body, sub, &files)?)?;
+                        }
+                        ok()
+                    }
+                    "sms_attachment_check" => {
+                        let path = s(p, "path")?.to_string();
+                        tokio::task::spawn_blocking(move || crate::mms::preview(Path::new(&path)))
+                            .await?
+                    }
+                    "notification_dismiss" => Ok(svc
+                        .send(dev, notification::dismiss(s(p, "id")?))
+                        .map(|_| json!(true))?),
+                    "notification_reply" => Ok(svc
+                        .send(
+                            dev,
+                            notification::reply(s(p, "reply_id")?, s(p, "message")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "notification_action" => Ok(svc
+                        .send(dev, notification::action(s(p, "id")?, s(p, "action")?))
+                        .map(|_| json!(true))?),
+                    "clipboard" => Ok(svc
+                        .send(dev, plugins::clipboard(s(p, "content")?))
+                        .map(|_| json!(true))?),
+                    "share_url" => Ok(svc
+                        .send(dev, plugins::share_url(s(p, "url")?))
+                        .map(|_| json!(true))?),
+                    "share_text" => Ok(svc
+                        .send(dev, plugins::share_text(s(p, "text")?))
+                        .map(|_| json!(true))?),
+                    "sms_attachment" => {
+                        let path =
+                            svc.sms_attachment(dev, i(p, "part_id")?, s(p, "unique_identifier")?)?;
+                        Ok(json!({"path": path.map(|p| p.to_string_lossy().into_owned())}))
+                    }
+                    "sms_attachment_save" => {
+                        let to = svc.save_attachment(s(p, "unique_identifier")?)?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "media_action" => {
+                        let pkt = plugins::mpris::action(s(p, "player")?, s(p, "action")?)
+                            .ok_or_else(|| anyhow!("Unknown media action"))?;
+                        svc.send(dev, pkt)?;
+                        ok()
+                    }
+                    "media_volume" => Ok(svc
+                        .send(
+                            dev,
+                            plugins::mpris::set_volume(s(p, "player")?, i(p, "volume")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "media_seek" => Ok(svc
+                        .send(
+                            dev,
+                            plugins::mpris::set_position(s(p, "player")?, i(p, "position_ms")?),
+                        )
+                        .map(|_| json!(true))?),
+                    "files_list" => {
+                        crate::phonefiles::list_files(
+                            svc,
+                            dev,
+                            p.get("path").and_then(Value::as_str),
+                        )
+                        .await
+                    }
+                    "file_operation" => {
+                        crate::phonefiles::file_operation(
+                            svc,
+                            dev,
+                            s(p, "action")?,
+                            s(p, "path")?,
+                            p.get("target").and_then(Value::as_str),
+                            p.get("directory").and_then(Value::as_bool).unwrap_or(false),
+                        )
+                        .await
+                    }
+                    "photos_list" => crate::phonefiles::list_photos(svc, dev).await,
+                    "photos_thumbs" => {
+                        let paths: Vec<String> =
+                            serde_json::from_value(p.get("paths").cloned().unwrap_or(Value::Null))
+                                .context("missing 'paths'")?;
+                        crate::phonefiles::thumbs(svc, dev, &paths).await
+                    }
+                    "photo_get" => {
+                        let to = crate::phonefiles::full_picture(svc, dev, s(p, "path")?).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "photo_copy" => {
+                        crate::phonefiles::copy_picture(svc, dev, s(p, "path")?).await?;
+                        ok()
+                    }
+                    "photo_save" => {
+                        let to = crate::phonefiles::save_picture(svc, dev, s(p, "path")?).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "screenshot_copy" => {
+                        crate::phonefiles::copy_screenshot(svc, dev).await?;
+                        ok()
+                    }
+                    "screenshot_save" => {
+                        let to = crate::phonefiles::save_screenshot(svc, dev).await?;
+                        Ok(json!({"path": to.to_string_lossy()}))
+                    }
+                    "share_files" => {
+                        let paths: Vec<std::path::PathBuf> = serde_json::from_value(
+                            p.get("paths").cloned().context("missing paths")?,
+                        )?;
+                        if paths.is_empty() || paths.len() > 256 {
+                            anyhow::bail!("Choose between 1 and 256 files");
+                        }
+                        Ok(json!({"bytes": svc.share_files(dev, &paths).await?}))
+                    }
+                    "share_file" => {
+                        let n = svc.share_file(dev, Path::new(s(p, "path")?)).await?;
+                        Ok(json!({"bytes": n}))
+                    }
+                    _ => Err(UnknownMethod(method.to_string()).into()),
                 }
-                "share_file" => {
-                    let n = svc.share_file(dev, Path::new(s(p, "path")?)).await?;
-                    Ok(json!({"bytes": n}))
-                }
-                _ => Err(anyhow!("unknown method '{method}'")),
+            }
+            .await;
+            match (given, result) {
+                (_, Err(e)) if e.is::<UnknownMethod>() => Err(e),
+                (Err(e), _) => Err(e),
+                (Ok(_), result) => result,
             }
         }
     }
 }
+
+#[derive(Debug)]
+struct UnknownMethod(String);
+
+impl std::fmt::Display for UnknownMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unknown method '{}'", self.0)
+    }
+}
+
+impl std::error::Error for UnknownMethod {}
 
 // fill_buf bounds allocation even when a client never sends a newline.
 const MAX_REQUEST_LINE: usize = 1024 * 1024;
@@ -507,6 +634,42 @@ async fn request_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Resul
 #[cfg(test)]
 mod limit_tests {
     use super::*;
+
+    #[test]
+    fn bad_requests_get_a_reason_and_their_id() {
+        let bad = |line: &str| parse_request(line.as_bytes()).unwrap_err();
+        assert_eq!(bad("{nope").0, Value::Null);
+        assert_eq!(bad("[1]").1, "A request must be a JSON object");
+        assert_eq!(
+            bad(r#"{"id":4,"method":7}"#),
+            (json!(4), "'method' must be a string".into())
+        );
+        assert_eq!(
+            bad(r#"{"id":4.5,"method":"x"}"#).1,
+            "'id' must be a number or a string"
+        );
+        assert_eq!(bad(r#"{"id":"a","method":"x","params":[]}"#).0, json!("a"));
+        let (id, method, params) = parse_request(br#"{"id":2,"method":"devices"}"#).unwrap();
+        assert_eq!(
+            (id, method.as_str(), params),
+            (json!(2), "devices", json!({}))
+        );
+        let e = anyhow::Error::from(tether_core::Error::NotConnected("x".into()));
+        assert!(human_error(&e).starts_with("The phone isn't connected"));
+        let e = anyhow::Error::from(tether_core::Error::Protocol("no pairing request".into()));
+        assert_eq!(human_error(&e), "No pairing request.");
+        let e =
+            anyhow::Error::from(tether_core::Error::NotConnected("x".into())).context("Own words");
+        assert_eq!(human_error(&e), "Own words: device x is not connected");
+        assert_eq!(
+            s(&json!({"k": 1}), "k").unwrap_err().to_string(),
+            "'k' must be text"
+        );
+        assert_eq!(
+            i(&json!({"k": "1"}), "k").unwrap_err().to_string(),
+            "'k' must be a whole number"
+        );
+    }
     #[tokio::test]
     async fn request_lines_are_bounded() {
         let bytes = vec![b'x'; MAX_REQUEST_LINE + 1];

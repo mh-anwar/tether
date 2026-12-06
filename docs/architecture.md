@@ -144,10 +144,22 @@ listing each HFP-connected phone as `.../agN` with `org.pipewire.Telephony.Audio
 idle/pending/active/error = whether the call's sound is on the computer, `Activate` pulls it here with
 AT+BCC); each `agN` is an ObjectManager for its calls `.../agN/callM`, `...Call1` (`Answer`, `Hangup`,
 `LineIdentification` = number, `Name`, `State` active/held/dialing/alerting/incoming/waiting/
-disconnected). There is no mute in the API. BlueZ (system bus, `org.bluez` ObjectManager at `/`,
+disconnected). Keypad presses during a call go out with `SendTones` (one AT+VTS per key; the window's
+Keypad and `call_tones`). There is no mute in the API: `calls/mic.rs` mutes this computer's default
+microphone with `wpctl` (or `pactl`) instead, reads it back each round so muting from the desktop shows,
+and unmutes it when the calls end only if Tether muted it (`TETHER_WPCTL` points at a stand-in for tests,
+`testing/calls/wpctl`). BlueZ (system bus, `org.bluez` ObjectManager at `/`,
 `Device1` `Paired`/`Connected`/`UUIDs`, phones list the HFP AG UUID `0000111f-...`) only explains what's
 missing. The watcher re-reads both on any signal from either service and every 5 s, then pushes
-`{"event":"calls", blocker, phone, audio_here, calls: [{id, number, name, state, incoming, since}]}`.
+`{"event":"calls", blocker, phone, audio_here, can_mute, muted, calls: [{id, number, name, state,
+incoming, since}]}`. Ringing calls get a desktop pop-up from `calls/popup.rs` (Notify with
+`answer`/`decline`/`default` actions over the watcher's own session connection, closed with
+CloseNotification once the call stops ringing; ActionInvoked is matched to our own ids), and KDE
+Connect's plain ringing pop-up is skipped while `calls::rings_here()`. A held call switches back with
+`SwapCalls` (`call_swap`). Each status change also refreshes the tray (`TrayState.call`: Answer /
+Decline or Hang up / Mute rows and a tooltip line). `tether call` (client.rs) drives the same API
+methods. Missed calls from KDE Connect get "Call back" (when `rings_here`) and "Send a text" (window
+event `compose`) in notify.rs.
 `blocker`: service, bluetooth, adapter_off, pair, connect, or null when ready. The phone among several
 gateways is the one whose Bluetooth name matches a KDE Connect phone's name. Names come from the KDE
 Connect contacts. API: `call_status`, `call_answer {id?}` (a waiting call is answered with HoldAndAnswer),
@@ -179,7 +191,14 @@ uses the same API. Native GTK file selection adds rfd with only its gtk3 backend
   players, or their saved per-player volume when mute-instead is enabled.
 - `sendnotifications` uses a dedicated BecomeMonitor connection (eavesdrop fallback). Notify replies
   provide the actual notification IDs for phone dismissals. It is off by default; mirrored notifications
-  carry `x-tether-mirrored` to prevent loops. An app-name blocklist is in Settings.
+  carry `x-tether-mirrored` to prevent loops; notifications with `x-kdeconnect-source-device` (mirrored by
+  KDE Connect, GSConnect or Valent) or without a summary are skipped too. An app-name blocklist is in Settings.
+- Phone notification pop-ups (`notify.rs`) go over one long-lived session connection (Plasma sends
+  ActionInvoked/NotificationReplied only to the creating connection). Buttons: up to three of the phone's
+  actions (`a<index>` -> `kdeconnect.notification.action`), Reply (`inline-reply`: an inline text field on
+  servers with that capability, sent as `kdeconnect.notification.reply`; elsewhere opens the window), and
+  `default` opens the window. Screenshots get Copy/Save instead. A silent update only refreshes a pop-up
+  still on screen whose icon arrived late; it never pops one up.
 - `received` owns shared text's clipboard and handles file notifications and xdg-open with the window
   closed. The window keeps recent transfers in a "Received from your phone" section at the top of its notifications column (progress while receiving or sending); `received_list` recovers the
   daemon's recent completed files when reopening it. `share_files` sends one batch sequentially.

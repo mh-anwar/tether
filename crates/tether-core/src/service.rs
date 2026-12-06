@@ -139,6 +139,28 @@ struct Dev {
     photos_wanted: u32,
 }
 
+impl Dev {
+    fn new(identity: Identity) -> Self {
+        Dev {
+            identity,
+            trusted_cert: None,
+            last_address: None,
+            link: None,
+            pair: Pair::None,
+            data: DeviceData::default(),
+            last_dial: None,
+            last_seen: None,
+            cache_dirty: false,
+            sftp_waiters: Vec::new(),
+            photos_wanted: 0,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.link.is_some()
+    }
+}
+
 struct Inner {
     config: Config,
     identity: Identity,
@@ -205,16 +227,11 @@ impl Service {
                 t.identity.device_id.clone(),
                 Dev {
                     trusted_cert: t.cert_der(),
-                    identity: t.identity,
                     last_address,
-                    link: None,
                     pair: Pair::Paired,
                     data,
-                    last_dial: None,
                     last_seen: t.last_seen,
-                    cache_dirty: false,
-                    sftp_waiters: Vec::new(),
-                    photos_wanted: 0,
+                    ..Dev::new(t.identity)
                 },
             );
         }
@@ -356,6 +373,14 @@ impl Service {
         if matches!(d.pair, Pair::Paired) {
             return Ok(());
         }
+        // kdeconnect-kde pairinghandler.cpp / kdeconnect-android PairingHandler.kt
+        // `requestPairing`: the phone already asked, so this is an accept. A request of our own
+        // would pair the phone (it is waiting for any pair:true) while we kept waiting for an
+        // answer it never sends, then time out and unpair it again.
+        if matches!(d.pair, Pair::RequestedByPeer { .. }) {
+            drop(devs);
+            return self.accept_pair(id);
+        }
         let link = d
             .link
             .as_ref()
@@ -463,6 +488,9 @@ impl Service {
             .link
             .as_ref()
             .ok_or_else(|| Error::NotConnected(id.into()))?;
+        if !accepts(&d.identity, &p.kind) {
+            return Err(Error::Unsupported(p.kind));
+        }
         l.tx.try_send(p).map_err(|_| Error::NotConnected(id.into()))
     }
 
@@ -552,7 +580,12 @@ impl Service {
         for path in paths {
             total = total.saturating_add(tokio::fs::metadata(path).await?.len());
         }
-        self.send(id, plugins::share_batch(paths.len(), total))?;
+        // The batch total is only a progress hint. KDE desktops (26.08) don't list
+        // share.request.update among the packets they take, so skip it there rather than fail.
+        match self.send(id, plugins::share_batch(paths.len(), total)) {
+            Err(Error::Unsupported(_)) => {}
+            other => other?,
+        }
         let mut sent = 0;
         for path in paths {
             sent += self.share_file_batch(id, path, paths.len(), total).await?;
@@ -662,7 +695,9 @@ impl Inner {
         if let Some(l) = &d.link {
             d.trusted_cert = Some(l.cert.clone());
             for p in plugins::on_connected() {
-                let _ = l.tx.try_send(p);
+                if accepts(&d.identity, &p.kind) {
+                    let _ = l.tx.try_send(p);
+                }
             }
         }
         self.persist(d);
@@ -724,16 +759,17 @@ impl Inner {
                     return;
                 }
             }
-            // A pairing in progress was confirmed for the certificate on the screen at the time
-            // (the verification code is derived from it). A link with another certificate must
-            // not inherit it, or an impostor could win the race and get pinned.
-            let cert_changed = d.link.as_ref().is_some_and(|l| l.cert != peer_cert);
-            if cert_changed && !matches!(d.pair, Pair::None | Pair::Paired) {
+            // kdeconnect-kde lanlinkprovider.cpp `addLink` and kdeconnect-android
+            // LanLinkProvider.kt `addOrUpdateLink`: while a link is up, a new connection for the
+            // same id must bring the same certificate, or it is closed and the live link kept.
+            // Otherwise anyone on the network could knock an unpaired phone off, or slip their
+            // certificate under a pairing whose code was checked against the real one.
+            if d.link.as_ref().is_some_and(|l| l.cert != peer_cert) {
                 warn!(
-                    "{} reconnected with another certificate during pairing; pairing cancelled",
+                    "a second connection for {} came with another certificate; refusing it",
                     d.identity.device_name
                 );
-                d.pair = Pair::None;
+                return;
             }
         }
 
@@ -786,19 +822,9 @@ impl Inner {
                 .filter(|p| (MIN_TCP_PORT..=MAX_TCP_PORT).contains(p))
                 .map(|p| SocketAddr::new(addr.ip(), p))
         });
-        let d = devs.entry(id.clone()).or_insert_with(|| Dev {
-            identity: peer.clone(),
-            trusted_cert: None,
-            last_address: None,
-            link: None,
-            pair: Pair::None,
-            data: DeviceData::default(),
-            last_dial: None,
-            last_seen: None,
-            cache_dirty: false,
-            sftp_waiters: Vec::new(),
-            photos_wanted: 0,
-        });
+        let d = devs
+            .entry(id.clone())
+            .or_insert_with(|| Dev::new(peer.clone()));
         d.identity = peer;
         d.last_seen = Some(crate::packet::now_millis());
         if tcp_addr.is_some() {
@@ -807,7 +833,9 @@ impl Inner {
         let paired = matches!(d.pair, Pair::Paired);
         if paired {
             for p in plugins::on_connected() {
-                let _ = handle.tx.try_send(p);
+                if accepts(&d.identity, &p.kind) {
+                    let _ = handle.tx.try_send(p);
+                }
             }
         }
         // Replacing drops the old link, which closes it.
@@ -869,11 +897,19 @@ impl Inner {
             return;
         }
         if !matches!(d.pair, Pair::Paired) {
-            // kdeconnect-kde:core/device.cpp: packets from unpaired devices are dropped and the
-            // peer is told we are not paired, so it can update its own state.
+            // kdeconnect-kde:core/device.cpp `privateReceivedPacket` and kdeconnect-android
+            // Device.kt `onPacketReceived` call `unpair()`: the packet is dropped, the peer is told
+            // we are not paired, and a pairing in progress here is cancelled with it. Keeping ours
+            // would let a later accept send pair:true to a phone that has just been told no.
             debug!("dropping {} from unpaired device", p.kind);
             if let Some(l) = &d.link {
                 let _ = l.tx.try_send(Packet::new(PAIR, json!({"pair": false})));
+            }
+            if !matches!(d.pair, Pair::None) {
+                d.pair = Pair::None;
+                let s = self.summary(d);
+                drop(devs);
+                self.emit(Event::Device(s));
             }
             return;
         }
@@ -926,6 +962,39 @@ impl Inner {
             return;
         }
 
+        // kdeconnect-kde networkpacket.h `hasPayload` is `payloadSize != 0`: an empty file comes
+        // as a share.request with a filename and no payload at all.
+        if p.kind == plugins::SHARE
+            && p.payload_port().is_none()
+            && p.payload_size.unwrap_or(0) == 0
+        {
+            if let Some(name) = p.str("filename") {
+                tokio::spawn(
+                    self.clone().receive_file(
+                        id.to_string(),
+                        None,
+                        cert,
+                        0,
+                        IncomingShare {
+                            name: name.to_string(),
+                            open: p.bool("open").unwrap_or(false),
+                            count: p
+                                .i64("numberOfFiles")
+                                .or(d.data.share_count)
+                                .unwrap_or(1)
+                                .max(1),
+                            total: p
+                                .i64("totalPayloadSize")
+                                .or(d.data.share_total)
+                                .unwrap_or(0),
+                            photo: false,
+                        },
+                    ),
+                );
+                return;
+            }
+        }
+
         // Payload-bearing packets need the network; start the transfer outside the lock.
         if let Some(port) = p.payload_port() {
             let size = p.payload_size.unwrap_or(-1);
@@ -956,7 +1025,7 @@ impl Inner {
                     });
                     tokio::spawn(self.clone().receive_file(
                         id.to_string(),
-                        target,
+                        Some(target),
                         cert,
                         size,
                         IncomingShare {
@@ -977,7 +1046,7 @@ impl Inner {
                     d.photos_wanted -= 1;
                     tokio::spawn(self.clone().receive_file(
                         id.to_string(),
-                        target,
+                        Some(target),
                         cert,
                         size,
                         IncomingShare {
@@ -1039,7 +1108,11 @@ impl Inner {
         }
 
         let out = plugins::handle(&mut d.data, &p);
-        if p.kind == plugins::sms::MESSAGES || p.kind == plugins::contacts::RESPONSE_VCARDS {
+        // A uid list can forget deleted contacts, so it changes the cache as much as new cards.
+        if p.kind == plugins::sms::MESSAGES
+            || p.kind == plugins::contacts::RESPONSE_VCARDS
+            || p.kind == plugins::contacts::RESPONSE_UIDS
+        {
             d.cache_dirty = true;
         }
         // Fill in icons we already have on disk.
@@ -1061,7 +1134,11 @@ impl Inner {
             }
         }
         if let Some(l) = &d.link {
-            for r in out.replies {
+            for r in out
+                .replies
+                .into_iter()
+                .filter(|r| accepts(&d.identity, &r.kind))
+            {
                 let _ = l.tx.try_send(r);
             }
         }
@@ -1126,7 +1203,16 @@ impl Inner {
     }
 
     fn on_pair_request(&self, d: &mut Dev, p: &Packet, reply: impl Fn(bool)) {
-        let ts = p.i64("timestamp").unwrap_or(0);
+        // A pair:true without a timestamp is a late accept of a request of ours that already
+        // timed out; the phone now thinks it is paired, so tell it otherwise.
+        let Some(ts) = p.i64("timestamp") else {
+            debug!(
+                "pair accept from {} with no request pending",
+                d.identity.device_name
+            );
+            reply(false);
+            return;
+        };
         if !clock_close_enough(ts) {
             warn!(
                 "pair request from {} refused: clocks differ by over 30 minutes",
@@ -1144,7 +1230,8 @@ impl Inner {
     async fn receive_file(
         self: Arc<Self>,
         id: String,
-        target: SocketAddr,
+        // None for an empty file: there are no bytes to fetch.
+        target: Option<SocketAddr>,
         cert: Vec<u8>,
         size: i64,
         share: IncomingShare,
@@ -1171,6 +1258,10 @@ impl Inner {
                     .create_new(true)
                     .open(&partial)
                     .await?;
+                let Some(target) = target else {
+                    tokio::fs::rename(&partial, &path).await?;
+                    return Ok(());
+                };
                 let mut last = std::time::Instant::now();
                 payload::fetch_with_progress(target, &self.tls, &cert, size, &mut f, |bytes| {
                     if last.elapsed() < Duration::from_millis(150) && bytes != size.max(0) as u64 {
@@ -1426,7 +1517,7 @@ impl Inner {
                 let due = d.last_dial.is_none_or(|t| t.elapsed() >= RECONNECT_EVERY);
                 if let (true, Some(addr)) = (due, d.last_address) {
                     d.last_dial = Some(Instant::now());
-                    dial.push(addr);
+                    dial.push((addr, d.identity.device_id.clone()));
                 }
             }
         }
@@ -1444,7 +1535,7 @@ impl Inner {
         for s in changed {
             self.emit(Event::Device(s));
         }
-        for addr in dial {
+        for (addr, target) in dial {
             let inner = self.clone();
             tokio::spawn(async move {
                 // Unicast our announcement too: the phone may be reachable but not listening on TCP
@@ -1459,22 +1550,16 @@ impl Inner {
                 // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
                 // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
                 tokio::time::sleep(Duration::from_millis(1500)).await;
-                if inner.has_link_at(addr) {
+                if inner.lock().get(&target).is_some_and(Dev::connected) {
                     return;
                 }
-                match link::connect(addr, &inner.identity, &inner.tls).await {
+                match link::connect_to(addr, &inner.identity, &inner.tls, Some(&target)).await {
                     Ok(l) => inner.on_link_at(l, Some(addr)),
                     Err(e) => debug!("redial {addr} failed: {e}"),
                 }
             });
         }
         any_missing
-    }
-
-    fn has_link_at(&self, addr: SocketAddr) -> bool {
-        self.lock()
-            .values()
-            .any(|d| d.link.is_some() && d.last_address.is_some_and(|a| a.ip() == addr.ip()))
     }
 
     /// After sleep or a network change: dial paired phones now. After a long sleep, drop links
@@ -1554,6 +1639,7 @@ async fn accept_loop(inner: Arc<Inner>, listener: TcpListener) {
 
 async fn udp_loop(inner: Arc<Inner>, udp: Arc<UdpSocket>) {
     let mut buf = vec![0u8; 64 * 1024];
+    let mut recent = HashMap::new();
     loop {
         let (n, from) = match udp.recv_from(&mut buf).await {
             Ok(x) => x,
@@ -1563,18 +1649,87 @@ async fn udp_loop(inner: Arc<Inner>, udp: Arc<UdpSocket>) {
                 continue;
             }
         };
+        if rate_limited(&mut recent, from.ip(), Instant::now()) {
+            continue;
+        }
         let Ok(p) = Packet::from_line(&buf[..n]) else {
             continue;
         };
         let Ok(peer) = Identity::from_packet(&p) else {
             continue;
         };
-        discovered(&inner, peer, from);
+        discovered(&inner, peer, from, Source::Udp);
     }
 }
 
-fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Udp,
+    Mdns,
+}
+
+/// kdeconnect-kde lanlinkprovider.cpp `rateLimitByIp`: one announcement per address every
+/// 500 ms, and a full table refuses new addresses rather than growing.
+const UDP_RATE_LIMIT: Duration = Duration::from_millis(500);
+const UDP_RATE_TABLE: usize = 1024;
+
+fn rate_limited(
+    recent: &mut HashMap<std::net::IpAddr, Instant>,
+    ip: std::net::IpAddr,
+    now: Instant,
+) -> bool {
+    if recent
+        .get(&ip)
+        .is_some_and(|t| now.duration_since(*t) < UDP_RATE_LIMIT)
+    {
+        return true;
+    }
+    if recent.len() >= UDP_RATE_TABLE && !recent.contains_key(&ip) {
+        recent.retain(|_, t| now.duration_since(*t) < UDP_RATE_LIMIT);
+        if recent.len() >= UDP_RATE_TABLE {
+            return true;
+        }
+    }
+    recent.insert(ip, now);
+    false
+}
+
+/// kdeconnect-android LanLinkProvider.kt `isAllowedAddress` (NetworkHelper.kt
+/// `isPrivateAddress`): announcements only from loopback, private, link-local, CGNAT (Tailscale
+/// and similar VPNs) or unique-local addresses, or from an address the user added by hand.
+/// Anything else could make us dial out to the internet on a stranger's say-so.
+fn allowed_source(ip: std::net::IpAddr, manual: &[SocketAddr]) -> bool {
+    use std::net::IpAddr;
+    if manual.iter().any(|m| m.ip() == ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return allowed_source(IpAddr::V4(v4), manual);
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr, source: Source) {
     if !identity::is_valid_device_id(&peer.device_id) {
+        return;
+    }
+    if !allowed_source(from.ip(), &inner.config.manual_addresses) {
+        debug!(
+            "ignoring an announcement from {}, not a local address",
+            from.ip()
+        );
         return;
     }
     if peer.device_id == inner.identity.device_id || peer.protocol_version < PROTOCOL_VERSION {
@@ -1586,10 +1741,17 @@ fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr) {
     else {
         return;
     };
-    let connected = inner
-        .lock()
-        .get(&peer.device_id)
-        .is_some_and(|d| d.link.is_some());
+    // A phone announces over UDP when its network changed or its app restarted, and then its end
+    // of our link is gone even though ours may look fine for another half minute. Upstream
+    // dials on every announcement (kdeconnect-kde lanlinkprovider.cpp `udpBroadcastReceived`,
+    // kdeconnect-android LanLinkProvider.kt `udpPacketReceived`); the new link replaces the
+    // old one. Only mDNS skips connected devices (kdeconnect-android MdnsDiscovery.kt), since
+    // its answers repeat while nothing changed.
+    let connected = source == Source::Mdns
+        && inner
+            .lock()
+            .get(&peer.device_id)
+            .is_some_and(|d| d.link.is_some());
     // Phones announce in bursts; one connection attempt per device every few seconds is plenty.
     let now = Instant::now();
     let mut recent = inner
@@ -1608,7 +1770,8 @@ fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr) {
     let addr = SocketAddr::new(from.ip(), port);
     let inner = inner.clone();
     tokio::spawn(async move {
-        match link::connect(addr, &inner.identity, &inner.tls).await {
+        let target = Some(peer.device_id.as_str());
+        match link::connect_to(addr, &inner.identity, &inner.tls, target).await {
             Ok(l) => inner.on_link(l),
             Err(e) => debug!("connect to {addr} failed: {e}"),
         }
@@ -1620,7 +1783,7 @@ async fn mdns_loop(inner: Arc<Inner>) {
         let discovery = crate::mdns::run(inner.identity.clone(), tx);
         let receive = async {
             while let Some((peer, addr)) = rx.recv().await {
-                discovered(&inner, peer, addr);
+                discovered(&inner, peer, addr, Source::Mdns);
             }
         };
         tokio::select! { result = discovery => { if let Err(e) = result { warn!("mDNS discovery failed: {e}"); } }, _ = receive => {} }
@@ -1765,10 +1928,37 @@ fn safe_file_name(name: &str) -> String {
     let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
     let cleaned = cleaned.trim_start_matches('.').trim().to_string();
     if cleaned.is_empty() {
-        "file".into()
-    } else {
-        cleaned.chars().take(200).collect()
+        return "file".into();
     }
+    // Linux allows 255 *bytes* per name; 200 characters of CJK or emoji are 600-800, and the
+    // download failed with "File name too long". Leaves room for " (9999)" and ".part".
+    const MAX_BYTES: usize = 200;
+    if cleaned.len() <= MAX_BYTES {
+        return cleaned;
+    }
+    let (stem, ext) = match cleaned.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, format!(".{e}")),
+        _ => (cleaned.as_str(), String::new()),
+    };
+    let mut out = String::new();
+    for c in stem.chars() {
+        if out.len() + c.len_utf8() + ext.len() > MAX_BYTES {
+            break;
+        }
+        out.push(c);
+    }
+    out + &ext
+}
+
+/// kdeconnect-kde core/device.cpp `Device::sendPacket` and kdeconnect-android Device.kt
+/// `supportsPacketType`: only protocol packets and types the peer lists as incoming are sent; the
+/// peer would drop anything else unanswered. A peer that listed nothing (an older or minimal
+/// implementation) gets everything, as on Android while capabilities are unknown.
+fn accepts(peer: &Identity, kind: &str) -> bool {
+    kind == PAIR
+        || kind == identity::IDENTITY
+        || peer.incoming_capabilities.is_empty()
+        || peer.incoming_capabilities.iter().any(|c| c == kind)
 }
 
 /// Pair requests carry the sender's clock; untrusted, so no arithmetic that can overflow.
@@ -1812,6 +2002,91 @@ mod tests {
         assert_eq!(safe_file_name(".bashrc"), "bashrc");
         assert_eq!(safe_file_name(""), "file");
         assert_eq!(safe_file_name("photo.jpg"), "photo.jpg");
+        let long = format!("{}.jpeg", "照片".repeat(100));
+        let safe = safe_file_name(&long);
+        assert!(safe.len() <= 200, "{}", safe.len());
+        assert!(safe.starts_with("照片") && safe.ends_with(".jpeg"));
+        assert!(safe_file_name(&"a".repeat(300)).len() <= 200);
+    }
+
+    #[test]
+    fn announcements_are_limited_per_address() {
+        let mut recent = HashMap::new();
+        let ip: std::net::IpAddr = [192, 168, 1, 20].into();
+        let t0 = Instant::now();
+        assert!(!rate_limited(&mut recent, ip, t0));
+        assert!(rate_limited(
+            &mut recent,
+            ip,
+            t0 + Duration::from_millis(100)
+        ));
+        assert!(!rate_limited(&mut recent, [192, 168, 1, 21].into(), t0));
+        assert!(!rate_limited(
+            &mut recent,
+            ip,
+            t0 + Duration::from_millis(600)
+        ));
+        // A full table of fresh entries refuses newcomers instead of growing.
+        for i in 0..UDP_RATE_TABLE as u32 {
+            rate_limited(
+                &mut recent,
+                std::net::Ipv4Addr::from(0x0a00_0000 + i).into(),
+                t0,
+            );
+        }
+        assert!(rate_limited(&mut recent, [172, 16, 0, 1].into(), t0));
+        assert!(!rate_limited(
+            &mut recent,
+            [172, 16, 0, 1].into(),
+            t0 + Duration::from_secs(1)
+        ));
+    }
+
+    #[test]
+    fn announcements_only_from_local_addresses() {
+        let ok = |s: &str, manual: &[SocketAddr]| {
+            allowed_source(
+                s.parse().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into()),
+                manual,
+            )
+        };
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.20.0.5",
+            "192.168.0.9",
+            "169.254.3.3",
+            "100.101.102.103",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.2",
+        ] {
+            assert!(ok(local, &[]), "{local}");
+        }
+        for public in ["8.8.8.8", "100.128.0.1", "2001:db8::1", "::ffff:1.1.1.1"] {
+            assert!(!ok(public, &[]), "{public}");
+        }
+        let added: SocketAddr = ([203, 0, 113, 7], 1716).into();
+        assert!(ok("203.0.113.7", &[added]));
+    }
+
+    #[test]
+    fn only_types_the_peer_receives_are_sent() {
+        let mut peer = Identity {
+            device_id: identity::new_device_id(),
+            device_name: "Phone".into(),
+            device_type: "phone".into(),
+            protocol_version: PROTOCOL_VERSION,
+            incoming_capabilities: vec!["kdeconnect.ping".into()],
+            outgoing_capabilities: vec!["kdeconnect.battery".into()],
+            tcp_port: None,
+        };
+        assert!(accepts(&peer, "kdeconnect.ping"));
+        assert!(accepts(&peer, PAIR));
+        assert!(!accepts(&peer, "kdeconnect.findmyphone.request"));
+        assert!(!accepts(&peer, "kdeconnect.sftp.request"));
+        peer.incoming_capabilities.clear();
+        assert!(accepts(&peer, "kdeconnect.findmyphone.request"));
     }
 
     #[test]

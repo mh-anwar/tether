@@ -42,7 +42,8 @@ Name=Tether
 Comment=Your phone on your desktop
 Exec="$bin/tether-app"
 Icon=tether
-Categories=Utility;Network;
+Categories=Network;Telephony;
+StartupWMClass=tether-app
 EOF
 
 "$bin/tether" autostart on

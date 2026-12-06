@@ -92,7 +92,9 @@ pub fn parse(b: &[u8]) -> Option<Message> {
                 while offset < bytes.len() {
                     let n = usize::from(bytes[offset]);
                     offset += 1;
-                    let text = std::str::from_utf8(bytes.get(offset..offset + n)?).ok()?;
+                    // One unreadable entry (binary data is allowed in TXT) costs only itself,
+                    // not the whole answer.
+                    let text = std::str::from_utf8(bytes.get(offset..offset + n)?).unwrap_or("");
                     if let Some((k, v)) = text.split_once('=') {
                         txt.insert(k.to_ascii_lowercase(), v.to_string());
                     }
@@ -341,6 +343,25 @@ mod tests {
         }
         assert!(read_name(&[0xc0, 0], 0).is_none());
     }
+    #[test]
+    fn binary_txt_entry_is_skipped() {
+        let id = identity();
+        let mut bytes = announcement(&id, Ipv4Addr::LOCALHOST);
+        // Overwrite the first byte of the "type=" entry's value with invalid UTF-8.
+        let at = bytes
+            .windows(5)
+            .position(|w| w == b"type=")
+            .unwrap_or_default();
+        bytes[at + 5] = 0xff;
+        let m = parse(&bytes).unwrap_or_default();
+        let txt = m.records.iter().find_map(|r| match &r.data {
+            Data::Txt(t) => Some(t),
+            _ => None,
+        });
+        assert_eq!(txt.and_then(|t| t.get("id")), Some(&id.device_id));
+        assert!(txt.is_some_and(|t| !t.contains_key("type")));
+    }
+
     #[tokio::test]
     async fn loopback() {
         let a = UdpSocket::bind("127.0.0.1:0").await.unwrap();

@@ -167,17 +167,37 @@ async fn call(daemon: State<'_, Daemon>, method: String, params: Value) -> Resul
             daemon.pending.lock().await.remove(&id);
             return Err("Tether's background service isn't running".into());
         };
-        w.write_all(&line).await.map_err(|e| e.to_string())?;
+        if let Err(e) = w.write_all(&line).await {
+            daemon.pending.lock().await.remove(&id);
+            return Err(format!("Couldn't reach Tether's background service: {e}"));
+        }
     }
     // File transfers can take a while; everything else answers immediately.
-    let reply = tokio::time::timeout(Duration::from_secs(600), rx)
-        .await
-        .map_err(|_| "Timed out".to_string())?
-        .map_err(|_| "No answer".to_string())?;
+    let reply = match tokio::time::timeout(Duration::from_secs(600), rx).await {
+        Ok(Ok(reply)) => reply,
+        // The reader drops every waiting call when the service goes away.
+        Ok(Err(_)) => return Err("Tether's background service stopped before answering".into()),
+        Err(_) => {
+            // Nobody will answer now; don't keep the slot for ever.
+            daemon.pending.lock().await.remove(&id);
+            return Err("Tether's background service didn't answer in time".into());
+        }
+    };
     if let Some(e) = reply.get("error").and_then(Value::as_str) {
         return Err(e.to_string());
     }
     Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+}
+
+/// The AppImage this window runs from. Any program started from inside another AppImage inherits
+/// `APPIMAGE`, so it only counts when this binary sits inside that image's mount (`APPDIR`); the same
+/// rule as `update::own_appimage` in the service.
+fn own_appimage() -> Option<PathBuf> {
+    let image = std::env::var_os("APPIMAGE").filter(|a| !a.is_empty())?;
+    let appdir = PathBuf::from(std::env::var_os("APPDIR").filter(|a| !a.is_empty())?);
+    let mount = std::fs::canonicalize(&appdir).unwrap_or(appdir);
+    let exe = std::env::current_exe().ok()?;
+    exe.starts_with(&mount).then(|| PathBuf::from(image))
 }
 
 /// After an update replaced the files: stop the old background service, start a fresh window (which
@@ -188,9 +208,7 @@ async fn relaunch(app: tauri::AppHandle, daemon: State<'_, Daemon>) -> Result<()
     let _ = call(daemon, "shutdown".into(), json!({})).await;
     // Give the old service time to let go of its lock and socket.
     tokio::time::sleep(Duration::from_millis(600)).await;
-    let me = std::env::var_os("APPIMAGE")
-        .filter(|a| !a.is_empty())
-        .map(PathBuf::from)
+    let me = own_appimage()
         .or_else(|| {
             let exe = std::env::current_exe().ok()?;
             // Linux names a replaced binary "<path> (deleted)"; the new file is at <path>.
@@ -236,7 +254,7 @@ fn copy_text(clip: State<'_, Clip>, text: String) -> Result<(), String> {
     }
     match guard.as_mut() {
         Some(cb) => cb.set_text(text).map_err(|e| e.to_string()),
-        None => Err("No clipboard".into()),
+        None => Err("This desktop has no clipboard Tether can use".into()),
     }
 }
 

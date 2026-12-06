@@ -14,7 +14,7 @@ async def main():
     work = Path(tempfile.mkdtemp(prefix='tm-media-'))
     procs = []
     env = os.environ.copy()
-    env.update(TOKIO_WORKER_THREADS='2', RUST_LOG='info', DISPLAY=':72', MEDIA_TEST_DIR=str(work), XDG_CONFIG_HOME=str(work/'cfg'), XDG_DATA_HOME=str(work/'data'), XDG_RUNTIME_DIR=str(work/'run'), FAKE_PHONE_CONTROL=str(work/'control'))
+    env.update(TOKIO_WORKER_THREADS='2', RUST_LOG='info', DISPLAY=':72', MEDIA_TEST_DIR=str(work), XDG_CONFIG_HOME=str(work/'cfg'), XDG_DATA_HOME=str(work/'data'), XDG_STATE_HOME=str(work/'state'), XDG_RUNTIME_DIR=str(work/'run'), FAKE_PHONE_CONTROL=str(work/'control'))
     for p in ['cfg/tether', 'run', 'control', 'bin']:
         (work / p).mkdir(parents=True)
     (work/'run').chmod(0o700)

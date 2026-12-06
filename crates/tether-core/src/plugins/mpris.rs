@@ -18,6 +18,9 @@ use crate::{packet::now_millis, Packet};
 pub const MPRIS: &str = "kdeconnect.mpris";
 pub const REQUEST: &str = "kdeconnect.mpris.request";
 
+/// A phone has a handful of players; don't let a bad peer grow the map without bound.
+const MAX_PLAYERS: usize = 32;
+
 /// Actions MprisReceiverPlugin.kt accepts.
 pub const ACTIONS: &[&str] = &["Play", "Pause", "PlayPause", "Next", "Previous", "Stop"];
 
@@ -58,8 +61,7 @@ pub fn handle(players: &mut BTreeMap<String, Player>, p: &Packet, out: &mut Outc
             .map(String::from)
             .collect();
         players.retain(|k, _| names.contains(k));
-        // A phone has a handful of players; don't let a bad list grow without bound.
-        for n in names.into_iter().take(32) {
+        for n in names.into_iter().take(MAX_PLAYERS) {
             if !players.contains_key(&n) {
                 players.insert(
                     n.clone(),
@@ -73,8 +75,11 @@ pub fn handle(players: &mut BTreeMap<String, Player>, p: &Packet, out: &mut Outc
         }
         changed = true;
     }
-    if let Some(name) = p.str("player") {
-        // Metadata for a player the list hasn't mentioned yet still counts.
+    // Metadata for a player the list hasn't mentioned yet still counts, within the same bound.
+    let name = p
+        .str("player")
+        .filter(|n| players.contains_key(*n) || players.len() < MAX_PLAYERS);
+    if let Some(name) = name {
         let pl = players.entry(name.to_string()).or_insert_with(|| Player {
             name: name.to_string(),
             ..Default::default()
@@ -224,6 +229,37 @@ mod tests {
             &mut out,
         );
         assert_eq!(players["Spotify"].art_path, None);
+    }
+
+    #[test]
+    fn metadata_for_unlisted_players_is_bounded() {
+        let mut players = BTreeMap::new();
+        for i in 0..100 {
+            handle(
+                &mut players,
+                &pkt(json!({"player": format!("p{i}"), "title": "x"})),
+                &mut Outcome::default(),
+            );
+        }
+        assert_eq!(players.len(), MAX_PLAYERS);
+        // A known player still updates; wrong types are ignored field by field.
+        handle(
+            &mut players,
+            &pkt(
+                json!({"player": "p0", "title": 5, "pos": "12", "length": -4, "isPlaying": "true"}),
+            ),
+            &mut Outcome::default(),
+        );
+        let p0 = &players["p0"];
+        assert_eq!(
+            (
+                p0.title.as_str(),
+                p0.position_ms,
+                p0.length_ms,
+                p0.is_playing
+            ),
+            ("x", 12, 0, true)
+        );
     }
 
     #[test]

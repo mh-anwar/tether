@@ -56,6 +56,22 @@ pub struct Input {
     pub shift: bool,
     pub super_key: bool,
     pub send_ack: bool,
+    /// `dx`/`dy` are fractions of the screen width, not pixels (`kdeconnect.presenter`).
+    #[serde(skip)]
+    pub screen_fraction: bool,
+}
+
+impl Input {
+    /// Pointer movement in pixels on a screen `width` pixels wide. kdeconnect-kde
+    /// plugins/presenter/presenterplugin.cpp adds dx to x as a fraction of the width and
+    /// dy * (width / height) to y as a fraction of the height: both scale by the width.
+    pub fn motion(&self, width: f64) -> (f64, f64) {
+        if self.screen_fraction {
+            (self.dx * width, self.dy * width)
+        } else {
+            (self.dx, self.dy)
+        }
+    }
 }
 pub fn parse(p: &Packet) -> Option<Input> {
     if p.kind != REQUEST {

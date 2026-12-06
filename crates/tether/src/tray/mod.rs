@@ -125,6 +125,62 @@ pub(crate) struct TrayState {
     pub paused: bool,
     /// ... or summed up now and then (quiet mode).
     pub quiet: bool,
+    /// A Bluetooth call through this computer: the ringing one first, else the one being talked on.
+    pub call: Option<TrayCall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TrayCall {
+    pub id: String,
+    pub who: String,
+    pub ringing: bool,
+    pub can_mute: bool,
+    pub muted: bool,
+}
+
+/// A name from the phone (or any device on the network) made fit for a menu row or tooltip line:
+/// no control or bidi-override characters (a newline split the tooltip, an override could
+/// reverse the text around it), runs of spaces collapsed, and long names cut short.
+pub(crate) fn label(name: &str, fallback: &str) -> String {
+    const MAX: usize = 40;
+    let bidi = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|&c| !bidi(c))
+        .collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return fallback.into();
+    }
+    if clean.chars().count() <= MAX {
+        return clean;
+    }
+    let cut: String = clean.chars().take(MAX - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+fn tray_call() -> Option<TrayCall> {
+    let st = crate::calls::current()?;
+    let c = st
+        .calls
+        .iter()
+        .find(|c| crate::calls::is_ringing(c))
+        .or_else(|| st.calls.iter().find(|c| c.state == "active"))
+        .or_else(|| st.calls.first())?;
+    Some(TrayCall {
+        id: c.id.clone(),
+        who: label(
+            c.name
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(&c.number),
+            "Unknown caller",
+        ),
+        ringing: crate::calls::is_ringing(c),
+        can_mute: st.can_mute,
+        muted: st.muted,
+    })
 }
 
 impl TrayState {
@@ -145,7 +201,7 @@ fn snapshot(service: &Service) -> TrayState {
                 .map(|b| (b.charge, b.charging));
             Phone {
                 id: d.id,
-                name: d.name,
+                name: label(&d.name, "Phone"),
                 connected: d.connected,
                 battery,
             }
@@ -157,6 +213,7 @@ fn snapshot(service: &Service) -> TrayState {
         mirroring: crate::notify::ENABLED.load(Ordering::Relaxed),
         paused: crate::notify::PAUSED.load(Ordering::Relaxed),
         quiet: crate::notify::quiet(),
+        call: tray_call(),
     }
 }
 
@@ -234,6 +291,12 @@ pub fn start(service: Service) {
     }
 }
 
+fn report(done: anyhow::Result<()>) {
+    if let Err(e) = done {
+        info!("tray: call action failed: {e}");
+    }
+}
+
 async fn run(service: &Service, action: Action) {
     match action {
         Action::Open => {
@@ -268,6 +331,9 @@ async fn run(service: &Service, action: Action) {
             );
             refresh();
         }
+        Action::Answer(id) => report(crate::calls::answer(Some(&id)).await),
+        Action::HangUp(id) => report(crate::calls::hangup(Some(&id)).await),
+        Action::ToggleMute(on) => report(crate::calls::mute(on).await),
         Action::Quit => {
             info!("tray: quitting");
             crate::api::quit_all();
@@ -297,7 +363,7 @@ pub(crate) async fn open_window() -> bool {
     }
     // An AppImage opens its window when run without arguments; otherwise the window program
     // sits next to this one.
-    let program = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| {
+    let program = crate::update::own_appimage().or_else(|| {
         let sibling = std::env::current_exe().ok()?.with_file_name("tether-app");
         sibling.is_file().then_some(sibling)
     });
@@ -333,11 +399,20 @@ pub(crate) fn tooltip(state: &TrayState) -> Vec<String> {
             (true, Some((charge, true))) => format!("{}: {charge}% battery, charging", p.name),
             (true, Some((charge, false))) => format!("{}: {charge}% battery", p.name),
             (true, None) => format!("{}: connected", p.name),
-            (false, _) => format!("{}: not connected", p.name),
+            (false, _) => format!("{}: out of reach", p.name),
         })
         .collect();
     if lines.is_empty() {
         lines.push("No phone paired yet".into());
+    }
+    // A call matters more than anything else here, so it goes first.
+    if let Some(c) = &state.call {
+        let line = match (c.ringing, c.muted) {
+            (true, _) => format!("{} is calling", c.who),
+            (false, true) => format!("On a call with {}, microphone off", c.who),
+            (false, false) => format!("On a call with {}", c.who),
+        };
+        lines.insert(0, line);
     }
     match state.unread {
         0 => {}
@@ -516,7 +591,9 @@ fn launcher_ids() -> Vec<String> {
     if let Ok(id) = std::env::var("FLATPAK_ID") {
         ids.push(format!("{id}.desktop"));
     }
-    let appimage = std::env::var("APPIMAGE").unwrap_or_default();
+    let appimage = crate::update::own_appimage()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     for dir in data_dirs() {
         let Ok(list) = std::fs::read_dir(dir.join("applications")) else {
             continue;
@@ -558,6 +635,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn labels_are_one_short_plain_line() {
+        assert_eq!(label("Galaxy S24", "Phone"), "Galaxy S24");
+        assert_eq!(label("  Leo\nPark\t ", "Phone"), "Leo Park");
+        assert_eq!(label("\u{202e}evil\u{202c}", "Phone"), "evil");
+        assert_eq!(label(" \n ", "Unknown caller"), "Unknown caller");
+        let long = label(&"x".repeat(100), "Phone");
+        assert_eq!(long.chars().count(), 40);
+        assert!(long.ends_with('\u{2026}'));
+        assert_eq!(label(&"é".repeat(41), "Phone").chars().count(), 40);
+    }
+
+    #[test]
     fn badge_appears_only_with_unread() {
         let plain = icon(24, 0);
         let one = icon(24, 3);
@@ -589,6 +678,7 @@ mod tests {
             mirroring: true,
             paused: false,
             quiet: false,
+            call: None,
         };
         assert_eq!(
             tooltip(&s),
@@ -601,7 +691,7 @@ mod tests {
             tooltip(&s),
             [
                 "Galaxy: connected",
-                "Pixel: not connected",
+                "Pixel: out of reach",
                 "1 unread conversation",
                 "Notification pop-ups paused"
             ]
@@ -614,6 +704,24 @@ mod tests {
         );
         let empty = TrayState::default();
         assert_eq!(tooltip(&empty), ["No phone paired yet"]);
+        let mut call = TrayCall {
+            id: "/c1".into(),
+            who: "Alice".into(),
+            ringing: true,
+            can_mute: true,
+            muted: false,
+        };
+        let on_call = |c: &TrayCall| TrayState {
+            call: Some(c.clone()),
+            ..TrayState::default()
+        };
+        assert_eq!(tooltip(&on_call(&call))[0], "Alice is calling");
+        call.ringing = false;
+        call.muted = true;
+        assert_eq!(
+            tooltip(&on_call(&call))[0],
+            "On a call with Alice, microphone off"
+        );
     }
 
     #[test]

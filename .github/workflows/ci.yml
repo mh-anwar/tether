@@ -25,9 +25,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
   window:
-    # WebKit's compositing/driver behavior varies on hosted runners; keep diagnostics available
-    # without blocking protocol changes until this job has a reliable track record.
-    continue-on-error: true
+    # Required since 2026-12-05: 36 of 40 runs passed over three weeks, the one failure fixed the same day.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:

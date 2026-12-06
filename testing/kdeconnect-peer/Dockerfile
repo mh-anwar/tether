@@ -5,7 +5,8 @@ FROM debian:testing-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      kdeconnect dbus libglib2.0-bin ca-certificates procps iproute2 \
+      kdeconnect dbus dbus-bin libglib2.0-bin ca-certificates procps iproute2 \
+      python3-dbus python3-gi \
  && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user; its config (identity key + certificate, paired devices) lives in a volume.
@@ -20,5 +21,7 @@ ENV QT_QPA_PLATFORM=offscreen \
 
 COPY session.conf /etc/tether-peer/session.conf
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+# Stand-ins and the Tether container's entry point for interop.sh (see README "Automated interop run").
+COPY --chmod=0755 helpers/ /usr/local/lib/tether-peer/
 EXPOSE 1716/udp 1716/tcp
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

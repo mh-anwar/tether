@@ -7,7 +7,8 @@ function reportError(msg) {
   if (!el) return;
   const t = document.createElement('div');
   t.className = 'toast error';
-  t.textContent = `Something went wrong: ${msg}`;
+  t.setAttribute('role', 'alert');
+  t.textContent = `Tether ran into a problem: ${msg}`;
   el.append(t);
   setTimeout(() => t.remove(), 8000);
 }
@@ -127,6 +128,8 @@ function flushRender() {
 }
 
 // ---------- formatting ----------
+// Where a person finds the phone's IP address; the same words wherever Tether asks for it.
+const PHONE_ADDRESS_HINT = "It is in the phone's Wi-Fi settings, under the network's details.";
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
 // Names by full number and by the last 9 digits, rebuilt when the contact list is replaced. Looking
@@ -194,6 +197,14 @@ function dayLabel(ms) {
   if (now - d < 6 * 864e5) return d.toLocaleDateString([], { weekday: 'long' });
   return d.toLocaleDateString([], { month: 'long', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
+/** "Last seen just now", "Last seen 5 min ago", "Last seen yesterday": reads as a sentence. */
+function lastSeen(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'Last seen just now';
+  if (s < 86400) return `Last seen ${ago(ms)} ago`;
+  const when = shortTime(ms);
+  return `Last seen ${when === 'Yesterday' ? 'yesterday' : /^\d/.test(when) ? `at ${when}` : when}`;
+}
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return 'now';
@@ -226,7 +237,8 @@ function mergeMessages(list) {
     state.threads.get(m.thread_id).set(m._id, m);
     if (m.type === 2) {
       // The phone confirmed a text we sent: drop the matching "Sending" bubble.
-      const i = state.pending.findIndex((p) => p.body === m.body && (p.thread === m.thread_id || sameAddrs(p.addresses, m.addresses)));
+      const i = state.pending.findIndex((p) => p.body === m.body && (p.thread === m.thread_id || sameAddrs(p.addresses, m.addresses))
+        && !p.files?.length === !m.attachments?.length);
       if (i >= 0) state.pending.splice(i, 1);
     }
   }
@@ -315,7 +327,7 @@ function render() {
     app.className = 'app single';
     swap(app, () => h('div', { class: 'boot' },
       state.bootFailed ? icon('alert', 'lg') : h('div', { class: 'spinner', 'aria-hidden': 'true' }),
-      h('p', { text: state.bootFailed ? "Tether's background service isn't running." : 'Starting Tether' }),
+      h('p', { text: state.bootFailed ? "Tether's background service isn't running." : state.daemonLost ? "Reconnecting to Tether's background service" : 'Starting Tether' }),
       state.bootFailed && h('p', { class: 'hint', text: 'Tether keeps trying to start it. If this stays, close Tether and open it again.' })));
     return;
   }
@@ -423,6 +435,11 @@ function phoneFacts(d) {
   return [b && `Battery ${b.charge}%${b.charging ? ', charging' : ''}${lowBattery() ? ', low' : ''}`, signal && `${signal.network_type} signal`].filter(Boolean).join(' · ');
 }
 
+function navButton(view, label, glyph, count = '') {
+  return h('button', { 'aria-current': state.view === view ? 'page' : null, 'aria-label': count ? `${label}, ${count}` : label, title: label, onclick: () => showView(view) },
+    icon(glyph), h('span', { class: 'label', text: label }), count ? h('span', { class: 'count label', text: count.split(' ')[0] }) : null);
+}
+
 function renderRail() {
   const d = device();
   const rail = $('.rail');
@@ -430,13 +447,13 @@ function renderRail() {
   const notes = Object.keys(state.notifications).length;
   swap(rail, () => [
     h('div', { class: 'phone-card' },
-      h('div', { class: 'name' }, icon('phone'), h('span', { text: d ? d.name : 'Phone' })),
+      h('div', { class: 'name' }, icon('phone'), h('span', { dir: 'auto', text: d ? d.name : 'Phone' })),
       d && d.connected ? h('div', { class: 'stats' },
         state.battery && h('span', { title: 'Battery', class: lowBattery() ? 'low' : '' }, batteryIcon(state.battery.charge, state.battery.charging), `${state.battery.charge}%${state.battery.charging ? ' · Charging' : ''}${lowBattery() ? ' · Low battery' : ''}`),
         ...Object.values(state.signal).slice(0, 1).map((s) => h('span', { title: 'Signal' }, signalIcon(s.strength), s.network_type))) : null,
       h('div', { class: 'conn' },
         h('span', { class: `dot ${d && d.connected ? 'on' : 'wait'}` }),
-        d && d.connected ? `Connected${d.address ? ' over network' : ''}` : (d?.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Out of reach. Reconnecting')),
+        d && d.connected ? `Connected${d.address ? ' over network' : ''}` : (d?.last_seen ? `${lastSeen(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting')),
       h('div', { class: 'card-actions' },
         h('button', { class: 'btn', disabled: !(d && d.connected), onclick: ringPhone, title: 'Ring the phone at full volume' }, icon('ring', 'sm'), 'Ring'),
         h('button', { class: 'btn', disabled: !(d && d.connected), onclick: () => quick('ping', 'Ping sent'), title: 'Send a ping' }, icon('bolt', 'sm'), 'Ping'))),
@@ -454,16 +471,19 @@ function renderRail() {
       h('b', { text: 'Your phone is finding this computer' }),
       h('button', { class: 'btn primary small', onclick: () => api('computer_ring_stop').catch((e) => toast(String(e), 'error')) }, 'Stop')) : null,
     mediaCard(),
-    h('nav', { class: 'nav' },
-      h('button', { 'aria-current': state.view === 'messages' ? 'page' : null, onclick: () => showView('messages') }, icon('message'), h('span', { class: 'label', text: 'Messages' }),
-        unread ? h('span', { class: 'count label', text: String(unread), 'aria-label': `${unread} unread` }) : null),
-      h('button', { 'aria-current': state.view === 'apps' ? 'page' : null, onclick: () => showView('apps') }, icon('apps'), h('span', { class: 'label', text: 'Apps' })),
-      h('button', { 'aria-current': state.view === 'photos' ? 'page' : null, onclick: () => showView('photos') }, icon('image'), h('span', { class: 'label', text: 'Photos' })),
-      ...[['files', 'Files', 'folder'], ['contacts', 'Contacts', 'user'], ['keyboard', 'Keyboard', 'keyboard'], ['devices', 'Devices', 'phone']].map(([view, label, glyph]) =>
-        h('button', { title: label, 'aria-label': label, 'aria-current': state.view === view ? 'page' : null, onclick: () => showView(view) }, icon(glyph), h('span', { class: 'label', text: label }))),
-      h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
+    // Every button has its name as a label too: narrow windows hide the words and show only icons.
+    h('nav', { class: 'nav', 'aria-label': 'Pages' },
+      navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
+      navButton('apps', 'Apps', 'apps'),
+      navButton('photos', 'Photos', 'image'),
+      navButton('files', 'Files', 'folder'),
+      navButton('contacts', 'Contacts', 'user'),
+      navButton('keyboard', 'Keyboard', 'keyboard'),
+      navButton('devices', 'Devices', 'phone'),
+      h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), 'aria-label': notes ? `Notifications, ${notes}` : 'Notifications',
+        title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
         notes ? h('span', { class: 'count label', text: String(notes) }) : null),
-      h('button', { 'aria-current': state.view === 'settings' ? 'page' : null, onclick: () => showView('settings') }, icon('settings'), h('span', { class: 'label', text: 'Settings' }))),
+      navButton('settings', 'Settings', 'settings')),
     h('div', { class: 'spacer' }),
     updateCard(),
     h('div', { class: 'hint' }, icon('upload', 'sm'), 'Drop files anywhere to send'),
@@ -538,10 +558,22 @@ function renderList() {
       const d = device();
       // Texts take a few seconds to arrive after connecting, so the setup steps sit under the spinner.
       const missing = d?.readiness?.some((f) => f.id === 'texts' && !f.ready);
+      const waiting = d && d.connected && !missing;
+      if (!waiting) { clearTimeout(textsWait.timer); textsWait.since = 0; }
+      else if (!textsWait.since) { textsWait.since = Date.now(); textsWait.timer = setTimeout(renderList, TEXTS_SLOW_MS); }
+      // A spinner that never ends says nothing; after a while, say nothing came and offer to ask again.
+      const slow = waiting && Date.now() - textsWait.since >= TEXTS_SLOW_MS;
       return h('div', { class: 'empty' },
-        d && d.connected && !missing ? h('div', { class: 'spinner' }) : icon('message'),
-        h('p', { text: d && d.connected ? (missing ? 'Texts are not available on this phone.' : 'Loading conversations') : 'Conversations appear when your phone is in reach.' }), readinessHint('texts'));
+        waiting && !slow ? h('div', { class: 'spinner' }) : icon('message'),
+        h('p', { text: !(d && d.connected) ? 'Conversations appear when your phone is in reach.' : missing ? 'Texts are not available on this phone.'
+          : slow ? 'No texts have come from your phone yet.' : 'Loading conversations' }),
+        readinessHint('texts'),
+        slow ? h('button', { class: 'btn', 'data-key': 'texts-retry', onclick: () => {
+          textsWait.since = 0; renderList();
+          api('request_threads', { device: state.deviceId }).catch((e) => toast(String(e), 'error'));
+        } }, icon('refresh', 'sm'), 'Ask again') : null);
     }
+    clearTimeout(textsWait.timer); textsWait.since = 0;
     if (!items.length) return h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` }));
     // The selected conversation is always drawn, however far down it is.
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
@@ -550,7 +582,7 @@ function renderList() {
     const nodes = shown.map((m) => {
       const title = threadTitle(m.addresses);
       const unread = isUnread(m);
-      const preview = (m.type === 2 ? 'You: ' : '') + (m.body || (m.attachments?.length ? 'Picture' : ''));
+      const preview = (m.type === 2 ? 'You: ' : '') + (m.body || attachmentWord(m.attachments));
       const selected = state.selected === m.thread_id;
       const time = shortTime(m.date);
       // Rows that look the same as last time are reused, so one new text builds one row, not all.
@@ -566,6 +598,8 @@ function renderList() {
 }
 
 let listRows = new Map(); // thread id -> { sig, el }
+const TEXTS_SLOW_MS = 20000;
+const textsWait = { since: 0, timer: 0 }; // when the window started waiting for the first texts
 // Only the rows near what is on screen are drawn; scrolling towards the end draws the next batch.
 // Hundreds of rows made every new text re-lay out the whole list.
 const LIST_STEP = 80;
@@ -582,8 +616,8 @@ function threadRow(m, title, preview, time, unread, selected) {
     'aria-selected': selected ? 'true' : 'false', onclick: () => selectThread(m.thread_id),
   },
   avatar(title, m.addresses.length > 1),
-  h('div', { style: 'min-width:0' }, h('div', { class: 'who', text: title }), h('div', { class: 'preview', text: preview })),
-  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot', 'aria-label': 'Unread' }) : null));
+  h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', dir: 'auto', text: preview })),
+  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot' }, h('span', { class: 'sr-only', text: 'Unread' })) : null));
 }
 
 function listKeys(e) {
@@ -601,7 +635,10 @@ function selectThread(id) {
   if (msgs.length) state.seen[id] = msgs[msgs.length - 1].date;
   saveSeen();
   state.loadingThread = id;
-  api('request_thread', { device: state.deviceId, thread_id: id, count: 60 }).catch(() => {});
+  api('request_thread', { device: state.deviceId, thread_id: id, count: 60 }).catch((e) => {
+    // Out of reach is already on screen as a banner; anything else is worth saying.
+    if (device()?.connected) toast(String(e), 'error');
+  });
   setTimeout(() => { if (state.loadingThread === id) { state.loadingThread = null; renderThreadPane(false); } }, 5000);
   renderList();
   renderRail();
@@ -613,8 +650,16 @@ function renderThreadPane(rebuild) {
   if (!pane) return;
   const id = state.selected;
   if (rebuild || pane.dataset.thread !== String(id)) {
+    // The phone dropping out or coming back rebuilds the pane (the composer turns off and on);
+    // what was being typed into this conversation stays.
+    const old = pane.dataset.thread === String(id) ? $('.composer textarea', pane) : null;
+    const draft = old?.value || '', hadFocus = old && document.activeElement === old;
     pane.dataset.thread = String(id);
-    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', 'aria-live': 'polite' }), id !== null ? buildComposer() : '');
+    const composer = id !== null ? buildComposer() : '';
+    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off' }), composer);
+    const ta = composer && $('textarea', composer);
+    if (ta && draft) { ta.value = draft; ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
+    if (ta && hadFocus && !ta.disabled) ta.focus();
   }
   renderBanners();
   const head = $('.thread-head', pane);
@@ -633,7 +678,7 @@ function renderThreadPane(rebuild) {
   const title = threadTitle(addrs);
   swap(head, () => [
     avatar(title, addrs.length > 1),
-    h('div', { class: 'title' }, h('b', { text: title }), subtitle(title, addrs)),
+    h('div', { class: 'title' }, h('b', { dir: 'auto', text: title }), subtitle(title, addrs)),
     h('div', { class: 'actions' },
       addrs.length === 1 ? callButton(addrs[0].address, title) : null,
       h('button', { class: 'btn ghost icon-only feed-toggle', title: 'Notifications', 'aria-label': 'Notifications', onclick: toggleFeed }, icon('bell'))),
@@ -662,9 +707,10 @@ function messageNodes(id, msgs) {
     const next = all[i + 1];
     const last = !next || next.type !== m.type || next.date - m.date > 10 * 60e3;
     const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${m._pending ? m.state : ''}` });
-    if (group && !out && first) row.append(h('div', { class: 'sender', text: nameFor(m.addresses?.[0]?.address) }));
-    if (m.body || !m.attachments?.length) row.append(h('div', { class: 'bubble', text: m.body || '' }));
+    if (group && !out && first) row.append(h('div', { class: 'sender', dir: 'auto', text: nameFor(m.addresses?.[0]?.address) }));
+    if (m.body || !(m.attachments?.length || m.files?.length)) row.append(h('div', { class: 'bubble', dir: 'auto', text: m.body || '' }));
     if (m.attachments?.length) row.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentThumb)));
+    if (m.files?.length) row.append(h('div', { class: 'attachments' }, m.files.map(sendingThumb)));
     const chips = [];
     const code = !out && findCode(m.body);
     if (code) chips.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
@@ -686,14 +732,82 @@ function messageNodes(id, msgs) {
   return nodes;
 }
 
+// Files chosen for the message being written, for one conversation at a time.
+const draft = { key: '', files: [] };
+const MAX_FILES = 10; // tether_core::plugins::mms::MAX_FILES
+function draftFiles() {
+  const key = `${state.deviceId}:${state.selected}`;
+  if (draft.key !== key) Object.assign(draft, { key, files: [] });
+  return draft.files;
+}
+
+async function attachFiles(paths) {
+  const list = draftFiles();
+  for (const path of paths) {
+    if (list.some((f) => f.path === path)) continue;
+    if (list.length >= MAX_FILES) { toast(`A picture message can carry up to ${MAX_FILES} files`, 'error'); break; }
+    const f = { path, name: path.split('/').pop(), state: 'checking' };
+    list.push(f);
+    renderDraftFiles();
+    try {
+      // The service reads the file, shrinks a big photo and says why one can't go.
+      Object.assign(f, await api('sms_attachment_check', { device: state.deviceId, path }), { state: 'ready' });
+    } catch (e) {
+      list.splice(list.indexOf(f), 1);
+      toast(String(e), 'error');
+    }
+    renderDraftFiles();
+  }
+}
+
+async function pickAttachments() {
+  let paths;
+  try { paths = await T.core.invoke('choose_files', { title: 'Add to the message' }); } catch (e) { return toast(`The file picker didn't open: ${e}`, 'error'); }
+  await attachFiles(paths || []);
+  $('.composer textarea')?.focus();
+}
+
+const thumbSrc = (f) => (f.thumbnail && /^[A-Za-z0-9+/=]+$/.test(f.thumbnail) ? `data:image/jpeg;base64,${f.thumbnail}` : null);
+
+function renderDraftFiles() {
+  const row = $('.composer-files');
+  if (!row) return;
+  const list = draftFiles();
+  row.hidden = !list.length;
+  swap(row, () => list.map((f) => {
+    const src = thumbSrc(f);
+    const remove = () => {
+      const i = list.indexOf(f);
+      if (i >= 0) list.splice(i, 1);
+      renderDraftFiles();
+      $('.composer textarea')?.focus();
+    };
+    return h('div', { class: 'file-chip', 'data-state': f.state },
+      f.state === 'checking' ? h('div', { class: 'spinner', role: 'status', 'aria-label': `Getting ${f.name} ready` })
+        : src ? h('img', { src, alt: '' }) : icon('image'),
+      h('div', { class: 'meta' }, h('span', { class: 'name', title: f.name, text: f.name }),
+        h('span', { text: f.state === 'checking' ? 'Getting it ready' : `${f.size_text}${f.shrunk ? ', made smaller to fit' : ''}` })),
+      h('button', { class: 'btn ghost icon-only', 'aria-label': `Remove ${f.name}`, title: 'Remove', onclick: remove }, icon('x', 'sm')));
+  }));
+}
+
+/** A picture in a message that is still on its way: the preview made when it was attached. */
+function sendingThumb(f) {
+  const src = thumbSrc(f);
+  return h('div', { class: 'attach', title: f.name }, src ? h('img', { src, alt: f.name }) : icon('image'));
+}
+
 function buildComposer() {
   const d = device();
   const ta = h('textarea', { rows: 1, 'data-key': 'composer', placeholder: d && d.connected ? 'Text message' : 'Your phone is out of reach', 'aria-label': 'Message',
     disabled: !(d && d.connected),
     oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(ta); } } });
+  setTimeout(renderDraftFiles, 0);
   return h('div', { class: 'composer' },
+    h('div', { class: 'composer-files', hidden: true, 'aria-label': 'Attached files', role: 'group' }),
     h('div', { class: 'composer-box' }, ta,
+      h('button', { class: 'btn ghost icon-only', 'aria-label': 'Add a picture', title: 'Add a picture', 'data-key': 'attach', disabled: !(d && d.connected), onclick: pickAttachments }, icon('paperclip')),
       laterButton(ta, d),
       h('button', { class: 'btn primary icon-only', 'aria-label': 'Send', title: 'Send (Enter)', onclick: () => send(ta), disabled: !(d && d.connected) }, icon('send'))),
     h('div', { class: 'note' }, h('span', { text: 'Sent as a text from your phone' }), h('span', { text: 'Shift+Enter for a new line' })));
@@ -701,7 +815,10 @@ function buildComposer() {
 
 async function send(ta) {
   const body = ta.value.trim();
-  if (!body) return;
+  const attached = draftFiles();
+  if (attached.some((f) => f.state === 'checking')) return toast('Wait until the attached files are ready', 'error');
+  const files = attached.slice();
+  if (!body && !files.length) return;
   let addresses, thread = state.selected;
   if (thread === 'new') {
     addresses = state.newTo;
@@ -712,19 +829,22 @@ async function send(ta) {
   }
   ta.value = '';
   ta.style.height = 'auto';
-  const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending' };
+  attached.length = 0;
+  renderDraftFiles();
+  const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending', files };
   state.pending.push(p);
   if (thread !== null) renderThreadPane(false);
   else toast('Sending', 'progress', 4000);
   try {
-    await api('sms_send', { device: state.deviceId, addresses, body });
+    await api('sms_send', { device: state.deviceId, addresses, body, ...(files.length ? { attachments: files.map((f) => f.path) } : {}) });
   } catch (e) {
     p.state = 'failed';
     renderThreadPane(false);
     return toast(String(e), 'error');
   }
-  // No echo within 45 s: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
-  setTimeout(() => { if (state.pending.includes(p)) { p.state = 'unconfirmed'; renderThreadPane(false); } }, 45000);
+  // No echo in time: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
+  // A picture message goes out over mobile data and takes longer than a text.
+  setTimeout(() => { if (state.pending.includes(p)) { p.state = 'unconfirmed'; renderThreadPane(false); } }, files.length ? 120000 : 45000);
 }
 
 function retry(m) {
@@ -732,7 +852,10 @@ function retry(m) {
   const i = state.pending.findIndex((p) => p.key === m.key);
   if (i >= 0) state.pending.splice(i, 1);
   const ta = $('.composer textarea');
-  if (ta) { ta.value = m.body; send(ta); }
+  if (!ta) return;
+  draftFiles().splice(0, Infinity, ...(m.files || []));
+  ta.value = m.body;
+  send(ta);
 }
 
 // ---------- new message ----------
@@ -762,10 +885,10 @@ function renderNew(head, box) {
           if (matches[0] && q) addRecipient(matches[0].number);
           else if (digits(v).length >= 3) addRecipient(v);
         } })),
-    state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove' }, nameFor(n), icon('x', 'sm')))) : null,
+    state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove', 'aria-label': `Remove ${nameFor(n)}` }, h('span', { dir: 'auto', text: nameFor(n) }), icon('x', 'sm')))) : null,
     !state.contacts.length ? h('p', { class: 'hint', text: 'Contacts load from your phone once it is connected. You can type a number meanwhile.' }) : null,
     ...matches.map((c) => h('button', { class: 'thread-item', onclick: () => addRecipient(c.number) },
-      avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
+      avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', dir: 'auto', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
   ));
 }
 
@@ -809,7 +932,7 @@ function mediaCard() {
     h('div', { class: 'media-top' },
       p.art_path ? h('img', { class: 'art', src: T.core.convertFileSrc(p.art_path), alt: '' })
         : h('div', { class: 'art placeholder' }, icon('music')),
-      h('div', { class: 'meta', title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}` }, h('b', { text: p.title }), h('span', { text: by }))),
+      h('div', { class: 'meta', title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}` }, h('b', { dir: 'auto', text: p.title }), h('span', { dir: 'auto', text: by }))),
     p.length_ms > 0 ? h('div', { class: 'progress' },
       h('input', {
         type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos),
@@ -837,6 +960,15 @@ setInterval(() => {
 }, 1000);
 
 // ---------- picture messages ----------
+/** What a text with only attachments says in the conversation list. */
+function attachmentWord(list) {
+  if (!list?.length) return '';
+  const kinds = new Set(list.map((a) => ((a.mime_type || '').split('/')[0])));
+  const word = kinds.size === 1 && kinds.has('image') ? 'Picture' : kinds.size === 1 && kinds.has('video') ? 'Video' : 'Attachment';
+  return list.length === 1 ? word : `${list.length} ${word === 'Picture' ? 'pictures' : word === 'Video' ? 'videos' : 'attachments'}`;
+}
+/** "Saved to Downloads/x.jpg": the folder and name, not the whole path. */
+const savedTo = (path) => `Saved to ${String(path).split('/').slice(-2).join('/')}`;
 const waitingAttachments = new Map(); // unique_identifier -> resolve(path)
 
 function isVisual(a) { return /^(image|video)\//.test(a.mime_type || ''); }
@@ -864,16 +996,12 @@ async function fetchAttachment(a) {
 
 // A picture in a dialog: `buttons` go in its bar, `load` resolves to the element to show.
 function openViewer(label, buttons, load, retry, waiting = 'Getting it from your phone') {
-  const root = $('#palette-root');
-  const back = document.activeElement;
-  const close = () => { root.replaceChildren(); back?.focus?.(); };
+  const close = () => closeModal();
   const body = h('div', { class: 'viewer-body', 'aria-live': 'polite' }, h('div', { class: 'spinner' }), h('p', { text: waiting }));
   const closeBtn = h('button', { class: 'btn ghost icon-only', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, icon('x'));
   for (const b of buttons) b.disabled = true;
-  root.replaceChildren(h('div', { class: 'palette-backdrop viewer-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); },
-    onkeydown: (e) => { if (e.key === 'Escape') close(); } },
-  h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
-    h('div', { class: 'viewer-bar' }, buttons, closeBtn), body)));
+  openModal(h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+    h('div', { class: 'viewer-bar' }, buttons, closeBtn), body), 'viewer-backdrop');
   closeBtn.focus();
   load().then((el) => {
     body.replaceChildren(el);
@@ -911,9 +1039,10 @@ function takePhoto() {
 
 function openAttachment(a) {
   const save = h('button', { class: 'btn', onclick: async () => {
-    try { const r = await api('sms_attachment_save', { device: state.deviceId, unique_identifier: a.unique_identifier }); toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`); } catch (e) { toast(String(e), 'error'); }
+    try { const r = await api('sms_attachment_save', { device: state.deviceId, unique_identifier: a.unique_identifier }); toast(savedTo(r.path)); } catch (e) { toast(String(e), 'error'); }
   } }, icon('download', 'sm'), 'Save to Downloads');
-  openViewer('Picture message', [save], async () => {
+  const kind = (a.mime_type || '').startsWith('video/') ? 'Video' : (a.mime_type || '').startsWith('image/') ? 'Picture' : 'Attachment';
+  openViewer(`${kind} from the conversation`, [save], async () => {
     const src = T.core.convertFileSrc(await fetchAttachment(a));
     const kind = a.mime_type || '';
     return kind.startsWith('video/') ? h('video', { src, controls: true, autoplay: true })
@@ -1015,6 +1144,28 @@ const group = (title, sub, ...rows) => h('section', { class: 'settings-group' },
   title ? h('h2', { text: title }) : null, sub ? h('p', { class: 'sub', text: sub }) : null,
   h('div', { class: 'settings-card' }, ...rows));
 
+/** Settings, Calls: whether calls go through this computer, and the way to set them up if not. */
+function callsReadiness() {
+  const st = calls.status;
+  if (!st && calls.loadError) {
+    return group('Calls through this computer', '', h('div', { class: 'setting' }, h('b', { text: "Couldn't check Bluetooth" }), h('small', { text: calls.loadError }),
+      h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'calls-retry', onclick: () => { loadCalls(); renderSettings(); } }, icon('refresh', 'sm'), 'Try again'))));
+  }
+  if (!st) return group('Calls through this computer', '', h('div', { class: 'setting' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('small', { text: 'Checking Bluetooth' })));
+  if (st.blocker) {
+    const info = callSetup[st.blocker] || callSetup.service;
+    return group('Calls through this computer', 'Answer and make phone calls here, with this computer\'s speakers and microphone.',
+      h('div', { class: 'setting' }, h('b', { text: 'Not set up yet' }), h('small', { text: info.why }),
+        h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'calls-setup', onclick: () => callSetupDialog() }, 'Show the steps'))));
+  }
+  return group('Calls through this computer', '',
+    h('div', { class: 'setting' }, h('b', { text: 'Ready' }),
+      h('small', { text: `Calls to ${st.phone || 'your phone'} ring here too, over Bluetooth. Answer them in this window, on the pop-up or from the tray.` }),
+      h('small', { text: st.can_mute ? 'Mute turns off this computer\'s microphone during a call.'
+        : 'Mute isn\'t available: it needs PipeWire\'s wpctl or pactl, which this computer doesn\'t have.' }),
+      h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'calls-dial', onclick: dialDialog }, icon('call', 'sm'), 'Call a number'))));
+}
+
 async function quitTether() {
   try { await api('quit'); } catch (e) { toast(e.message || String(e), 'error'); }
 }
@@ -1031,11 +1182,12 @@ function settingsPanel(s, d, flatpak) {
         settingSwitch('send_notifications', "Send this computer's notifications to the phone", 'Off until you turn it on. Tether notifications are excluded.'),
         settingText('notification_blocklist', 'Apps that stay on this computer', 'Notifications from these apps are not sent to the phone.', 'Save', true))];
     case 'calls': return [
+      callsReadiness(),
       group('During phone calls', 'What happens to music and videos playing on this computer.',
-        h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Desktop players' }), h('small', { text: 'Players you were listening to.' })),
+        h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Players on this computer' }), h('small', { text: 'Music and videos you were playing.' })),
           h('select', { id: 'pause-media', 'aria-label': 'Pause media during calls', onchange: (e) => saveSettings({ pause_media: e.target.value }) },
             [['ringing', 'Pause when the phone rings'], ['talking', 'Pause when the call is answered'], ['off', 'Keep playing']].map(([value, label]) => h('option', { value, selected: s.pause_media === value }, label)))),
-        settingSwitch('mute_media', 'Mute instead of pausing', 'Restores each playing player’s volume when the call ends.'))];
+        settingSwitch('mute_media', 'Mute instead of pausing', "Restores each player's volume when the call ends."))];
     case 'access': return [
       group('What your phone can do on this computer', 'Each one also needs its switch on in KDE Connect on the phone.',
         settingSwitch('allow_commands', 'Run commands'),
@@ -1048,7 +1200,7 @@ function settingsPanel(s, d, flatpak) {
       group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
       group('Files', '', settingText('downloads_dir', 'Save files from the phone in', flatpak ? 'The whole path of a folder inside Downloads.' : 'The whole path of a folder.'))];
     case 'connection': return [
-      group('Finding your phone', "Tether finds your phone by itself on the same Wi-Fi. On a network where it can't (a VPN, some office or guest Wi-Fi), add the phone's address. It is in the phone's Wi-Fi settings, under the network's details.",
+      group('Finding your phone', `Tether finds your phone by itself on the same Wi-Fi. On a network where it can't (a VPN, some office or guest Wi-Fi), add the phone's address. ${PHONE_ADDRESS_HINT}`,
         settingSwitch('mdns', 'Find phones with mDNS', 'Helps find phones on networks that block broadcast discovery.'),
         s.addresses.length ? h('ul', { class: 'addr-list' }, s.addresses.map((a) => h('li', {}, h('span', { text: a }),
           h('button', { class: 'btn ghost icon-only', 'aria-label': `Remove ${a}`, title: 'Remove', onclick: () => saveSettings({ addresses: s.addresses.filter((x) => x !== a) }, 'Removed') }, icon('trash', 'sm'))))) : null,
@@ -1076,7 +1228,7 @@ function settingsPanel(s, d, flatpak) {
       group('Window', '',
         h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Column widths' }), h('small', { text: 'Drag the edge of a column to resize it.' })),
           h('button', { class: 'btn', 'data-key': 'reset-widths', onclick: () => { resetWidths(); toast('Column widths reset'); } }, 'Reset')),
-        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: 'Stops texts, notifications and the clipboard until you open Tether again. The tray icon’s menu has this too.' })),
+        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: "Stops texts, notifications and the clipboard until you open Tether again. The tray icon's menu has this too." })),
           h('button', { class: 'btn', 'data-key': 'quit-tether', onclick: quitTether }, 'Quit')))];
   }
 }
@@ -1198,18 +1350,30 @@ function renderPhotos() {
         h('div', { class: 'row' },
           canTakePhoto(d) ? h('button', { class: 'btn', 'data-key': 'photos-camera', onclick: takePhoto }, icon('camera', 'sm'), 'Take a photo') : null,
           h('button', { class: 'btn', 'data-key': 'photos-refresh', disabled: photos.status === 'loading', onclick: loadPhotos }, icon('refresh', 'sm'), 'Refresh'))),
-      photos.status === 'ready' ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Kind of picture' },
-        photos.folders.map((f, i) => h('button', { role: 'tab', 'data-key': `photos-tab-${i}`, 'aria-selected': photos.tab === i ? 'true' : 'false',
-          onclick: () => { photos.tab = i; renderPhotos(); pumpThumbs(); } }, f.name, h('span', { class: 'count', text: String(f.items.length) })))) : null);
+      photos.status === 'ready' ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Kind of picture',
+        // Arrow keys move between tabs, as in Settings; Tab goes on to the pictures.
+        onkeydown: (e) => {
+          const n = photos.folders.length;
+          const next = { ArrowRight: photos.tab + 1, ArrowLeft: photos.tab - 1, Home: 0, End: n - 1 }[e.key];
+          if (next === undefined || !n) return;
+          e.preventDefault();
+          pickPhotoTab((next + n) % n);
+          $(`[data-key="photos-tab-${photos.tab}"]`)?.focus();
+        } },
+        photos.folders.map((f, i) => h('button', { role: 'tab', id: `photos-tab-${i}`, 'data-key': `photos-tab-${i}`, 'aria-selected': photos.tab === i ? 'true' : 'false',
+          'aria-controls': 'photos-panel', tabindex: photos.tab === i ? '0' : '-1',
+          onclick: () => pickPhotoTab(i) }, f.name, h('span', { class: 'count', text: String(f.items.length) })))) : null);
     if (device()?.readiness?.some((f) => f.id === 'sftp' && !f.ready)) return [head, h('div', { class: 'empty' }, icon('folder'), readinessHint('sftp'))];
     if (photos.status === 'loading' || photos.status === 'idle') return [head, h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Getting your pictures from the phone' }))];
     if (photos.status === 'error') return [head, h('div', { class: 'empty' }, icon('alert'), h('p', { text: photos.error }), h('p', { text: phoneSetup('sftp') }),
       h('button', { class: 'btn', 'data-key': 'photos-retry', onclick: loadPhotos }, icon('refresh', 'sm'), 'Try again'))];
     const folder = photos.folders[photos.tab];
     if (!folder || !folder.items.length) return [head, h('div', { class: 'empty' }, icon('image'), h('p', { text: 'No pictures here yet.' }))];
-    return [head, h('div', { class: 'photo-grid', role: 'tabpanel', 'aria-label': folder.name }, folder.items.map(photoTile))];
+    return [head, h('div', { class: 'photo-grid', id: 'photos-panel', role: 'tabpanel', 'aria-labelledby': `photos-tab-${photos.tab}` }, folder.items.map(photoTile))];
   });
 }
+
+function pickPhotoTab(i) { photos.tab = i; renderPhotos(); pumpThumbs(); }
 
 function openPhoto(path) {
   const act = (method, done) => async (e) => {
@@ -1218,7 +1382,7 @@ function openPhoto(path) {
     try { done(await api(method, { device: state.deviceId, path })); } catch (err) { toast(String(err), 'error'); } finally { btn.disabled = false; }
   };
   const copyBtn = h('button', { class: 'btn', onclick: act('photo_copy', () => toast('Picture copied')) }, icon('copy', 'sm'), 'Copy');
-  const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`)) }, icon('download', 'sm'), 'Save to Downloads');
+  const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(savedTo(r.path))) }, icon('download', 'sm'), 'Save to Downloads');
   openViewer(photoName(path), [copyBtn, save], async () => {
     const r = await api('photo_get', { device: state.deviceId, path });
     return h('img', { src: T.core.convertFileSrc(r.path), alt: photoName(path) });
@@ -1242,7 +1406,7 @@ function renderBanners() {
     portBanner(),
     d && !d.connected ? h('div', { class: 'banner warn' }, icon('wifi', 'sm'),
       `${d.name} is out of reach. Tether keeps trying; check the phone is on the same Wi-Fi.`,
-      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for your phone', true) }, icon('refresh', 'sm'), 'Look now')) : null,
+      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for your phone', true, 'progress') }, icon('refresh', 'sm'), 'Look now')) : null,
     ...asking.map((x) => h('div', { class: 'banner' }, icon('phone', 'sm'),
       h('span', {}, `${x.name} wants to pair. Code `, h('b', { text: x.verification_key || '' })),
       h('button', { class: 'btn primary', onclick: () => pairAction('accept', x.id) }, 'Accept'),
@@ -1530,7 +1694,7 @@ function appTile(a) {
     h('button', { class: 'app-tile', 'data-key': `app-${a.package}`, title: a.package, disabled: !!apps.opening && !opening, onclick: () => openApp(a) },
       opening ? h('div', { class: 'avatar' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' })) : appIcon(a),
       h('span', { class: 'name', text: opening ? 'Opening' : a.name }),
-      isOpen && !opening ? h('span', { class: 'open-mark', text: 'Open' }) : null),
+      isOpen && !opening ? h('span', { class: 'open-mark', text: 'Open now' }) : null),
     // The Flatpak can't write menu entries the desktop sees (see flatpak.rs).
     state.me?.flatpak ? null : h('button', { class: `pin ${inMenu ? 'on' : ''}`, 'data-key': `pin-${a.package}`,
       title: inMenu ? `Remove ${a.name} from this computer's app menu` : `Add ${a.name} to this computer's app menu`,
@@ -1624,7 +1788,7 @@ function renderFeed() {
         h('div', { class: 'row' }, h('span', { class: 'digits', text: code.code }),
           h('button', { class: 'btn primary', onclick: () => copy(code.code, 'Code copied') }, icon('copy', 'sm'), 'Copy'))) : null,
       receivedPanel(),
-      notes.length ? notes.map(noteCard) : h('div', { class: 'empty' }, icon('bell'), h('p', { text: 'No notifications on your phone.' }))),
+      notes.length ? notes.map(noteCard) : h('div', { class: 'empty' }, icon('bell'), h('p', { text: device()?.connected ? 'No notifications on your phone.' : 'Notifications show here when your phone is in reach.' }))),
   ]);
 }
 
@@ -1661,8 +1825,11 @@ function transferRow(t) {
 function receivedPanel() {
   // Only once something arrived: the notifications column stays about the phone until then.
   if (!state.transfers.length) return null;
-  return h('section', { class: 'received-panel', 'aria-label': 'Received from your phone' },
-    h('h3', { text: 'Received from your phone' }),
+  // Files going to the phone show here too, so the heading says which way they went.
+  const sent = state.transfers.some((t) => t.sending), got = state.transfers.some((t) => !t.sending);
+  const title = sent && got ? 'Files to and from your phone' : sent ? 'Sent to your phone' : 'Received from your phone';
+  return h('section', { class: 'received-panel', 'aria-label': title },
+    h('h3', { text: title }),
     state.transfers.slice(0, 20).map(transferRow));
 }
 function transferProgress(u) {
@@ -1677,16 +1844,15 @@ function transferProgress(u) {
   invalidate('feed');
 }
 function sendTextOrLink() {
-  const root = $('#palette-root');
   const text = h('textarea', { 'aria-label': 'Text or link', rows: 5, required: true });
   const send = h('button', { class: 'btn primary', type: 'submit' }, 'Send');
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) root.replaceChildren(); } },
-    h('form', { class: 'palette', role: 'dialog', 'aria-label': 'Send text or link', onsubmit: async (e) => {
-      e.preventDefault(); const value = text.value.trim(); if (!value) return; send.disabled = true;
-      const isUrl = /^https?:\/\/\S+$/i.test(value);
-      try { await api(isUrl ? 'share_url' : 'share_text', { device: state.deviceId, [isUrl ? 'url' : 'text']: value }); root.replaceChildren(); toast('Sent to your phone'); }
-      catch (e) { toast(String(e), 'error'); send.disabled = false; }
-    } }, h('h2', { text: 'Send text or link' }), text, send, h('button', { class: 'btn ghost', type: 'button', onclick: () => root.replaceChildren() }, 'Cancel'))));
+  openModal(h('form', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Send text or link', onsubmit: async (e) => {
+    e.preventDefault(); const value = text.value.trim(); if (!value) return; send.disabled = true;
+    const isUrl = /^https?:\/\/\S+$/i.test(value);
+    try { await api(isUrl ? 'share_url' : 'share_text', { device: state.deviceId, [isUrl ? 'url' : 'text']: value }); closeModal(); toast('Sent to your phone'); }
+    catch (e) { toast(String(e), 'error'); send.disabled = false; }
+  } }, h('h2', { text: 'Send text or link' }), text,
+  h('div', { class: 'row' }, send, h('button', { class: 'btn ghost', type: 'button', onclick: () => closeModal() }, 'Cancel'))));
   text.focus();
 }
 
@@ -1707,12 +1873,12 @@ function appBadge(n) {
 
 function noteCard(n) {
   const card = h('article', { class: 'note-card', 'aria-label': `${n.app}: ${n.title}` },
-    h('div', { class: 'app-row' }, appBadge(n), h('span', { text: n.app }), h('time', { text: ago(n.time) })),
-    n.title ? h('div', { class: 't', text: n.title }) : null,
-    n.text ? h('div', { class: 'b', text: n.text }) : null);
-  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': 'Dismiss', title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
+    h('div', { class: 'app-row' }, appBadge(n), h('span', { dir: 'auto', text: n.app }), h('time', { text: ago(n.time) })),
+    n.title ? h('div', { class: 't', dir: 'auto', text: n.title }) : null,
+    n.text ? h('div', { class: 'b', dir: 'auto', text: n.text }) : null);
+  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': `Dismiss ${n.app}${n.title ? `: ${n.title}` : ''}`, title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
   const acts = [];
-  if (n.reply_id) acts.push(h('button', { class: 'btn', onclick: () => openReply(card, n) }, icon('reply', 'sm'), 'Reply'));
+  if (n.reply_id) acts.push(h('button', { class: 'btn', 'data-key': `${replyKey(n)}-open`, 'aria-expanded': String(replies.has(n.id)), onclick: () => (replies.has(n.id) ? closeReply(n) : openReply(n)) }, icon('reply', 'sm'), 'Reply'));
   const code = findCode(`${n.title} ${n.text}`);
   if (code) acts.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
   if (isScreenshot(n)) {
@@ -1721,25 +1887,45 @@ function noteCard(n) {
   }
   for (const a of n.actions || []) acts.push(h('button', { class: 'btn', onclick: () => noteAction(n, a) }, a));
   if (acts.length) card.append(h('div', { class: 'acts' }, acts));
+  if (n.reply_id && replies.has(n.id)) card.append(replyBox(n));
   return card;
 }
 
-function openReply(card, n) {
-  if ($('.reply-box', card)) return $('.reply-box input', card).focus();
-  const input = h('input', { 'data-key': `reply-${n.id}`, placeholder: `Reply in ${n.app}`, 'aria-label': `Reply to ${n.title}`,
-    onkeydown: (e) => { if (e.key === 'Enter') go(); if (e.key === 'Escape') box.remove(); } });
+// Open reply boxes and what is typed in them, by notification id. The feed is redrawn on every
+// notification, so the box lives here rather than only in the DOM, or it vanished mid-sentence.
+const replies = new Map();
+const replyKey = (n) => `reply-${n.id}`;
+
+function openReply(n) {
+  if (!replies.has(n.id)) replies.set(n.id, '');
+  renderFeed();
+  $(`[data-key="${CSS.escape(replyKey(n))}"]`)?.focus();
+}
+
+function closeReply(n) {
+  replies.delete(n.id);
+  renderFeed();
+  $(`[data-key="${CSS.escape(`${replyKey(n)}-open`)}"]`)?.focus();
+}
+
+function replyBox(n) {
   const go = async () => {
-    const message = input.value.trim();
+    const message = (replies.get(n.id) || '').trim();
     if (!message) return;
     try {
       await api('notification_reply', { device: state.deviceId, reply_id: n.reply_id, message });
-      box.remove();
+      closeReply(n);
       toast(`Reply handed to ${n.app} on your phone`);
     } catch (e) { toast(String(e), 'error'); }
   };
-  const box = h('div', { class: 'reply-box' }, input, h('button', { class: 'btn primary icon-only', 'aria-label': 'Send reply', onclick: go }, icon('send', 'sm')));
-  card.append(box);
-  input.focus();
+  const input = h('input', { 'data-key': replyKey(n), value: replies.get(n.id), placeholder: `Reply in ${n.app}`, 'aria-label': `Reply to ${n.title || n.app}`, dir: 'auto',
+    oninput: (e) => replies.set(n.id, e.target.value),
+    onkeydown: (e) => {
+      if (e.key === 'Enter') go();
+      // Only this box closes, not the notifications column around it.
+      else if (e.key === 'Escape') { e.stopPropagation(); closeReply(n); }
+    } });
+  return h('div', { class: 'reply-box' }, input, h('button', { class: 'btn primary icon-only', 'aria-label': 'Send reply', title: 'Send reply', onclick: go }, icon('send', 'sm')));
 }
 
 // Same test as the service's desktop popup (phonefiles::is_screenshot).
@@ -1756,7 +1942,7 @@ async function screenshot(btn, mode) {
       toast('Screenshot copied');
     } else {
       const r = await api('screenshot_save', { device: state.deviceId });
-      toast(`Saved to ${r.path.split('/').slice(-2).join('/')}`);
+      toast(savedTo(r.path));
     }
   } catch (e) { toast(String(e), 'error'); } finally { busy.remove(); btn.disabled = false; }
 }
@@ -1782,7 +1968,7 @@ function renderPairPage(app) {
       h('li', {}, 'Pick your phone below, or choose ', h('b', { text: state.me ? state.me.deviceName : 'this computer' }), ' in the app.')),
     near.length ? near.map(pairRow) : h('div', { class: 'searching' }, h('div', { class: 'spinner' }), 'Looking for phones on this network'),
     h('div', { class: 'card-actions' },
-      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for phones', true) }, icon('refresh', 'sm'), 'Look again'),
+      h('button', { class: 'btn', onclick: () => quick('refresh', 'Looking for phones', true, 'progress') }, icon('refresh', 'sm'), 'Look again'),
       h('button', { class: 'btn ghost', onclick: connectByAddress }, 'Phone not showing up?')),
   ));
 }
@@ -1796,7 +1982,7 @@ function pairRow(d) {
       h('button', { class: 'btn', onclick: () => pairAction('reject', d.id) }, 'Cancel')],
   }[d.pair] || [h('button', { class: 'btn primary', onclick: () => pairAction('pair', d.id) }, 'Pair')];
   const sub = { requested_by_peer: 'Wants to pair. Check the phone shows the same code.', requested_by_us: 'Accept on the phone. It shows the same code.' }[d.pair] || 'Ready to pair';
-  return h('div', { class: 'device-row' }, icon('phone'), h('div', { class: 'grow' }, h('b', { text: d.name }), h('span', { text: sub })), ...state_);
+  return h('div', { class: 'device-row' }, icon('phone'), h('div', { class: 'grow' }, h('b', { dir: 'auto', text: d.name }), h('span', { text: sub })), ...state_);
 }
 
 async function pairAction(action, id) {
@@ -1804,22 +1990,29 @@ async function pairAction(action, id) {
 }
 
 function connectByAddress() {
-  const root = $('#palette-root');
-  const input = h('input', { placeholder: 'Phone address, like 192.168.1.23', 'aria-label': 'Phone address',
-    onkeydown: async (e) => {
-      if (e.key === 'Escape') root.replaceChildren();
-      if (e.key !== 'Enter') return;
-      try { await api('connect', { address: input.value.trim() }); root.replaceChildren(); toast('Contacting your phone', 'progress', 4000); } catch (err) { toast(String(err), 'error'); }
-    } });
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) root.replaceChildren(); } },
-    h('div', { class: 'palette' }, h('label', { class: 'search' }, icon('wifi', 'sm'), input),
-      h('p', { class: 'none', text: 'On the phone: KDE Connect, then About, shows its address under Wi-Fi settings. Useful on VPNs and guest networks where phones can\'t be found automatically.' }))));
+  const input = h('input', { placeholder: 'Phone address, like 192.168.1.23', 'aria-label': 'Phone address', autocomplete: 'off', spellcheck: 'false' });
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Connect');
+  const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  openModal(h('form', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Connect by address', onsubmit: async (e) => {
+    e.preventDefault();
+    const address = input.value.trim();
+    if (!address) return input.focus();
+    go.disabled = true; error.hidden = true;
+    try { await api('connect', { address }); closeModal(); toast('Contacting your phone', 'progress', 4000); }
+    catch (err) { error.textContent = err.message || String(err); error.hidden = false; go.disabled = false; input.focus(); }
+  } },
+  h('h2', { text: 'Connect by address' }),
+  h('div', { class: 'field-row' }, input, go),
+  error,
+  h('p', { text: `For when Tether can't find your phone by itself, as on a VPN or guest Wi-Fi. ${PHONE_ADDRESS_HINT}` }),
+  h('div', { class: 'dialog-actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => closeModal() }, 'Cancel'))));
   input.focus();
 }
 
 // ---------- actions ----------
-async function quick(method, done, global = false) {
-  try { await api(method, global ? {} : { device: state.deviceId }); toast(done); } catch (e) { toast(String(e), 'error'); }
+/** `kind` 'progress' for requests that only start something (looking for phones). */
+async function quick(method, done, global = false, kind = '') {
+  try { await api(method, global ? {} : { device: state.deviceId }); toast(done, kind, kind === 'progress' ? 4000 : undefined); } catch (e) { toast(String(e), 'error'); }
 }
 const ringPhone = () => quick('ring', 'Ringing your phone');
 
@@ -1835,11 +2028,50 @@ async function copy(text, done) {
   try { await T.core.invoke('copy_text', { text }); toast(done); } catch (e) { toast(`Couldn't copy: ${e}`, 'error'); }
 }
 
+/** Says something to screen readers only. */
+function announce(text) {
+  const el = document.getElementById('announce');
+  if (el) el.textContent = text;
+}
+
 function toast(text, kind = '', ms = 2600) {
-  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}` }, kind === 'progress' ? h('div', { class: 'spinner' }) : null, text);
+  // Errors interrupt a screen reader; everything else waits its turn.
+  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}`, role: kind === 'error' ? 'alert' : null }, kind === 'progress' ? h('div', { class: 'spinner', 'aria-hidden': 'true' }) : null, text);
   $('#toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 5000 : ms);
   return el;
+}
+
+
+// ---------- dialogs ----------
+// Every pop-up dialog goes through here, so they all behave alike: Escape and a click outside close
+// it, Tab stays inside it, and focus goes back to whatever opened it.
+const modal = { opener: null };
+function openModal(box, extraClass = '') {
+  const root = $('#palette-root');
+  // A dialog that replaces another (Try again, Check again) keeps the first one's opener.
+  if (!root.firstChild) modal.opener = document.activeElement;
+  root.replaceChildren(h('div', { class: `palette-backdrop ${extraClass}`, onclick: (e) => { if (e.target === e.currentTarget) closeModal(); },
+    onkeydown: modalKeys }, box));
+}
+/** `fallback`: where focus goes when the opener is gone (it was redrawn while the dialog was open). */
+function closeModal(fallback = null) {
+  const root = $('#palette-root');
+  if (!root.firstChild) return;
+  root.replaceChildren();
+  const back = modal.opener?.isConnected && modal.opener !== document.body ? modal.opener : fallback;
+  modal.opener = null;
+  back?.focus?.();
+}
+function modalKeys(e) {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal(); return; }
+  if (e.key !== 'Tab' || e.defaultPrevented) return;
+  const items = [...e.currentTarget.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !el.disabled && el.getClientRects().length);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !items.includes(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !items.includes(document.activeElement))) { e.preventDefault(); first.focus(); }
 }
 
 // ---------- command palette ----------
@@ -1854,8 +2086,8 @@ function commands() {
     live && { label: 'Ping my phone', icon: 'bolt', run: () => quick('ping', 'Ping sent') },
     live && player && { label: player.is_playing ? `Pause ${player.title}` : `Play ${player.title}`, sub: player.name, icon: player.is_playing ? 'pause' : 'play', run: () => mediaAction(player, 'PlayPause') },
     live && player && player.can_go_next && { label: 'Next song', sub: player.name, icon: 'next', run: () => mediaAction(player, 'Next') },
-    state.call && { label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
-    { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true) },
+    state.call?.state === 'ringing' && { label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
+    { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true, 'progress') },
     { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: toggleFeed },
     { label: 'Check for updates', icon: 'download', run: checkForUpdates },
     recentCode() && { label: `Copy code ${recentCode().code}`, sub: recentCode().from, icon: 'key', run: () => copy(recentCode().code, 'Code copied') },
@@ -1865,8 +2097,8 @@ function commands() {
   cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos') });
   // After the everyday commands: the palette shows nine before anything is typed.
   if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto });
-  for (const [view, label] of [['files', 'Browse phone files'], ['contacts', 'Show contacts'], ['keyboard', 'Keyboard'], ['devices', 'Manage phones']])
-    cmds.push({ label, icon: view === 'keyboard' ? 'key' : 'phone', run: () => showView(view) });
+  for (const [view, label, glyph] of [['files', 'Browse phone files', 'folder'], ['contacts', 'Show contacts', 'user'], ['keyboard', 'Type on the phone', 'keyboard'], ['devices', 'Show devices', 'phone']])
+    cmds.push({ label, icon: glyph, run: () => showView(view) });
   cmds.push({ label: 'Settings', icon: 'settings', run: () => showView('settings') });
   cmds.push({ label: 'Quit Tether', sub: 'Stops it until you open it again', icon: 'x', run: quitTether });
   const quietCmd = quietCommand(); if (quietCmd) cmds.push(quietCmd);
@@ -1884,29 +2116,46 @@ function openPalette() {
   const root = $('#palette-root');
   if (root.firstChild) return;
   let sel = 0, shown = [];
-  const ul = h('ul', { role: 'listbox', 'aria-label': 'Commands' });
-  const input = h('input', { placeholder: 'Type a command, a name or a conversation', 'aria-label': 'Command', oninput: () => { sel = 0; draw(); },
+  // An ARIA combobox: focus stays in the field and the highlighted command is announced through
+  // aria-activedescendant, so screen readers follow the arrow keys.
+  const ul = h('ul', { id: 'palette-list', role: 'listbox', 'aria-label': 'Commands' });
+  const count = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+  const move = (to) => { if (shown.length) { sel = Math.max(0, Math.min(shown.length - 1, to)); draw(); } };
+  const input = h('input', { placeholder: 'Type a command, a name or a conversation', 'aria-label': 'Command', role: 'combobox',
+    'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false',
+    oninput: () => { sel = 0; draw(); },
     onkeydown: (e) => {
-      if (e.key === 'Escape') close();
-      else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(shown.length - 1, sel + 1); draw(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
-      else if (e.key === 'Enter' && shown[sel]) { close(); shown[sel].run(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); move(sel + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); move(sel - 1); }
+      else if ((e.key === 'Home' || e.key === 'End') && e.ctrlKey) { e.preventDefault(); move(e.key === 'Home' ? 0 : shown.length - 1); }
+      else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); close(); shown[sel].run(); }
+      // Nothing else in the dialog takes focus; keep it here rather than behind the backdrop.
+      else if (e.key === 'Tab') e.preventDefault();
     } });
-  const close = () => { root.replaceChildren(); };
+  const close = () => closeModal();
+  let lastCount = -1;
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     shown = commands().filter((c) => !q || `${c.label} ${c.sub || ''}`.toLowerCase().includes(q)).slice(0, 9);
-    ul.replaceChildren(...(shown.length ? shown.map((c, i) => h('li', { role: 'option', 'aria-selected': i === sel ? 'true' : 'false',
+    ul.replaceChildren(...(shown.length ? shown.map((c, i) => h('li', { id: `palette-opt-${i}`, role: 'option', 'aria-selected': i === sel ? 'true' : 'false',
       onmousemove: () => { if (sel !== i) { sel = i; draw(); } }, onclick: () => { close(); c.run(); } },
-    icon(c.icon), h('span', { text: c.label }), c.sub ? h('span', { class: 'sub', text: c.sub }) : null)) : [h('div', { class: 'none', text: 'No matches' })]));
+    icon(c.icon), h('span', { text: c.label }), c.sub ? h('span', { class: 'sub', text: c.sub }) : null)) : [h('li', { class: 'none', role: 'presentation', text: 'No matches' })]));
+    if (shown.length) input.setAttribute('aria-activedescendant', `palette-opt-${sel}`);
+    else input.removeAttribute('aria-activedescendant');
+    // Announce the count only when it changes, not on every arrow key.
+    if (shown.length !== lastCount) {
+      lastCount = shown.length;
+      count.textContent = !shown.length ? 'No matches' : shown.length === 1 ? '1 command' : `${shown.length} commands`;
+    }
   };
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Commands' }, h('label', { class: 'search' }, icon('search', 'sm'), input), ul)));
+  openModal(h('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Commands' }, h('label', { class: 'search' }, icon('search', 'sm'), input), ul, count));
   draw();
   input.focus();
 }
 
 document.addEventListener('keydown', (e) => {
+  // A file dialog (a native <dialog>) is open: its own keys only.
+  if (document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'p')) { e.preventDefault(); openPalette(); }
   else if (mod && e.key === 'n' && state.deviceId) { e.preventDefault(); openNew(); }
@@ -1918,11 +2167,15 @@ async function setupDrop() {
   const wv = T.webview?.getCurrentWebview?.();
   if (!wv) return;
   const overlay = $('#drop');
+  // Only `enter` and `drop` carry the paths; remember whether this drag goes into the message.
+  let toMessage = false;
   await wv.onDragDropEvent(async (e) => {
     const d = device();
     const t = e.payload.type;
+    if (t === 'enter') toMessage = dropsIntoMessage(e.payload.paths);
     if (t === 'enter' || t === 'over') {
       $('#drop-text').textContent = !(d && d.connected) ? 'Your phone is out of reach'
+        : toMessage ? 'Drop to add to the message'
         : state.view === 'files' ? (files.path ? `Drop to upload to ${files.path.split('/').pop() || 'this folder'}` : 'Open a folder to upload into') : `Drop to send to ${d.name}`;
       overlay.hidden = false;
     } else if (t === 'leave') {
@@ -1930,9 +2183,18 @@ async function setupDrop() {
     } else if (t === 'drop') {
       overlay.hidden = true;
       if (!(d && d.connected)) return toast('Your phone is out of reach', 'error');
+      if (dropsIntoMessage(e.payload.paths)) return attachFiles(e.payload.paths);
       if (state.view === 'files') { for (const path of e.payload.paths || []) await uploadFile(path); } else sendFiles(e.payload.paths || [], d);
     }
   });
+}
+
+// Pictures dropped on an open conversation go into the message, as in a phone's messages app;
+// anything else (or a mix) is still sent to the phone as files.
+const PICTURE_EXT = /\.(jpe?g|png|gif|webp|heic|heif)$/i;
+function dropsIntoMessage(paths) {
+  return state.view === 'messages' && state.selected !== null && !!$('.composer textarea:not([disabled])')
+    && !!paths?.length && paths.every((p) => PICTURE_EXT.test(p));
 }
 
 // "Send files..." in the tray menu.
@@ -1946,7 +2208,8 @@ async function pickAndSendFiles() {
 
 async function sendFiles(paths, d) {
   if (!paths.length) return;
-  try { await api('share_files', { device: d.id, paths }); toast(`${paths.length} ${paths.length === 1 ? 'file sent' : 'files sent'} to ${d.name}`); }
+  // Only started: the files panel under Notifications shows each file's progress and when it is done.
+  try { await api('share_files', { device: d.id, paths }); toast(`Sending ${paths.length === 1 ? 'a file' : `${paths.length} files`} to ${d.name}`, 'progress', 4000); }
   catch (e) { toast(`Files didn't send: ${e}`, 'error'); }
 }
 
@@ -1964,6 +2227,8 @@ function onEvent(ev) {
   if (ev.event === 'send_files') { pickAndSendFiles(); return; }
   if (ev.event === 'scheduled') { scheduled.items = ev.items || []; invalidate('thread'); return; }
   if (ev.event === 'show_notifications') { showNotifications(); return; }
+  // "Send a text" on a missed-call pop-up: a new message to that number.
+  if (ev.event === 'compose') { if (ev.number) openNew({ number: ev.number, name: ev.name || '' }); return; }
   if (ev.event === 'settings') { loadSettings(); return; }
   if (ev.event === 'computer_ring') { state.computerRinging = ev.ringing; renderRail(); return; }
   if (ev.event === 'calls') { onCalls(ev); return; }
@@ -1994,10 +2259,12 @@ function onEvent(ev) {
     case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); renderRail(); break;
     case 'signal': state.signal = u.signal; renderRail(); break;
     case 'notification': state.notifications[u.id] = u; invalidate('feed', 'rail'); break;
-    case 'notification_removed': delete state.notifications[u.id]; invalidate('feed', 'rail'); break;
+    case 'notification_removed': delete state.notifications[u.id]; replies.delete(u.id); invalidate('feed', 'rail'); break;
     case 'messages':
       mergeMessages(u.messages);
       if (u.messages.some((m) => m.thread_id === state.selected)) {
+        // Only a new text is read out; a live message list read the whole conversation on opening.
+        for (const m of u.messages) if (m.thread_id === state.selected && m.type === 1 && Date.now() - m.date < 60e3) announce(`${nameFor(m.addresses?.[0]?.address)}: ${m.body || attachmentWord(m.attachments)}`);
         state.loadingThread = null;
         const msgs = threadMessages(state.selected);
         state.seen[state.selected] = msgs[msgs.length - 1].date; saveSeen();
@@ -2040,19 +2307,27 @@ setInterval(async () => {
 // Relative times ("5 min") go stale; refresh them once a minute.
 setInterval(() => { if (state.deviceId && $('.rail')) { renderList(); renderFeed(); } }, 60000);
 
+let daemonLostTimer = 0;
 async function start() {
   await T.event.listen('tether', (e) => onEvent(e.payload));
   await T.event.listen('daemon', (e) => {
     const was = state.daemon;
     state.daemon = !!e.payload.connected;
-    if (state.daemon && !was) { state.bootFailed = false; loadAll(); }
-    else if (!state.daemon && was) render();
+    if (state.daemon && !was) { state.bootFailed = false; state.daemonLost = false; clearTimeout(daemonLostTimer); loadAll(); }
+    else if (!state.daemon && was) {
+      // It restarts by itself (settings that need a restart, an update); say so, and only call it
+      // a failure if it stays away.
+      state.daemonLost = true;
+      clearTimeout(daemonLostTimer);
+      daemonLostTimer = setTimeout(() => { if (!state.daemon) { state.bootFailed = true; render(); } }, 15000);
+      render();
+    }
   });
   setTimeout(() => { if (!state.daemon) { state.bootFailed = true; render(); } }, 6000);
   // Belt and braces: if the "connected" event fired before we listened, a direct call still finds it.
   setInterval(async () => {
     if (state.daemon) return;
-    try { await api('identity'); state.daemon = true; state.bootFailed = false; loadAll(); } catch { /* still starting */ }
+    try { await api('identity'); state.daemon = true; state.bootFailed = false; state.daemonLost = false; clearTimeout(daemonLostTimer); loadAll(); } catch { /* still starting */ }
   }, 1500);
   setupDrop();
   // The connection may already be up before we started listening.
@@ -2079,7 +2354,8 @@ async function loadFiles(path = '') {
   finally { if (generation === files.generation) { files.loading = false; renderTools(); } }
 }
 // Native dialogs contain focus and Escape; return focus to the opener on close.
-function askFile(title, initial, run, destructive = false) {
+// `destructive`: { text, action } for a confirmation without a name field.
+function askFile(title, initial, run, destructive = null) {
   const previous = document.activeElement;
   const input = destructive ? null : h('input', { value: initial, 'aria-label': title, required: true });
   const dialog = h('dialog', { class: 'file-dialog', 'aria-label': title },
@@ -2089,9 +2365,9 @@ function askFile(title, initial, run, destructive = false) {
       if (input && (!value || value.includes('/') || value === '.' || value === '..')) { input.setCustomValidity('Use a name without slashes.'); input.reportValidity(); return; }
       dialog.close(); try { await run(value); } catch (err) { toast(String(err), 'error'); }
     } }, h('h2', { text: title }), input,
-    destructive ? h('p', { text: 'This removes it from your phone. Folders must be empty.' }) : null,
+    destructive ? h('p', { text: destructive.text }) : null,
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { class: destructive ? 'btn danger' : 'btn primary', type: 'submit' }, destructive ? 'Delete' : 'Save'))));
+      h('button', { class: destructive ? 'btn danger' : 'btn primary', type: 'submit' }, destructive ? destructive.action : 'Save'))));
   dialog.addEventListener('close', () => { dialog.remove(); if (previous?.isConnected) previous.focus(); });
   input?.addEventListener('input', () => input.setCustomValidity(''));
   document.body.append(dialog); dialog.showModal(); (input || $('button', dialog)).focus(); input?.select();
@@ -2100,7 +2376,7 @@ async function fileAction(action, entry, target) {
   const busy = toast(action === 'save' ? 'Saving to Downloads' : 'Working on your phone', 'progress', 90000);
   try {
     const r = await api('file_operation', { device: state.deviceId, action, path: entry.path, directory: entry.directory, target });
-    if (action === 'save') toast(`Saved to ${r.path}`);
+    if (action === 'save') toast(savedTo(r.path));
     else if (action !== 'open') await loadFiles(files.path);
   } catch (e) { toast(String(e), 'error'); } finally { busy.remove(); }
 }
@@ -2156,14 +2432,14 @@ function phoneChecklist(d) {
   const summary = [working.length && `${working.length} working`, waiting.length && `${waiting.length} to set up`].filter(Boolean).join(' · ');
   return h('section', { class: 'phone-readiness', 'aria-label': 'On your phone' },
     h('div', { class: 'readiness-head' }, h('h2', { text: 'Phone features' }), summary ? h('span', { class: 'readiness-summary', text: summary }) : null),
-    !d.connected ? h('p', { class: 'sub', text: 'Your phone is offline, so this shows what it had last time.' }) : null,
+    !d.connected ? h('p', { class: 'sub', text: 'Your phone is out of reach, so this shows what it had last time.' }) : null,
     working.length ? h('ul', { class: 'feature-chips', 'aria-label': 'Working' }, working.map((f) => h('li', {}, icon('check', 'sm'), f.label))) : null,
     waiting.length ? h('div', { class: 'fix-list' },
       h('p', { class: 'sub', text: waiting.length === 1 ? 'One feature has sent nothing yet. Its switch may be off in KDE Connect on the phone.' : `${waiting.length} features have sent nothing yet. Their switches may be off in KDE Connect on the phone.` }),
       waiting.map(fix)) : null,
     missing.length ? h('p', { class: 'sub', text: `Not in this version of KDE Connect on the phone: ${missing.map((f) => f.label).join(', ')}.` }) : null,
     h('details', { class: 'all-features' },
-      h('summary', {}, icon('chevron', 'sm chev'), `Show all ${items.length} features and their switches`),
+      h('summary', {}, icon('chevron', 'sm chev'), items.length === 1 ? 'Show the feature and its switch' : `Show all ${items.length} features and their switches`),
       h('ul', { class: 'readiness-list' }, items.map((f) => h('li', { 'data-feature': f.id, 'data-status': f.status, 'data-ready': String(f.status === 'working') },
         h('div', { class: 'row' }, icon(f.status === 'working' ? 'check' : f.status === 'unknown' ? 'dot' : 'alert', 'sm'), h('b', { text: f.label }),
           STATUS_TEXT[f.status] ? h('span', { class: 'readiness-status', text: STATUS_TEXT[f.status] }) : null),
@@ -2188,33 +2464,34 @@ function renderTools() {
         h('label', { class: 'search' }, icon('search', 'sm'), h('input', { type: 'search', 'data-key': 'contacts-search', 'aria-label': 'Search contacts', placeholder: 'Search names or numbers', value: contactsQuery, oninput: (e) => { contactsQuery = e.target.value; renderTools(); } })),
         !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
           !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
-          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card' }, h('h2', { text: name }), numbers.map((c) =>
+          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card' }, h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
             h('div', { class: 'row' }, h('span', { class: 'grow', text: prettyNumber(c.number) }), toolButton('Text', () => openNew(c)), toolButton('Call', () => dialNumber(c.number, c.name)), toolButton('Copy number', () => copy(c.number, 'Number copied'))))))) ]);
   } else if (state.view === 'keyboard') {
     swap(page, () => [toolHead('Keyboard', 'Type into the text field selected on your phone.'),
       h('div', { class: 'tools-body keyboard-body' }, readinessHint('keyboard'),
         h('p', { class: 'banner', text: state.keyboardActive ? 'Your phone is ready. Select a text field on it, then type below.' : 'Pick KDE Connect Remote Keyboard as the keyboard on your phone.' }),
-        !state.keyboardActive ? h('ol', { class: 'steps' }, h('li', { text: 'On the phone, open KDE Connect → this computer → Plugin settings → Remote keyboard and enable it.' }), h('li', { text: 'In Android keyboard settings, enable KDE Connect Remote Keyboard. Open a text field and pick it from the keyboard switcher.' })) : null,
+        !state.keyboardActive ? h('ol', { class: 'steps' }, h('li', { text: `On the phone, open KDE Connect > ${state.me?.deviceName || 'this computer'} > Plugin settings and turn on Remote keyboard.` }), h('li', { text: 'In Android keyboard settings, turn on KDE Connect Remote Keyboard. Open a text field and pick it from the keyboard switcher.' })) : null,
         h('label', { for: 'keyboard-box', text: 'Type here to send keys' }),
-        h('textarea', { id: 'keyboard-box', 'data-key': 'keyboard-box', placeholder: 'Click here and type', spellcheck: 'false', 'aria-describedby': 'keyboard-status',
+        h('textarea', { id: 'keyboard-box', 'data-key': 'keyboard-box', placeholder: 'Type here', spellcheck: 'false', 'aria-describedby': 'keyboard-status',
           onkeydown: keyboardKey,
           oninput: (e) => { if (!e.isComposing && e.target.value) { sendKey({ key: e.target.value }); e.target.value = ''; } },
           oncompositionend: (e) => { if (e.data) sendKey({ key: e.data }); e.target.value = ''; },
           onpaste: (e) => { e.preventDefault(); const text = e.clipboardData.getData('text'); if (text) sendKey({ key: text }); } }),
-        h('p', { id: 'keyboard-status', role: 'status', text: device()?.connected ? 'Keys are sent only while this box has focus. Tab leaves the box.' : 'Your phone is offline.' }),
+        h('p', { id: 'keyboard-status', role: 'status', text: device()?.connected ? 'Keys are sent only while this box has focus. Tab leaves the box.' : 'Your phone is out of reach.' }),
         h('div', { class: 'row' }, toolButton('Send Tab', () => sendKey({ specialKey: 2 })), toolButton('Send Enter', () => sendKey({ specialKey: 12 })), toolButton('Send Escape', () => sendKey({ specialKey: 14 }))))]);
   } else {
     swap(page, () => [toolHead('Devices', 'Pair, switch or forget a phone.', toolButton('Connect by address', connectByAddress)),
       h('div', { class: 'tools-body' }, state.devices.map((d) => d.pair === 'paired' ? h('article', { class: 'contact-card device-card' },
         h('div', { class: 'device-head' },
           h('div', { class: 'device-title' }, icon('phone'),
-            h('div', {}, h('h2', { text: d.name }),
+            h('div', {}, h('h2', { dir: 'auto', text: d.name }),
               h('p', {}, h('span', { class: `dot ${d.connected ? 'on' : 'wait'}` }),
-                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `Last seen ${ago(d.last_seen)} · Reconnecting` : 'Offline · Tether keeps reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
+                [d.connected ? `Connected${d.address ? ` · ${d.address}` : ''}` : (d.last_seen ? `${lastSeen(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting'), phoneFacts(d)].filter(Boolean).join(' · ')))),
           h('div', { class: 'row' }, d.id === state.deviceId ? null : toolButton('Use this phone', () => switchDevice(d.id)),
-            toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id), true)))),
+            toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id),
+              { text: 'Its texts and notifications leave this computer, and you pair again to bring it back.', action: 'Forget this phone' })))),
         phoneChecklist(d)) : pairRow(d)),
-      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true)))]);
+      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true, 'progress')))]);
   }
 }
 function renderFiles(page) {
@@ -2235,14 +2512,15 @@ function renderFiles(page) {
         toolButton(files.reverse ? 'Descending' : 'Ascending', () => { files.reverse = !files.reverse; renderTools(); })),
       files.loading ? h('div', { class: 'empty', role: 'status' }, h('div', { class: 'spinner' }), 'Getting files from your phone') :
       files.error ? h('div', { class: 'empty', role: 'alert' }, icon('alert'), h('p', { text: files.error }), h('p', { text: phoneSetup('sftp') }), toolButton('Try again', () => loadFiles(files.path))) :
-      !files.path ? h('div', { class: 'storage-roots' }, files.roots.length ? files.roots.map((root, i) => toolButton(files.roots.length === 1 ? 'Internal storage' : `Storage ${i + 1}`, () => loadFiles(root))) : h('p', { text: 'No storage shared. Add a storage location in KDE Connect → Filesystem expose on your phone.' })) :
+      !files.path ? h('div', { class: 'storage-roots' }, files.roots.length ? files.roots.map((root, i) => toolButton(files.roots.length === 1 ? 'Internal storage' : `Storage ${i + 1}`, () => loadFiles(root))) : h('p', { text: 'No storage shared. On your phone, add a storage location in KDE Connect > Plugin settings > Filesystem expose.' })) :
       !entries.length ? h('div', { class: 'empty' }, icon('folder'), h('p', { text: 'This folder is empty. Upload a file or create a folder.' })) :
       h('div', { class: 'file-list' }, entries.map((entry) => h('article', { class: 'file-row' },
         h('div', { class: 'file-info' }, h('button', { class: 'file-name', onclick: () => entry.directory ? loadFiles(entry.path) : fileAction('open', entry), text: entry.name }),
-          h('small', { text: `${entry.directory ? 'Folder' : formatFileSize(entry.size)} · ${entry.date}` })),
+          h('small', { text: `${entry.directory ? 'Folder' : fileSize(entry.size)} · ${entry.date}` })),
         h('div', { class: 'file-actions' }, !entry.directory ? toolButton('Save', () => fileAction('save', entry)) : null,
           toolButton('Rename', () => askFile('Rename', entry.name, (name) => fileAction('rename', entry, `${files.path}/${name}`))),
-          toolButton('Delete', () => askFile(`Delete ${entry.name}?`, '', () => fileAction('delete', entry), true))))))) ]);
+          toolButton('Delete', () => askFile(`Delete ${entry.name}?`, '', () => fileAction('delete', entry),
+            { text: entry.directory ? 'This removes it from your phone. Only empty folders can be deleted.' : 'This removes it from your phone.', action: 'Delete' }))))))) ]);
 }
 function fileDate(value) {
   const parts = value.split(' '), now = new Date();
@@ -2251,13 +2529,10 @@ function fileDate(value) {
   if (timed && date > now) date.setFullYear(now.getFullYear() - 1);
   return date.getTime() || 0;
 }
-function formatFileSize(bytes) {
-  return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
-}
 let keyboardQueue = Promise.resolve();
 function sendKey(params) {
-  if (!device()?.connected) return toast('Your phone is offline', 'error');
-  if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Sending to your phone…';
+  if (!device()?.connected) return toast('Your phone is out of reach', 'error');
+  if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Sending to your phone';
   const id = state.deviceId;
   keyboardQueue = keyboardQueue.then(() => api('keyboard', { device: id, ...params })).catch((e) => toast(String(e), 'error'));
 }
@@ -2280,9 +2555,9 @@ async function switchDevice(id) {
 }
 
 // ---------- Calls through this computer (Bluetooth hands-free, crates/tether/src/calls.rs) ----------
-// The daemon pushes `calls` events with {blocker, phone, audio_here, calls}; the banner floats over
-// every view so a ringing call can be answered from anywhere.
-const calls = { status: null, busy: null, timer: null };
+// The daemon pushes `calls` events with {blocker, phone, audio_here, can_mute, muted, calls}; the
+// banner floats over every view so a ringing call can be answered from anywhere.
+const calls = { status: null, loadError: '', busy: null, timer: null, muting: false, keypad: null, keyed: '', tones: Promise.resolve() };
 
 const callSetup = {
   service: { why: 'Calling from this computer needs PipeWire 1.4 or newer with its Bluetooth support.',
@@ -2301,7 +2576,12 @@ function btCallsLive() { return liveCalls().length > 0; }
 function callTitle(c) { return c.name || (c.number ? prettyNumber(c.number) : 'Unknown caller'); }
 
 function loadCalls() {
-  api('call_status').then(onCalls).catch(() => {});
+  calls.loadError = '';
+  api('call_status').then(onCalls).catch((e) => {
+    // Settings, Calls would otherwise say "Checking Bluetooth" for ever.
+    calls.loadError = e.message || String(e);
+    if (state.view === 'settings' && settings.tab === 'calls') renderSettings();
+  });
 }
 
 function onCalls(status) {
@@ -2315,6 +2595,8 @@ function onCalls(status) {
   }
   renderCallBanner();
   if ($('.rail')) renderRail();
+  // Settings, Calls shows whether calls are ready; keep it current (only when that changed).
+  if (state.view === 'settings' && settings.tab === 'calls' && (prev?.blocker !== status.blocker || prev?.can_mute !== status.can_mute)) renderSettings();
 }
 
 function callStateText(c) {
@@ -2341,24 +2623,110 @@ async function callAction(c, method, label) {
   setTimeout(() => { if (calls.busy?.label === label) { calls.busy = null; renderCallBanner(); } }, 8000);
 }
 
+/** Mutes or unmutes this computer's microphone for the call; the daemon's next status confirms it. */
+async function setCallMute(muted) {
+  if (calls.muting) return;
+  calls.muting = true;
+  renderCallBanner();
+  try {
+    await api('call_mute', { muted });
+    if (calls.status) calls.status.muted = muted;
+  } catch (e) {
+    toast(String(e), 'error');
+  } finally {
+    calls.muting = false;
+    renderCallBanner();
+    // The button was disabled while waiting, which drops focus; give it back.
+    $('#call-root .btn.mute')?.focus();
+  }
+}
+
+function muteButton() {
+  const muted = !!calls.status?.muted;
+  return h('button', { class: `btn mute${muted ? ' on' : ''}`, 'data-key': 'mute', 'aria-pressed': String(muted), disabled: calls.muting,
+    title: muted ? 'Turn this computer\'s microphone back on' : 'Turn off this computer\'s microphone',
+    onclick: () => setCallMute(!muted) }, icon(muted ? 'mic-off' : 'mic', 'sm'), muted ? 'Unmute' : 'Mute');
+}
+
+const KEYPAD = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'],
+  ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['*', ''], ['0', '+'], ['#', '']];
+
+/** One key press into the call (menus, PINs). Presses go out in order, one after another. */
+function pressKey(k) {
+  calls.keyed = (calls.keyed + k).slice(-24);
+  const shown = $('#call-root .keyed');
+  if (shown) shown.textContent = calls.keyed;
+  calls.tones = calls.tones.then(() => api('call_tones', { tones: k })).catch((e) => toast(String(e), 'error'));
+}
+
+function toggleKeypad(c) {
+  calls.keypad = calls.keypad === c.id ? null : c.id;
+  calls.keyed = '';
+  renderCallBanner();
+  $(calls.keypad ? '#call-root .keypad button' : '#call-root .btn.keys')?.focus();
+}
+
+function keypad() {
+  return h('div', { class: 'keypad-wrap', onkeydown: (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (/^[0-9*#]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); } else if (e.key === 'Escape') { e.stopPropagation(); toggleKeypad({ id: calls.keypad }); }
+  } },
+  h('div', { class: 'keyed', 'aria-live': 'polite', 'aria-label': 'Keys sent', text: calls.keyed }),
+  h('div', { class: 'keypad', role: 'group', 'aria-label': 'Keypad' },
+    KEYPAD.map(([k, sub]) => h('button', { class: 'btn', 'data-key': `key-${k}`, 'aria-label': k, onclick: () => pressKey(k) },
+      h('span', { class: 'digit', text: k }), h('span', { class: 'letters', 'aria-hidden': 'true', text: sub })))));
+}
+
+const QUICK_REPLIES = ['Can\'t talk right now. I\'ll call you back.', 'In a meeting. I\'ll call you after.', 'On my way.'];
+
+/** Declines a ringing call and texts the caller through the phone, as a phone's own "Reply" does. */
+function declineWithText(c) {
+  const send = async (body) => {
+    body = body.trim();
+    if (!body) return input.focus();
+    closeDialog();
+    callAction(c, 'call_hangup', 'Declining');
+    try { await api('sms_send', { device: state.deviceId, addresses: [c.number], body }); toast(`Sending your text to ${callTitle(c)}`, 'progress', 4000); }
+    catch (e) { toast(String(e), 'error'); }
+  };
+  const input = h('input', { type: 'text', placeholder: 'Write your own', 'aria-label': 'Your own reply', autocomplete: 'off' });
+  dialog(`Decline ${callTitle(c)} with a text`,
+    h('form', { onsubmit: (e) => { e.preventDefault(); send(input.value); } },
+      h('h2', { text: `Decline and text ${callTitle(c)}` }),
+      h('div', { class: 'quick-replies', role: 'group', 'aria-label': 'Quick replies' },
+        QUICK_REPLIES.map((t) => h('button', { class: 'btn', type: 'button', onclick: () => send(t) }, t))),
+      input,
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, icon('send', 'sm'), 'Decline and send'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: closeDialog }, 'Cancel'))));
+  $('.quick-replies button')?.focus();
+}
+
 function callCard(c) {
   const busy = calls.busy && (calls.busy.id === c.id || calls.busy.id === null) ? calls.busy.label : null;
   const ringing = c.state === 'incoming' || c.state === 'waiting';
   const active = c.state === 'active';
   const sub = active && c.since ? h('span', { class: 'call-timer', 'data-since': String(c.since), text: callClock(c.since) }) : h('span', { text: callStateText(c) });
   const where = active ? h('span', { text: calls.status.audio_here ? 'Sound on this computer' : 'Sound on your phone' }) : null;
+  const mutedNote = !ringing && calls.status.muted ? h('span', { class: 'muted-note', text: 'Microphone off' }) : null;
   const title = callTitle(c);
   const actions = busy ? [h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('span', { text: busy })]
     : ringing ? [
+      c.number && state.deviceId ? h('button', { class: 'btn', title: 'Decline and send a short text', onclick: () => declineWithText(c) }, icon('message', 'sm'), 'Text') : null,
       h('button', { class: 'btn answer', onclick: () => callAction(c, 'call_answer', 'Answering') }, icon('call', 'sm'), 'Answer'),
       h('button', { class: 'btn hangup', onclick: () => callAction(c, 'call_hangup', 'Declining') }, icon('hangup', 'sm'), 'Decline')]
     : [
       active && !calls.status.audio_here ? h('button', { class: 'btn', onclick: () => callAction(null, 'call_audio_here', 'Moving the sound here') }, 'Use this computer') : null,
+      // Two calls at once: the held one can take over (the other goes on hold).
+      c.state === 'held' ? h('button', { class: 'btn', onclick: () => callAction(c, 'call_swap', 'Switching') }, icon('call', 'sm'), 'Switch to this call') : null,
+      calls.status.can_mute && c.state !== 'held' ? muteButton() : null,
+      active ? h('button', { class: 'btn keys', 'data-key': 'keys', 'aria-expanded': String(calls.keypad === c.id), title: 'Press keys for phone menus',
+        onclick: () => toggleKeypad(c) }, icon('dialpad', 'sm'), calls.keypad === c.id ? 'Hide keypad' : 'Keypad') : null,
       h('button', { class: 'btn hangup', onclick: () => callAction(c, 'call_hangup', 'Hanging up') }, icon('hangup', 'sm'), 'Hang up')];
   return h('section', { class: 'call-card', 'aria-label': `${callStateText(c) || 'Call'}: ${title}` },
     h('div', { class: 'who' }, avatar(title, false),
-      h('div', { class: 'grow' }, h('b', { text: title }),
-        h('div', { class: 'sub' }, sub, c.name && c.number ? h('span', { text: prettyNumber(c.number) }) : null, where))),
+      h('div', { class: 'grow' }, h('b', { dir: 'auto', text: title }),
+        h('div', { class: 'sub' }, sub, c.name && c.number ? h('span', { text: prettyNumber(c.number) }) : null, where, mutedNote))),
+    active && calls.keypad === c.id && !busy ? keypad() : null,
     h('div', { class: 'acts' }, actions));
 }
 
@@ -2368,6 +2736,8 @@ function renderCallBanner() {
     root = h('div', { id: 'call-root', class: 'call-root', role: 'region', 'aria-label': 'Phone calls', 'aria-live': 'polite' });
     document.body.append(root);
   }
+  // The keypad belongs to its call: it closes when that call ends or is no longer active.
+  if (calls.keypad && !liveCalls().some((c) => c.id === calls.keypad && c.state === 'active')) { calls.keypad = null; calls.keyed = ''; }
   swap(root, () => liveCalls().map(callCard));
   const ticking = liveCalls().some((c) => c.state === 'active' && c.since);
   if (ticking && !calls.timer) {
@@ -2380,14 +2750,10 @@ function renderCallBanner() {
   }
 }
 
-function closeDialog() { $('#palette-root').replaceChildren(); }
+function closeDialog() { closeModal(); }
 
 function dialog(label, ...children) {
-  const root = $('#palette-root');
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) closeDialog(); },
-    onkeydown: (e) => { if (e.key === 'Escape') closeDialog(); } },
-  h('div', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, ...children)));
-  return root;
+  openModal(h('div', { class: 'palette call-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, ...children));
 }
 
 /** Explains what's missing for calls, with a way to check again once it's done. */
@@ -2400,8 +2766,8 @@ function callSetupDialog(then) {
     try { onCalls(await api('call_status')); } catch { /* daemon restarting */ }
     if (!calls.status?.blocker) { closeDialog(); if (then) then(); } else callSetupDialog(then);
   } }, 'Check again');
-  dialog('Calls from this computer',
-    h('h2', { text: 'Calls from this computer' }),
+  dialog('Calls through this computer',
+    h('h2', { text: 'Calls through this computer' }),
     h('p', { text: info.why }),
     h('ol', { class: 'steps' }, info.steps.map((t) => h('li', { text: t }))),
     s.phone && s.blocker === 'connect' ? h('p', { class: 'muted', text: `Your phone shows up in Bluetooth as ${s.phone}.` }) : null,
@@ -2441,8 +2807,13 @@ function activeCallCommands() {
       return [{ label: `Answer ${who}`, icon: 'call', run: () => callAction(c, 'call_answer', 'Answering') },
         { label: `Decline ${who}`, icon: 'hangup', run: () => callAction(c, 'call_hangup', 'Declining') }];
     }
-    return [{ label: `Hang up on ${who}`, icon: 'hangup', run: () => callAction(c, 'call_hangup', 'Hanging up') }];
-  });
+    return [{ label: `Hang up on ${who}`, icon: 'hangup', run: () => callAction(c, 'call_hangup', 'Hanging up') },
+      c.state === 'active' && calls.keypad !== c.id ? { label: `Keypad for ${who}`, icon: 'dialpad', run: () => toggleKeypad(c) } : null,
+      c.state === 'held' ? { label: `Switch to ${who}`, sub: 'The other call goes on hold', icon: 'call', run: () => callAction(c, 'call_swap', 'Switching') } : null].filter(Boolean);
+  }).concat(liveCalls().some((c) => c.state !== 'incoming' && c.state !== 'waiting') && calls.status?.can_mute
+    ? [calls.status.muted ? { label: 'Unmute the microphone', icon: 'mic', run: () => setCallMute(false) }
+      : { label: 'Mute the microphone', icon: 'mic-off', run: () => setCallMute(true) }]
+    : []);
 }
 
 function dialCommands() {
@@ -2463,6 +2834,7 @@ function laterButton(ta, d) {
   return h('button', { class: 'btn ghost icon-only', 'aria-label': 'Send later', title: 'Send later', 'data-key': 'send-later', disabled: !(d && d.connected),
     onclick: () => {
       if (!ta.value.trim()) { ta.focus(); return toast('Write the message first', 'error'); }
+      if (draftFiles().length) return toast('Messages with pictures can only be sent now, not later', 'error');
       openSchedule({ body: ta.value.trim(), composer: ta });
     } }, icon('clock'));
 }
@@ -2494,8 +2866,7 @@ function localInputValue(ms) {
 
 /** The schedule dialog: a new text from the composer, or `item` to change. */
 function openSchedule({ body = '', composer = null, item = null }) {
-  const root = $('#palette-root');
-  const close = () => { root.replaceChildren(); (composer || $('.composer textarea'))?.focus(); };
+  const close = () => closeModal(composer?.isConnected ? composer : $('.composer textarea'));
   let target = null;
   if (!item) {
     if (state.selected === 'new') {
@@ -2523,7 +2894,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
         : await api('schedule_add', { device: state.deviceId, ...target, body: value, at });
       scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }];
       if (composer) { composer.value = ''; composer.style.height = 'auto'; }
-      root.replaceChildren();
+      close();
       invalidate('thread');
       toast(`It will send ${whenLabel(saved.at)}`);
     } catch (e) {
@@ -2538,9 +2909,8 @@ function openSchedule({ body = '', composer = null, item = null }) {
   const submit = h('button', { class: 'btn primary', type: 'submit' }, item ? 'Save' : 'Schedule');
   const cancel = h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel');
   buttons.push(submit);
-  root.replaceChildren(h('div', { class: 'palette-backdrop', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-    h('form', { class: 'palette schedule-dialog', role: 'dialog', 'aria-label': item ? 'Change scheduled text' : 'Send later',
-      onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } },
+  openModal(
+    h('form', { class: 'palette schedule-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': item ? 'Change scheduled text' : 'Send later',
       onsubmit: (e) => { e.preventDefault(); pick(new Date(custom.value).getTime()); } },
     h('h2', { text: item ? 'Change scheduled text' : 'Send later' }),
     text,
@@ -2549,7 +2919,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
     h('div', { class: 'field-row' }, custom, submit),
     error,
     h('p', { class: 'hint', text: 'Tether sends it from your phone, even with this window closed. If your phone is out of reach then, it goes out once it is back.' }),
-    h('div', { class: 'dialog-actions' }, cancel))));
+    h('div', { class: 'dialog-actions' }, cancel)));
   (buttons[0] || text).focus();
 }
 
@@ -2566,7 +2936,7 @@ function scheduledNodes(id, msgs) {
           : `Sends ${whenLabel(s.at)}`;
     const busy = s.state === 'sending';
     return h('div', { class: `bubble-row out first scheduled ${s.waiting || s.state === 'unsure' ? 'waiting' : ''}`, 'data-key': `sched-${s.id}` },
-      h('div', { class: 'bubble', text: s.body }),
+      h('div', { class: 'bubble', dir: 'auto', text: s.body }),
       h('div', { class: 'stamp' }, h('span', { class: 'stamp-status' }, busy ? h('span', { class: 'spinner' }) : icon('clock', 'sm'), h('span', { text: status })),
         busy ? null : h('span', { class: 'stamp-actions' },
           h('button', { class: 'stamp-btn', onclick: () => openSchedule({ item: s }), 'aria-label': 'Change this scheduled text' }, s.state === 'unsure' ? 'Send again' : 'Edit'),

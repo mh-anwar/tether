@@ -5,7 +5,7 @@
 
 use std::{path::PathBuf, process::Command};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 
 const UNIT: &str = "tether.service";
 
@@ -23,25 +23,16 @@ fn portal_marker() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("tether/autostart-portal"))
 }
 
-/// Callers are synchronous and some run on the daemon's runtime, so the portal call gets a thread
-/// and a runtime of its own.
 fn portal(on: bool) -> Result<()> {
-    std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(crate::flatpak::request_background(on))
-    })
-    .join()
-    .map_err(|_| anyhow!("the start-at-login request failed"))?
+    crate::flatpak::block_on(crate::flatpak::request_background(on))
 }
 
 /// The program and argument that start the daemon. Inside an AppImage the binaries live in a mount
 /// point that changes every run, so point at the AppImage file itself (its window binary forwards
 /// `--daemon`). The window re-runs `autostart on` at each launch, so a moved AppImage is followed.
 fn daemon_command() -> Result<(String, &'static str)> {
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        return Ok((appimage, "--daemon"));
+    if let Some(appimage) = crate::update::own_appimage() {
+        return Ok((appimage.to_string_lossy().into_owned(), "--daemon"));
     }
     let exe = std::env::current_exe().context("finding the tether binary")?;
     Ok((exe.to_string_lossy().into_owned(), "daemon"))
@@ -50,8 +41,8 @@ fn daemon_command() -> Result<(String, &'static str)> {
 /// The program and leading arguments that run a `tether` subcommand from a desktop entry. An AppImage
 /// forwards everything after `--tether` to its bundled `tether`.
 pub fn cli_command() -> Result<(String, Vec<&'static str>)> {
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        return Ok((appimage, vec!["--tether"]));
+    if let Some(appimage) = crate::update::own_appimage() {
+        return Ok((appimage.to_string_lossy().into_owned(), vec!["--tether"]));
     }
     let exe = std::env::current_exe().context("finding the tether binary")?;
     Ok((exe.to_string_lossy().into_owned(), vec![]))

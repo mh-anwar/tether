@@ -121,6 +121,7 @@ struct Photo {
     unique: &'static str,
     thumb: &'static [u8],
     jpeg: &'static [u8],
+    mime: &'static str,
 }
 
 const PHOTOS: &[Photo] = &[
@@ -129,31 +130,72 @@ const PHOTOS: &[Photo] = &[
         unique: "PART_1731300000_dog.jpg",
         thumb: include_bytes!("../../../../testing/fake-art/thumb-dog.jpg"),
         jpeg: include_bytes!("../../../../testing/fake-art/photo-dog.jpg"),
+        mime: "image/jpeg",
     },
     Photo {
         part_id: 9002,
         unique: "PART_1731300100_cake.jpg",
         thumb: include_bytes!("../../../../testing/fake-art/thumb-cake.jpg"),
         jpeg: include_bytes!("../../../../testing/fake-art/photo-cake.jpg"),
+        mime: "image/jpeg",
     },
 ];
 
-/// Standard base64 with padding, the encoding Android uses for thumbnails.
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = |i: usize| u32::from(*chunk.get(i).unwrap_or(&0));
-        let n = (b(0) << 16) | (b(1) << 8) | b(2);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
+use plugins::mms::base64;
+
+/// Decodes what the computer sends in `base64EncodedFile`; `None` on anything malformed.
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(u32::from(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        }))
+    };
+    let clean: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let data: Vec<u8> = chunk.iter().copied().take_while(|&c| c != b'=').collect();
+        if data.len() < 2 {
+            return None;
         }
+        let mut n = 0u32;
+        for (i, &c) in data.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..data.len()]);
     }
-    out
+    Some(out)
+}
+
+/// The first file of a picture message the computer asked to send, kept like the seed photos
+/// so the echo shows it and `request_attachment` can fetch it. Leaked on purpose: a stand-in
+/// phone receives a handful of these per run.
+fn upload(p: &Packet, id: i64) -> Option<&'static Photo> {
+    let list = p.body.get("attachments")?.as_array()?;
+    if list.len() > 1 {
+        println!("{} files sent; the fake phone echoes the first", list.len());
+    }
+    let a = list.first()?;
+    let name = a.get("fileName")?.as_str()?;
+    let mime = a.get("mimeType")?.as_str()?;
+    let data: &'static [u8] = unbase64(a.get("base64EncodedFile")?.as_str()?)?.leak();
+    println!("picture message with {name} ({mime}, {} bytes)", data.len());
+    Some(Box::leak(Box::new(Photo {
+        part_id: 20_000 + id,
+        unique: format!("PART_{}_{name}", now_millis()).leak(),
+        // The real phone sends a small JPEG; the window shows whatever image bytes it gets.
+        thumb: if mime.starts_with("image/") {
+            data
+        } else {
+            &[]
+        },
+        jpeg: data,
+        mime: String::from(mime).leak(),
+    })))
 }
 
 #[derive(Clone)]
@@ -178,7 +220,7 @@ impl Msg {
         });
         if let Some(p) = self.photo {
             v["attachments"] = json!([{
-                "part_id": p.part_id, "mime_type": "image/jpeg",
+                "part_id": p.part_id, "mime_type": p.mime,
                 "encoded_thumbnail": base64(p.thumb), "unique_identifier": p.unique
             }]);
         }
@@ -576,6 +618,7 @@ async fn send_notification_icons(
 /// moment to fetch it from storage, so the reply comes a second later, as on a real phone.
 async fn send_attachment(
     p: &Packet,
+    phone: &Arc<Mutex<Phone>>,
     tx: &mpsc::Sender<Packet>,
     tls: &Arc<TlsContext>,
     peer_cert: &[u8],
@@ -584,8 +627,13 @@ async fn send_attachment(
     let Some(uid) = p.str("unique_identifier") else {
         return;
     };
+    let sent: Vec<&'static Photo> = {
+        let ph = phone.lock().unwrap_or_else(|e| e.into_inner());
+        ph.msgs.iter().filter_map(|m| m.photo).collect()
+    };
     let Some(photo) = PHOTOS
         .iter()
+        .chain(sent)
         .find(|ph| Some(ph.part_id) == part && ph.unique == uid)
     else {
         println!("attachment {uid:?} is not one of the fake phone's pictures: ignored");
@@ -645,8 +693,14 @@ pub(super) async fn handle(
     }
     if p.kind == plugins::sms::REQUEST_ATTACHMENT {
         // Spawned so the one-second delay doesn't hold up the rest of the session.
-        let (p, tx, tls, peer_cert) = (p.clone(), tx.clone(), tls.clone(), peer_cert.to_vec());
-        tokio::spawn(async move { send_attachment(&p, &tx, &tls, &peer_cert).await });
+        let (p, phone, tx, tls, peer_cert) = (
+            p.clone(),
+            phone.clone(),
+            tx.clone(),
+            tls.clone(),
+            peer_cert.to_vec(),
+        );
+        tokio::spawn(async move { send_attachment(&p, &phone, &tx, &tls, &peer_cert).await });
         return;
     }
     if p.kind == plugins::photo::REQUEST {
@@ -757,7 +811,7 @@ pub(super) async fn handle(
                     date: now_millis(),
                     sent: true,
                     read: true,
-                    photo: None,
+                    photo: upload(p, ph.next_id),
                     ..existing.clone()
                 };
                 ph.msgs.push(sent.clone());

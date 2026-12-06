@@ -17,6 +17,9 @@ use crate::{cert::LocalCert, Result};
 #[derive(Clone)]
 pub struct TlsContext {
     handshakes: Arc<tokio::sync::Semaphore>,
+    /// Our own dials have their own budget: a flood of announcements pointing at unreachable
+    /// addresses must not use up the slots a real phone needs to connect to us.
+    dials: Arc<tokio::sync::Semaphore>,
     pub server: Arc<ServerConfig>,
     pub client: Arc<ClientConfig>,
 }
@@ -40,12 +43,21 @@ impl TlsContext {
             .with_client_auth_cert(chain(), key())?;
         Ok(TlsContext {
             handshakes: Arc::new(tokio::sync::Semaphore::new(8)),
+            dials: Arc::new(tokio::sync::Semaphore::new(8)),
             server: Arc::new(server),
             client: Arc::new(client),
         })
     }
 
-    // All clones and both connection roles share this budget, independently of other peers/services.
+    // Shared by all clones, independently of other peers/services.
+    pub(crate) fn dial_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        self.dials
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| crate::Error::Protocol("too many connection attempts at once".into()))
+    }
+
+    // Connections the phone makes to us; shared by all clones.
     pub(crate) fn handshake_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
         self.handshakes
             .clone()
@@ -152,5 +164,21 @@ impl ClientCertVerifier for AcceptAny {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::new_device_id;
+
+    #[test]
+    fn busy_dials_leave_incoming_handshakes_free() -> Result<()> {
+        let tls = TlsContext::new(&LocalCert::generate(&new_device_id())?)?;
+        let dials: Vec<_> = (0..8).filter_map(|_| tls.dial_slot().ok()).collect();
+        assert_eq!(dials.len(), 8);
+        assert!(tls.dial_slot().is_err());
+        assert!(tls.handshake_slot().is_ok());
+        Ok(())
     }
 }

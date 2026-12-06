@@ -8,7 +8,8 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 
 ## Features
 
-- Read and send texts, including picture messages, with names from the phone's contacts.
+- Read and send texts with names from the phone's contacts. Picture messages from the phone show in the
+  thread and can be saved. Send pictures from the computer too: photos are made smaller to fit.
 - Phone notifications on the desktop. Reply to messaging apps, use the notification's buttons, or
   dismiss it on the phone. Optionally send the computer's notifications to the phone.
 - Send files and links to the phone by dropping them on the window. Files shared from the phone go to
@@ -21,6 +22,9 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 - From the phone: use it as a touchpad and keyboard or a presentation remote, lock the screen, change the
   volume, ring the computer, and run commands you set up in Settings.
 - Type on the phone from the computer's keyboard (Keyboard page).
+- Calls through the computer over Bluetooth (PipeWire 1.4 or newer): answer, decline, dial, talk on the
+  computer's speakers and microphone, mute, a keypad for phone menus, switch between two calls, and
+  Answer or Decline right on the desktop pop-up.
 - Ring the phone to find it. See its battery and signal.
 - Open phone apps in their own windows with scrcpy (Android 10 or newer, Wireless debugging).
 - Search contacts and start a text from them.
@@ -59,15 +63,23 @@ page).
 tether status                         # battery, signal, notifications
 tether threads                        # list conversations
 tether sms --to +15551234567 "On my way"
+tether sms --to +15551234567 --attach photo.jpg "Look at this"
 tether share ~/Pictures/photo.jpg     # send a file or a link
 tether clip "some text"               # set the phone's clipboard
 tether type "hello"                   # type into the phone
 tether ring                           # ring the phone
 tether media toggle                   # play or pause the phone's music
 tether apps spotify                   # open a phone app in a window
+tether call pickup                    # answer a ringing call, or hang up (good on a shortcut key)
+tether call mute                      # microphone off, or back on
+tether call 5551234567                # call a number through the phone
+tether -d galaxy ping                 # choose a phone by name or id when several are paired
+tether status --json                  # JSON for scripts (also devices, threads, thread)
+tether log                            # where the service's log is, for bug reports
 ```
 
-Run `tether --help` for the full list.
+Run `tether --help` for the full list. Commands exit with status 1 and a one-line reason when
+something goes wrong (Tether isn't running, no phone is paired, the phone is away).
 
 ## Troubleshooting
 
@@ -81,7 +93,9 @@ Connect app. On Samsung phones, also set Settings > Apps > KDE Connect > Battery
 Remote input from the phone works on X11 without extra tools. On Wayland, install `ydotool`, `wtype` or
 `dotool`. Volume control from the phone needs `pactl` (PulseAudio or PipeWire) or `wpctl`.
 
-Calls are only reported. The audio stays on the phone.
+KDE Connect on its own only reports calls; the sound stays on the phone. To answer and talk on the
+computer, pair the phone with the computer over Bluetooth too (PipeWire 1.4 or newer). Settings, Calls
+says what's missing and shows the steps.
 
 ## Building
 
