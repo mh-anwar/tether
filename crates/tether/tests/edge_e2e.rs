@@ -317,6 +317,33 @@ async fn empty_file_without_a_payload_is_saved() -> Result<()> {
     Ok(())
 }
 
+/// kdeconnect-kde connects to a payload port whenever a packet carries transfer info, then waits for
+/// bytes that an empty file never has; every file queued behind it is lost. Upstream sends none.
+#[tokio::test]
+async fn empty_file_is_sent_without_a_payload_connection() -> Result<()> {
+    let api = start_daemon().await?;
+    let sim = api.paired().await?;
+    let source = api.dir.join("nothing.txt");
+    std::fs::write(&source, b"")?;
+    let mark = sim.received().len();
+    api.device_call(&sim, "share_file", json!({"path":source}))
+        .await?;
+    let got = sim
+        .wait_for(
+            "kdeconnect.share.request",
+            json!({"filename":"nothing.txt"}),
+            mark,
+            WAIT,
+        )
+        .await?;
+    assert_eq!(got.packet.payload_size, Some(0));
+    assert!(
+        got.packet.payload_transfer_info.is_none(),
+        "an empty file must not offer a payload port"
+    );
+    Ok(())
+}
+
 /// Our own announcement (looped back by the network) never creates a device.
 #[tokio::test]
 async fn own_announcement_is_ignored() -> Result<()> {

@@ -22,7 +22,7 @@ opts.set_capability("browserName", "wry")
 opts.set_capability("tauri:options", {"application": os.environ["TETHER_APP"]})
 d = webdriver.Remote(command_executor=os.environ["WD_URL"], options=opts)
 # The window redraws regions on every event, so a found element can go stale between steps.
-wait = WebDriverWait(d, 20, ignored_exceptions=(StaleElementReferenceException,))
+wait = WebDriverWait(d, 20, ignored_exceptions=(StaleElementReferenceException, ElementClickInterceptedException))
 failures = []
 
 
@@ -198,16 +198,20 @@ try:
         text_shown("Battery > Unrestricted")
         rows = d.find_elements(By.CSS_SELECTOR, ".readiness-list li")
         assert len(rows) == 17
-        texts = d.find_element(By.CSS_SELECTOR, '.readiness-list [data-feature="texts"]')
+        # Read in one script call each: a held element goes stale when the list is redrawn.
+        feature = lambda f: d.execute_script(
+            "const e = document.querySelector('.readiness-list [data-feature=' + arguments[0] + ']');"
+            "return e ? { text: e.textContent, svg: !!e.querySelector('svg') } : null", f)
+        texts = wait.until(lambda _: feature("texts"))
         if "kdeconnect.sms.messages" in os.environ.get("FAKE_PHONE_OMIT_CAPABILITIES", ""):
-            assert "Not on this phone" in texts.text
+            assert "Not on this phone" in texts["text"]
         else:
             # The stand-in phone has sent conversations, so texts are proven to work.
-            assert "Working" in texts.text
+            assert "Working" in texts["text"]
             # The stand-in phone also reported its battery, so that must not wait.
-            assert "Working" in d.find_element(By.CSS_SELECTOR, '.readiness-list [data-feature="battery"]').text
-            assert "Texts" in d.find_element(By.CSS_SELECTOR, ".feature-chips").text
-        assert texts.find_elements(By.CSS_SELECTOR, "svg")
+            assert "Working" in feature("battery")["text"]
+            assert "Texts" in d.execute_script("return document.querySelector('.feature-chips').textContent")
+        assert texts["svg"]
         # With nothing received yet, each page points at the right switch on the phone.
         d.execute_script("window.savedContacts = state.contacts; window.savedThreads = state.threads; window.savedKeyboard = state.keyboardActive; state.threads = new Map(); state.keyboardActive = false; renderList()")
         try:
@@ -423,9 +427,19 @@ try:
 
     def notification_icons():
         # The fake phone sends WhatsApp's and Spotify's icons as payloads; other apps keep a letter.
-        wait.until(lambda _: d.execute_script(
-            "return [...document.querySelectorAll('.note-card .app-row img.app-icon-img')]"
-            ".some((i) => i.complete && i.naturalWidth > 0)"))
+        try:
+            wait.until(lambda _: d.execute_script(
+                "return [...document.querySelectorAll('.note-card .app-row img.app-icon-img')]"
+                ".some((i) => i.complete && i.naturalWidth > 0)"))
+        except Exception:
+            # Say which side lost the icon: the window's copy or the service's.
+            print("      window icons:", d.execute_script(
+                "return JSON.stringify(Object.values(state.notifications).map((n) => [n.app, n.icon_hash, n.icon_path]))"))
+            print("      service icons:", d.execute_async_script(
+                "const done = arguments[arguments.length - 1];"
+                "api('device_data', { device: state.deviceId }).then((x) => done(JSON.stringify("
+                "Object.values(x.notifications).map((n) => [n.app, n.icon_hash, n.icon_path]))));"))
+            raise
         wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".note-card .app-row .app-badge"))
         # An icon file that has gone (pruned cache) turns back into the letter.
         app = d.execute_script(
@@ -588,12 +602,17 @@ try:
         # Right-to-left text lays itself out: the element picks its direction from its content.
         assert d.execute_script("return [...document.querySelectorAll('.note-card .b')].every((e) => e.dir === 'auto')")
         phone_sends("12-xss-gone", {"type": "kdeconnect.notification", "body": {"id": "xss-test", "isCancel": True}})
+        # The removal redraws the panel; the next check must not start while that is still coming.
+        wait.until(lambda _: d.execute_script(
+            "return !Object.values(state.notifications).some((n) => n.id === 'xss-test')"))
     check("phone text with HTML in it shows as text", hostile_text_stays_text)
 
     def reply_box_survives_redraw():
-        card = wait.until(EC.visibility_of_element_located((By.XPATH,
-            "//article[contains(@class,'note-card')][.//button[normalize-space(.)='Reply']]")))
-        card.find_element(By.XPATH, ".//button[normalize-space(.)='Reply']").click()
+        def open_reply(_):
+            # A notification arriving redraws the panel between finding the card and clicking it.
+            d.find_element(By.XPATH, "//article[contains(@class,'note-card')]//button[normalize-space(.)='Reply']").click()
+            return True
+        wait.until(open_reply)
         field = wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".reply-box input"))
         assert d.switch_to.active_element == field, "the reply box didn't take focus"
         field.send_keys("Half a sentence")
@@ -610,6 +629,7 @@ try:
         assert d.find_element(By.CSS_SELECTOR, ".feed").is_displayed()
         assert d.switch_to.active_element.text.strip() == "Reply"
         phone_sends("14-redraw-gone", {"type": "kdeconnect.notification", "body": {"id": "redraw-test", "isCancel": True}})
+        wait.until(lambda _: d.execute_script("return !state.notifications['redraw-test']"))
     check("a reply being typed survives new notifications; Escape closes only it", reply_box_survives_redraw)
 
     def dialog_keyboard():

@@ -61,6 +61,9 @@ pub async fn start_daemon_with(mdns: bool, env: &[(&str, &std::ffi::OsStr)]) -> 
         .env("XDG_STATE_HOME", dir.join("state"))
         .env("TETHER_PORT", port.to_string())
         .env("TOKIO_WORKER_THREADS", "2")
+        // Loopback only, so a real phone or KDE Connect on the LAN can't find or join a test run.
+        // The mDNS test needs the real network and is the one exception.
+        .env("TETHER_BIND", if mdns { "0.0.0.0" } else { "127.0.0.1" })
         .envs(env.iter().copied())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")

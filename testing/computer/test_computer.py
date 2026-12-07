@@ -7,7 +7,7 @@ BIN=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target'))/'debug'
 W=Path(os.environ.get('TETHER_UI_DIR','/tmp/tw-computer'))/'protocol'
 W.mkdir(parents=True, exist_ok=True)
 env=os.environ.copy()
-env.update(XDG_CONFIG_HOME=str(W/'cfg'),XDG_DATA_HOME=str(W/'data'),XDG_RUNTIME_DIR=str(W/'run'),DISPLAY=':71',FAKE_COMPUTER_DIR=str(W),PATH=f'{ROOT}/testing/computer:'+env['PATH'],RUST_LOG='info')
+env.update(TETHER_BIND='127.0.0.1',XDG_CONFIG_HOME=str(W/'cfg'),XDG_DATA_HOME=str(W/'data'),XDG_RUNTIME_DIR=str(W/'run'),DISPLAY=':71',FAKE_COMPUTER_DIR=str(W),PATH=f'{ROOT}/testing/computer:'+env['PATH'],RUST_LOG='info')
 env.pop('WAYLAND_DISPLAY',None)
 for p in [W/'cfg/tether',W/'run']: p.mkdir(parents=True,exist_ok=True)
 (W/'run').chmod(0o700)

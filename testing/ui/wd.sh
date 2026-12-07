@@ -12,6 +12,9 @@ DISPLAY_NUM=${WD_DISPLAY:-:59}
 PORT=${WD_PORT:-14444}
 TEST=${1:-$ROOT/testing/ui/test_window.py}
 export TOKIO_WORKER_THREADS=2 LP_NUM_THREADS=2 WEBKIT_DISABLE_COMPOSITING_MODE=1
+# Hermetic: the daemon (and the window's own daemon) listen on loopback only and neither broadcast nor
+# use mDNS, so a real KDE Connect device on the LAN can't join the run. The fake phone dials 127.0.0.1.
+export TETHER_BIND=127.0.0.1
 export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_STATE_HOME=$W/state XDG_RUNTIME_DIR=$W/run DISPLAY=$DISPLAY_NUM
 mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 [ -f "$W/cfg/tether/config.json" ] || echo "{\"device_name\":\"Workstation\",\"mirror_notifications\":false,\"downloads_dir\":\"$W/dl\"}" > "$W/cfg/tether/config.json"
@@ -19,6 +22,10 @@ mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 # Every run starts from the same phone-apps state: stand-in adb/scrcpy, never paired for apps.
 export FAKE_APPS_DIR=$W/apps-wd TETHER_ADB=$ROOT/testing/apps/adb TETHER_SCRCPY=$ROOT/testing/apps/scrcpy
 rm -rf "$FAKE_APPS_DIR" "$W/data/tether/apps-paired" "$W/data/tether/apps-connect-address" && mkdir -p "$FAKE_APPS_DIR"
+# The service keeps the phone's conversations between runs; a thread an earlier run's checks added (the
+# fake phone doesn't know it) would be picked by later checks that send to the first thread. Start clean.
+# Icons too: the service downloads one only when it isn't on disk, and CI always starts without them.
+rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/icons"
 # Call mute goes through a stand-in wpctl; the microphone starts unmuted.
 export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
 rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"
@@ -39,6 +46,8 @@ export DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
 "$BIN/tether" daemon > "$W/daemon.log" 2>&1 & pids+=($!)
 sleep 2
 DAEMON_PORT=$(sed -n 's/.* on tcp \([0-9]*\).*/\1/p' "$W/daemon.log" | head -1)
+# Proof that nothing outside this machine can reach it (fails the run if it could).
+"$ROOT/testing/ui/assert_hermetic.sh" "${pids[1]}" "$DAEMON_PORT"
 export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 : > "$FAKE_MOUSEPAD_LOG"
 # The test drops packets here for the fake phone to send (untrusted text, extra notifications).

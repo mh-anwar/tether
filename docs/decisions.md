@@ -79,3 +79,17 @@
   emulator or another phone while the window names yours.
 - **Positioning**: Tether's reason to exist is what other KDE Connect desktops can't do (phone apps, calls),
   not a nicer copy of what they do. See positioning.md.
+
+## Calls: what PipeWire's telephony service does (read from PipeWire master, `spa/plugins/bluez5/backend-native.c`, 2026-11)
+Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the unit-test fake) depend on it.
+- Methods reply when the phone says OK and state changes follow as signals; errors are
+  `org.pipewire.Telephony.Error.{Failed,NotSupported,InvalidFormat,InvalidState,InProgress,CME}`.
+  Answer works only on "incoming", SendTones only with "active"; Dial takes `0-9 A-D # * + ,` up to 80
+  characters; `HangupAll` with no call never replies; a Bluetooth drop removes calls without a
+  "disconnected" state; call ids are reused.
+- Keypad: PipeWire passes the string straight into one AT+VTS, which takes a single key, so `SendTones` goes one
+  key at a time. Switching to a held call is `SwapCalls` (`HoldAndAnswer` needs a waiting call).
+- `Call1.Hangup` works in every state (CHUP, CHLD=1 or CHLD=0 as fits). There is no Hold button for a single
+  call: PipeWire only sends AT+CHLD=2 from `SwapCalls` with a held call or `HoldAndAnswer`. Revisit if PipeWire adds it.
+- Real PipeWire may update its objects only after replying; calls are re-read after every action and once more
+  after a poke, so the second round covers that. Check on a real phone.

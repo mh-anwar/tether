@@ -41,6 +41,17 @@ Setup on a new machine: `cargo install tauri-driver --locked`; WebKitWebDriver i
 `webkitgtk-webdriver` on Debian/Ubuntu (`webkit2gtk4.1-devel` ships it on Fedora). Add a check to
 `test_window.py` for every new screen or flow. Screenshots (below) are still how to judge looks.
 
+Hermetic runs: every test daemon is started with `TETHER_BIND=127.0.0.1` (`wd.sh`, `run.sh`, the tray, media,
+computer and calls scripts, and `tests/support` for the Rust e2e suites). That binds its TCP, UDP and payload
+ports to loopback only and turns off UDP broadcast and mDNS, so a real KDE Connect device on the LAN (an unpaired
+"Ix" used to turn up in window runs) or a Docker container on the bridge can't reach it. `wd.sh` then runs
+`testing/ui/assert_hermetic.sh`, which fails the run unless every socket of the daemon is on 127.0.0.1 and its
+port refuses connections to the machine's other addresses. Phones are reached by address (`tether connect
+127.0.0.1:PORT`), never by discovery. The one test that needs the real network, the mDNS e2e in
+`protocol_e2e.rs`, passes `TETHER_BIND=0.0.0.0`. In production `TETHER_BIND` is unset and nothing changes.
+Window runs and the interop run no longer interfere through the Docker bridge, but still run one after the
+other on this box (they share CPU and timing).
+
 Calls: `testing/ui/wd.sh testing/ui/test_calls.py` starts `testing/ui/fake_telephony.py` (a stand-in for
 PipeWire's `org.pipewire.Telephony`, driven by stdin: `gateway`, `ring <number>`, `remote_hangup`) on the
 window's session bus and checks setup steps, answer, decline, sound here, dial and hang up; it saves

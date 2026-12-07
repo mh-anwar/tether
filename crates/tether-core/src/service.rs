@@ -254,7 +254,7 @@ impl Service {
         });
 
         tokio::spawn(accept_loop(inner.clone(), listener));
-        if inner.config.mdns {
+        if inner.config.mdns && !discovery::isolated() {
             tokio::spawn(mdns_loop(inner.clone()));
         }
         if udp_listening {
@@ -563,8 +563,15 @@ impl Service {
                 .map(|l| l.cert.clone())
                 .ok_or_else(|| Error::NotConnected(id.into()))?
         };
-        let (listener, port) = payload::bind_payload_listener().await?;
         packet.payload_size = Some(size as i64);
+        // An empty file has no payload connection, as in kdeconnect-android and kdeconnect-kde
+        // (`hasPayload` is `payloadSize != 0`). With transfer info, kdeconnect-kde connects, waits
+        // for bytes that never come, and every file queued behind it in that share is never saved.
+        if size == 0 {
+            self.send(id, packet)?;
+            return Ok(0);
+        }
+        let (listener, port) = payload::bind_payload_listener().await?;
         packet.payload_transfer_info = Some(
             json!({"port": port})
                 .as_object()
@@ -1160,13 +1167,15 @@ impl Inner {
                 }
             }
         }
-        drop(devs);
+        // Emitted before the lock is released: an update built from the state read above must not
+        // reach listeners after a later one (a notification's icon arriving in between).
         for u in updates {
             self.emit(Event::Update {
                 device_id: id.to_string(),
                 update: u,
             });
         }
+        drop(devs);
     }
 
     fn on_pair_packet(&self, d: &mut Dev, p: &Packet) {
@@ -1479,11 +1488,13 @@ impl Inner {
         };
         n.icon_path = Some(path.to_string_lossy().into());
         let n = n.clone();
-        drop(devs);
+        // Emitted under the lock so it can't overtake the notification's own update (which carries
+        // no icon yet): the window would keep the letter badge.
         self.emit(Event::Update {
             device_id: id,
             update: Update::Notification(Notification { silent: true, ..n }),
         });
+        drop(devs);
     }
 
     /// Expires pairing requests and redials paired devices that went away.
@@ -1601,12 +1612,13 @@ impl Inner {
 use plugins::Notification;
 
 async fn bind_tcp() -> Result<(TcpListener, u16)> {
+    let ip = discovery::bind_ip()?;
     if std::env::var_os("TETHER_PORT").is_some() {
         let port = discovery::port()?;
-        return Ok((TcpListener::bind(("0.0.0.0", port)).await?, port));
+        return Ok((TcpListener::bind((ip, port)).await?, port));
     }
     for port in MIN_TCP_PORT..=MAX_TCP_PORT {
-        if let Ok(l) = TcpListener::bind(("0.0.0.0", port)).await {
+        if let Ok(l) = TcpListener::bind((ip, port)).await {
             return Ok((l, port));
         }
     }

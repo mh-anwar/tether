@@ -8,6 +8,8 @@ permissions:
   contents: read
 jobs:
   description:
+    # Dependency bots can't fill the template; the check stays strict for people.
+    if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
       - name: Check the description

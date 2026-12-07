@@ -40,6 +40,29 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **A raw API client waits forever on a bad request**: it doesn't any more; a line that isn't a JSON
   object with a string `method` gets `{"id": <its id or null>, "error": ...}`. A client must still skip
   `{"event": ...}` lines and replies to other ids on the same connection.
+- **A window check fails now and then with `StaleElementReference` or `ElementClickIntercepted`**: the window
+  redraws a region on every event (notifications, battery, the phone reconnecting), so an element found a
+  moment ago is gone, and a toast can sit over a button. `test_window.py`'s `wait` retries both; hold no
+  element across steps. Read text and state in one `execute_script` call, and find-and-click inside one
+  retried function (`click()`, `open_reply`).
+- **A test run sees, or is joined by, a real KDE Connect device on the LAN** (an unpaired "Ix" showed up
+  in window tests; Docker containers reached the host's test service over the bridge): test daemons
+  listened on every interface and broadcast. Every test daemon now sets `TETHER_BIND=127.0.0.1`, which
+  binds TCP, UDP and payload ports to that address and turns off broadcast and mDNS (see
+  docs/testing.md, window tests, "Hermetic runs"). A new test script that starts a daemon must set it too.
+- **Interop `share_files`: files sent to kdeconnectd never land in Downloads (not even the empty one)**: an
+  empty file sent with a payload port (`payloadTransferInfo`) makes kdeconnect-kde connect and wait for bytes
+  that never come; its share plugin queues files one at a time, so everything behind the empty file waits
+  forever. Not a KIO problem in the image. Send no transfer info when the size is 0 (kdeconnect-android and
+  kdeconnect-kde do the same; `hasPayload` is `payloadSize != 0`). The peer image also creates
+  `~/Downloads` itself, since a container has no desktop to make it.
+- **The window kept the letter badge although the icon was on disk**, or a text scheduled for "now" stayed in
+  the thread as "Sends today": the window mixed a snapshot with the events that arrived while it was on its
+  way. `loadDevice()` replaced the notification list with a snapshot older than an icon event (the window
+  now re-applies notification changes that arrived during the load), the service emitted an icon update
+  that overtook the notification's own update (events are now sent while the device lock is held), and the
+  schedule dialog added its own copy of a text the service had already sent (it asks for the list now).
+  Rule: when the UI applies a reply and events about the same thing, the service's current state wins.
 
 ## This box
 - **Phones/daemons don't find each other locally**: broadcast UDP doesn't loop back on this host. Use

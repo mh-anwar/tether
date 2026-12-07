@@ -11,7 +11,7 @@ D=${MEDIA_DISPLAY:-:72}
 PORT=${WD_PORT:-14872}
 rm -rf "$W"; mkdir -p "$W"/cfg/tether "$W"/data "$W"/run "$W"/control "$W"/dl && chmod 700 "$W"/run
 echo "{\"device_name\":\"Workstation\",\"mirror_notifications\":false,\"clipboard_sync\":false,\"auto_update\":false,\"downloads_dir\":\"$W/dl\"}" > "$W/cfg/tether/config.json"
-export XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_RUNTIME_DIR=$W/run DISPLAY=$D FAKE_PHONE_CONTROL=$W/control
+export TETHER_BIND=127.0.0.1 XDG_CONFIG_HOME=$W/cfg XDG_DATA_HOME=$W/data XDG_RUNTIME_DIR=$W/run DISPLAY=$D FAKE_PHONE_CONTROL=$W/control
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
