@@ -63,6 +63,13 @@ Traps that already cost time. Add new ones here with the symptom first.
   that overtook the notification's own update (events are now sent while the device lock is held), and the
   schedule dialog added its own copy of a text the service had already sent (it asks for the list now).
   Rule: when the UI applies a reply and events about the same thing, the service's current state wins.
+- **`mdns_discovery_uses_tls_and_pairing` times out on this box**: another process holds UDP 5353 (an `adb`
+  server started with mDNS, avahi) and answers or swallows the query. `ss -ulpn | grep 5353` shows who; it
+  passes on CI. Don't stop someone's adb server for it.
+- **`phone_cancels_mid_request_then_pairs` (and any test that re-pairs right after `paired()`) failed one run
+  in eight**: the simulator's greeting (battery, player list, the track, the cover) was still arriving after
+  the test asked to pair again, and a packet from a device that isn't paired cancels its pairing request
+  (as upstream). `paired()` now waits until the whole greeting has been answered.
 
 ## This box
 - **Phones/daemons don't find each other locally**: broadcast UDP doesn't loop back on this host. Use
