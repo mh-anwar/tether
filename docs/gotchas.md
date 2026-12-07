@@ -27,6 +27,18 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **Autostart looks off inside the sandbox although it's on**: the portal writes the entry on the host,
   invisible to the app; `config/tether/autostart-portal` is the record.
 
+- **Release build fails at "Updating org.gnome.Sdk" with `Invalid cross-device link`, then a segfault in
+  `xvfb-run`**: Flathub published a newer SDK than the builder image holds, and ostree can't rename the
+  image's lower overlay layer. The `flatpak` job's "Make the runtimes updatable" step copies
+  `/var/lib/flatpak` into the writable layer first; keep it (2026-12-06).
+- **Store screenshots taken here show strangers' devices**: the Devices page lists real KDE Connect devices
+  on this box's network. Filter `state.devices` to the stand-in phone before saving, and hide the port
+  warning banner (`state.me.discoveryListening`), which only shows because other peers run here.
+- **`flatpak-builder-lint repo` says `appstream-missing-screenshots`** although the metainfo lists them: the
+  URLs point at `main` and the pictures aren't there yet (a branch build). `appstream-external-screenshot-url`
+  and `appstream-screenshots-not-mirrored-in-ostree` are expected outside Flathub's own build, which
+  mirrors screenshots to dl.flathub.org.
+
 ## Testing
 - **`run.sh start` says Xvfb runs but the window can't open the display**: `pgrep -f "Xvfb :57"` also
   matches your own shell when the command line you ran contains that text. Don't mention it in the same
