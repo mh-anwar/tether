@@ -552,12 +552,7 @@ fn downloads_dir() -> PathBuf {
 /// Opens the saved package with the desktop's software installer, where there is one.
 fn open_installer(file: &Path) {
     if let Some(open) = which("xdg-open") {
-        let _ = std::process::Command::new(open)
-            .arg(file)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        let _ = crate::exec::spawn_detached(std::process::Command::new(open).arg(file));
     }
 }
 

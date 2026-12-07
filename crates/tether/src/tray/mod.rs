@@ -368,12 +368,7 @@ pub(crate) async fn open_window() -> bool {
         sibling.is_file().then_some(sibling)
     });
     let program = program.unwrap_or_else(|| PathBuf::from("tether-app"));
-    let started = std::process::Command::new(&program)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if let Err(e) = started {
+    if let Err(e) = crate::exec::spawn_detached(&mut std::process::Command::new(&program)) {
         info!(
             "tray: could not open the window ({}): {e}",
             program.display()
