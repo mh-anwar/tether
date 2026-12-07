@@ -10,6 +10,21 @@ use std::{
 use anyhow::{anyhow, bail, Context, Result};
 use tokio::process::Command;
 
+/// Starts a program we don't wait for (the window, xdg-open, an installer) and reaps it on a thread.
+/// A dropped `std::process::Child` is never waited on, so each one would stay a zombie under the
+/// daemon until it exits.
+pub fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p)
@@ -130,5 +145,16 @@ pub async fn fetch_text(url: &str, timeout: Duration) -> Result<Option<String>> 
         Some(22) if is_curl => Ok(None),
         Some(8) if !is_curl => Ok(None),
         _ => bail!("check the internet connection"),
+    }
+}
+
+#[cfg(test)]
+mod spawn_detached_tests {
+    use super::spawn_detached;
+
+    #[test]
+    fn starts_a_program_and_reports_a_missing_one() {
+        assert!(spawn_detached(&mut std::process::Command::new("true")).is_ok());
+        assert!(spawn_detached(&mut std::process::Command::new("tether-no-such-program")).is_err());
     }
 }

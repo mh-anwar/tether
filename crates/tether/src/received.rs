@@ -1,13 +1,9 @@
 //! Shared files, links and text are handled in the daemon, even with the window closed.
 use tether_core::{plugins::Update, Event, Service};
 pub fn open(path: &str) -> anyhow::Result<()> {
-    std::process::Command::new("xdg-open")
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    Ok(())
+    Ok(crate::exec::spawn_detached(
+        std::process::Command::new("xdg-open").arg(path),
+    )?)
 }
 static HISTORY: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
 pub fn history() -> Vec<serde_json::Value> {
