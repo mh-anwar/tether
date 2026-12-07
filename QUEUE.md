@@ -16,9 +16,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   the app disclosed, everything built from source, and a longer public history. Owner decides: submit
   personally now (expect questions on history and AI use), wait a few months of public releases, or ship
   our own Flatpak repo first (Q47).
-- Q39 **Phone apps without wireless debugging**: proposal in docs/decisions.md (a small optional companion
-  app, "Tether Screen", using Android's screen sharing; adb stays as an Advanced path). Owner to pick it,
-  the cheap stopgap (adb stays reachable until the phone reboots), or neither.
+- Q39 **Phone apps without wireless debugging**: building the companion app "Tether Screen"
+  (docs/companion-app.md); adb stays as the Advanced path.
 - Q40 **Logo**: "Links" is applied; "Orbit" and "Leash" are in docs/logo/ (sheet.png). Owner to confirm.
 
 ## Needs a real phone

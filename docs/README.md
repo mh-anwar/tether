@@ -11,6 +11,7 @@ when you learn something (one line on why is enough). The task list is `../QUEUE
 | [testing.md](testing.md) | How to test each layer here on a headless box, with the exact commands |
 | [positioning.md](positioning.md) | What other Linux phone apps do, and what only Tether does |
 | [real-phone-checklist.md](real-phone-checklist.md) | The owner's test script for what needs a real phone and laptop, with what to capture when a step fails |
+| [companion-app.md](companion-app.md) | Tether Screen, the optional phone app for phone apps without wireless debugging: protocol, pairing, video, input, what Android forces |
 | [flathub.md](flathub.md) | Getting onto Flathub: blockers and remaining work |
 | [logo/](logo/README.md) | The app icon, tray and panel icons: the three concepts, where each file lives, how to regenerate |
 | [gotchas.md](gotchas.md) | Traps that cost time once; check before debugging something odd |
