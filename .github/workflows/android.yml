@@ -1,0 +1,73 @@
+name: Android
+# Tether Screen, the optional phone app (android/tether-screen). Builds and lints on every change;
+# each release (a v* tag, released by release.yml) gets the signed APK attached. Separate from release.yml so the desktop
+# release never waits on, or breaks because of, the phone app.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+    # release.yml publishes with the workflow token, which starts no other workflow, so follow the
+    # tag rather than the release event.
+    tags: ["v*"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android/tether-screen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key
+        # Releases are signed with the project's key, kept only in the repository's secrets, so
+        # every version installs over the last one. Forks without it build unsigned.
+        env:
+          KEYSTORE_B64: ${{ secrets.TETHER_SCREEN_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "TETHER_SCREEN_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build and lint
+        env:
+          TETHER_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.TETHER_SCREEN_KEYSTORE_PASSWORD }}
+          TETHER_SCREEN_KEY_ALIAS: ${{ secrets.TETHER_SCREEN_KEY_ALIAS }}
+          TETHER_SCREEN_KEY_PASSWORD: ${{ secrets.TETHER_SCREEN_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleDebug assembleRelease lintDebug
+      - name: Collect
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/out/tether-screen-$version-debug.apk"
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/tether-screen-$version.apk"
+          fi
+          ls -l "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tether-screen-apk
+          path: ${{ runner.temp }}/out/*.apk
+      - name: Attach to the release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          apk=$(ls "$RUNNER_TEMP"/out/tether-screen-*.apk | grep -v -- -debug.apk | head -1)
+          if [ -z "$apk" ]; then echo "::error::No signed APK: set the TETHER_SCREEN_KEYSTORE secrets"; exit 1; fi
+          # release.yml creates the release when its slower build ends; wait for it (40 min at most).
+          for _ in $(seq 80); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" "$apk" --clobber

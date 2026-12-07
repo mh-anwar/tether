@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tether Screen</string>
+    <string name="accessibility_summary">Lets Tether on your computer tap and type on this phone</string>
+    <string name="accessibility_description">Tether Screen lets a computer you paired with show this phone\'s screen and tap, swipe and type on it. It only acts on what the computer sends while you share your screen with it. It keeps Tether Screen ready after the phone restarts.</string>
+
+    <string name="intro">Use this phone\'s apps from your computer. Tether on the computer shows this screen in a window, and you tap and type from there.</string>
+
+    <string name="step_pair_title">1. Pair with your computer</string>
+    <string name="step_pair_none">On the computer, open Tether, go to Apps and choose Send pairing link. Then tap the notification from KDE Connect on this phone.</string>
+    <string name="step_pair_done">Paired with %1$s.</string>
+    <string name="remove">Remove</string>
+    <string name="removed">%1$s removed</string>
+
+    <string name="step_access_title">2. Turn on Tether Screen</string>
+    <string name="step_access_off">Tether Screen taps and types for your computer through Android\'s accessibility settings. Open them, choose Tether Screen and turn it on.</string>
+    <string name="step_access_restricted">If the switch is greyed out, Android blocked it because the app came from outside an app store. Open App info, tap the three dots at the top and choose Allow restricted settings, then try again.</string>
+    <string name="step_access_on">On. Your computer can connect.</string>
+    <string name="open_accessibility">Open accessibility settings</string>
+    <string name="open_app_info">Open App info</string>
+
+    <string name="step_share_title">3. Share the screen</string>
+    <string name="step_share_idle">When you open an app on the computer, this phone asks to share its screen. Tap Start now.</string>
+    <string name="step_share_on">Sharing this screen with your computer.</string>
+    <string name="stop_sharing">Stop sharing</string>
+
+    <string name="pair_title">Pair with %1$s?</string>
+    <string name="pair_body">%1$s will be able to see this phone\'s screen while you share it, and tap and type on it. Only allow a computer you use.</string>
+    <string name="pair_allow">Allow</string>
+    <string name="pair_cancel">Cancel</string>
+    <string name="pair_bad_link">This pairing link isn\'t valid. On the computer, send a new one.</string>
+    <string name="pair_done">Paired with %1$s</string>
+
+    <string name="channel_sharing">Screen sharing</string>
+    <string name="channel_requests">Requests from your computer</string>
+    <string name="notif_sharing">Sharing your screen with your computer</string>
+    <string name="notif_request_title">Your computer wants to show this screen</string>
+    <string name="notif_request_text">Tap to share it</string>
+    <string name="channel_problems">Problems</string>
+    <string name="notif_refused_title">Tether Screen can\'t tap for your computer</string>
+    <string name="notif_refused_text">Android cut it off, which can happen after an update. Tap here, choose Tether Screen, and turn it off and on again.</string>
+    <string name="step_access_stuck">Android lists Tether Screen as on, but it isn\'t running, which can happen after an update. Open accessibility settings, choose Tether Screen, and turn it off and on again.</string>
+    <string name="port_busy">Another app is using the port Tether Screen needs (1765). Restart the phone and try again.</string>
+</resources>
