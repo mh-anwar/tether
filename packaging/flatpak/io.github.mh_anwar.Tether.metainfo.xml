@@ -26,6 +26,20 @@
       <li>Use the phone as a touchpad, keyboard and presentation remote, and to lock the screen, change the volume, control music and run commands you set up</li>
     </ul>
   </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Text from the computer, with the phone's notifications beside your conversations</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/mh-anwar/tether/main/docs/screenshots/store/messages.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Open the phone's apps in their own windows</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/mh-anwar/tether/main/docs/screenshots/store/apps.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>See which phone features work and how to turn on the rest</caption>
+      <image type="source" width="1280" height="800">https://raw.githubusercontent.com/mh-anwar/tether/main/docs/screenshots/store/devices.png</image>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">io.github.mh_anwar.Tether.desktop</launchable>
   <url type="homepage">https://github.com/mh-anwar/tether</url>
   <url type="bugtracker">https://github.com/mh-anwar/tether/issues</url>
@@ -45,6 +59,11 @@
     <color type="primary" scheme_preference="dark">#1f2a40</color>
   </branding>
   <releases>
+    <release version="1.2.0" date="2026-12-06">
+      <description>
+        <p>Calls through the computer: answer, decline, mute, use the keypad and switch between calls from the desktop, with the call's sound here (Bluetooth hands-free). Texts can be scheduled to send later, and picture messages can be sent from the window. Quiet mode gathers phone notifications into one summary, and pop-ups show the phone app's buttons. The window has resizable columns and a new logo. The Flatpak now carries everything phone apps need, so nothing is downloaded on first use.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-16">
       <description>
         <p>Phone apps open once each in their own window, show which are open, and can be closed from Tether; older Android phones fall back to screen mirroring. The tray icon has a right-click menu, shows the phone and its battery, and marks unread texts. Notifications show the phone app's icon. Phones whose KDE Connect app still offers the camera can send a new photo straight to Downloads.</p>

@@ -2,7 +2,8 @@
 
 Flathub is the curated Flatpak store that GNOME Software, KDE Discover and most distros show. Status: Tether
 builds as a Flatpak (`packaging/flatpak/io.github.mh_anwar.Tether.yml`), and every release attaches
-`Tether-x86_64.flatpak` (the `flatpak` job in `.github/workflows/release.yml`). It is not on Flathub yet.
+`Tether-x86_64.flatpak` (the `flatpak` job in `.github/workflows/release.yml`). It is not on Flathub, and
+an agent can't put it there: see "Flathub's rules" below.
 
 ## Building it
 
@@ -12,9 +13,9 @@ flatpak-builder --user --install --force-clean flatpak-build packaging/flatpak/i
 flatpak run io.github.mh_anwar.Tether
 ```
 
-Needs the GNOME 50 runtime and SDK and the `rust-stable` SDK extension from Flathub. Without a local
+Needs the GNOME 51 runtime and SDK and the `rust-stable` SDK extension from Flathub. Without a local
 flatpak, the CI image works under (rootless) Docker:
-`docker run --privileged -v "$PWD:/src" -w /src ghcr.io/flathub-infra/flatpak-github-actions:gnome-50 flatpak-builder ...`.
+`docker run --privileged -v "$PWD:/src" -w /src ghcr.io/flathub-infra/flatpak-github-actions:gnome-51 flatpak-builder ...`.
 
 Never run `flatpak-builder` or other container builds on the shared dev box; let CI build it (run the
 Release workflow by hand with workflow_dispatch) or use a machine of your own.
@@ -38,9 +39,13 @@ Flathub's whole app list, which takes minutes on a loaded box.
 - The tray icon owns `io.github.mh_anwar.Tether.StatusNotifierItem-<pid>-1` instead of
   `org.kde.StatusNotifierItem-<pid>-1`: an app may own names under its own id without a wildcard
   permission, and tray hosts accept any name.
-- Phone apps: scrcpy and adb still download into the app's data folder
-  (`~/.var/app/io.github.mh_anwar.Tether/data/tether/helpers`) over wireless debugging. USB debugging
-  would need `--device=all`, which the manifest doesn't ask for.
+- Phone apps: adb and scrcpy are part of the Flatpak (modules `adb` and `scrcpy` in the manifest;
+  `TETHER_ADB`/`TETHER_SCRCPY` point at them), so nothing downloads on first use. adb is Google's
+  prebuilt platform-tools (x86_64 only, needs only libc); scrcpy's client is built against the runtime's
+  SDL3 and FFmpeg, with upstream's prebuilt `scrcpy-server` (the half that runs on the phone; building it
+  needs the Android SDK). H.264 decoding comes from the runtime's `codecs-extra` extension, which Flatpak
+  installs with the runtime; not yet seen decoding on a real desktop. USB debugging would need
+  `--device=all`, which the manifest doesn't ask for.
 - Updates: a copy from Flathub is updated by the store; the `.flatpak` bundle has no remote, so it checks
   GitHub and points at the releases page (`update.rs`, `origin` in `/.flatpak-info`).
 - Pinning phone apps to the app menu goes through the Dynamic Launcher portal (`flatpak.rs`
@@ -51,58 +56,84 @@ Flathub's whole app list, which takes minutes on a loaded box.
   records the pin for the Apps page. The window still hides the pin button in the Flatpak
   (`state.me.flatpak` in `ui/app.js`) until this has been tried on a real desktop.
 - Hidden in the Flatpak, because the sandbox can't deliver them: sending this computer's notifications to
-  the phone (needs `BecomeMonitor` on the session bus, which the D-Bus proxy refuses) and the "install
-  updates by themselves" switch.
+  the phone and the "install updates by themselves" switch. Notifications to the phone need
+  `BecomeMonitor` on the session bus, which the D-Bus proxy refuses; only `--socket=session-bus` (the
+  whole bus, no proxy) would allow it. Decided 2026-12-06: don't ask for it. It undoes most of the
+  sandbox for one optional feature that is off by default, Flathub reviewers reject it without a strong
+  reason, and the feature works in every other package (.deb, .rpm, AppImage, tarball). A future source
+  that needs no bus monitoring (a desktop portal for notifications, if one appears) would bring it back.
 - Commands the phone runs execute inside the sandbox, so host programs aren't there; the Settings text
   says so. Remote mouse and keyboard need `dotool`/`ydotool`/`wtype`, which the sandbox lacks, so the
   phone's remote input reports itself unavailable unless X11 is in use. Screen lock falls back to
   `org.freedesktop.ScreenSaver` when `loginctl` is missing. The release workflow's "Programs in the
-  runtime" step lists what GNOME 50 has. First build (2026-11-16): `pactl`, `paplay`, `pw-play`, `sftp` and
+  runtime" step lists what the runtime has. First build (GNOME 50, 2026-11-16): `pactl`, `paplay`, `pw-play`, `sftp` and
   `xdg-open` are there, so volume, ringing (through `paplay`) and the phone's files work;
   `canberra-gtk-play`, `loginctl` and `dotool` are missing, which the fallbacks above cover. Not yet
   checked: whether the runtime has the freedesktop sound files `paplay` plays, and whether the dock's unread
   count (`com.canonical.Unity.LauncherEntry` signal) gets through the D-Bus proxy.
 - Files from the phone can only be saved inside Downloads (`--filesystem=xdg-download`).
 
+## Flathub's rules (read 2026-12-06)
+
+Flathub's requirements (https://docs.flathub.org/docs/for-app-authors/requirements, "Generative AI
+policy") and the `AGENTS.md` in `flathub/flathub` say:
+- **Manifests must not contain AI-generated or AI-assisted content, even when disclosed.** The manifest in
+  this repo and `flathub-manifest.sh` were written by agents, so neither can go to Flathub. The owner
+  writes the Flathub manifest by hand (this repo's manifest and the notes here may be read as research).
+- **AI agents must not open or automate the submission PR**, or write its description, commit messages,
+  comments or replies to reviewers. The owner opens it and answers review personally.
+- **AI-generated material in the app must be disclosed** in the submission (which parts, roughly how
+  much). Most of Tether's code and docs were written with coding agents; say so. Reviewers may reject on
+  that alone.
+- **Development history**: a sustained public history, tagged releases and real use; apps that have
+  existed only a short time are generally not accepted. The repo went public in December 2026.
+- **Everything built from source**, runtime dependencies included; prebuilt files need a case-by-case
+  exception for well-known vendors. The Flatpak bundles Google's prebuilt adb and scrcpy's prebuilt
+  server, so a Flathub manifest would build adb from source (nmeum/android-tools: CMake, protobuf,
+  BoringSSL) and ask for an exception for `scrcpy-server` (it needs the Android SDK and Gradle).
+
+Without Flathub, the releases page's `.flatpak` bundle installs with a double-click in GNOME Software or
+Discover but doesn't update by itself. A Flatpak repository of our own (built by CI, served from GitHub
+Pages, installed from a `.flatpakref`) would give store installs and updates; not built yet.
+
 ## Blockers only the owner can clear
-- **The GitHub repo must be public.** Flathub builds from public sources and links to them.
+- **Flathub submission**: by the owner personally, per the rules above.
+- ~~The GitHub repo must be public.~~ Public since December 2026.
 - **App id** `io.github.mh_anwar.Tether`: Flathub verifies `io.github.<user>` ids against the GitHub
   account, so it must match the account that owns the repo (GitHub's `-` becomes `_`).
 - **License**: `GPL-3.0-or-later` (Cargo.toml, LICENSE). Change before going public if a different one is wanted.
 
 ## Work left (ours)
-The Flatpak has not been built yet (no flatpak-builder run outside CI). First: dispatch the Release
-workflow, install the bundle on a real desktop, and check start at login (the portal dialog), the tray
-icon, notifications and the runtime-programs list above.
 
 Done (2026-12-03, without a build):
-- `packaging/flatpak/flathub-manifest.sh <tag>` writes the Flathub copy of the manifest: the same build with
-  a `type: git` source pinned to the tag and its commit (plus `x-checker-data`, so Flathub's checker opens
-  a PR for each new `vX.Y.Z` tag). The checkout manifest keeps `type: dir` for CI and hand builds. Run it
-  from the Flathub repo checkout and commit the result next to `cargo-sources.json` made from the same tag.
+- `packaging/flatpak/flathub-manifest.sh <tag>` writes a copy of the manifest with a `type: git` source
+  pinned to the tag and its commit (plus `x-checker-data`). Agent-written, so under Flathub's rules its
+  output can't be submitted; it stays as a reference for the owner's own manifest.
 - `cargo-sources.sh` checked: its pinned flatpak-cargo-generator is the newest version of that file
   upstream and the hash matches.
-- Lint: `appstreamcli validate --pedantic` passes the metainfo (one pedantic note: the id has capitals,
-  which Flathub allows and changing the id is not worth it). `desktop-file-validate` passes the desktop
-  file after dropping the second main category (`Network;Utility;` listed Tether twice in some menus).
-  `flatpak-builder-lint manifest` on both manifests reports only "GNOME 51 runtime available".
-  Without flatpak on the dev box the linter ran from source with a stand-in for
-  `flatpak-builder --show-manifest`; `flatpak-builder-lint repo` needs a built repo and has not run.
-- Release notes in the metainfo cover every tag (0.1.0 to 1.1.0).
+- `appstreamcli validate --pedantic` passes the metainfo (one pedantic note: the id has capitals, which
+  Flathub allows). `desktop-file-validate` passes the desktop file.
+
+Done (2026-12-06, built by the Release workflow on GitHub):
+- GNOME 51 runtime (`runtime-version` in the manifest and the `gnome-51` builder image in `release.yml`).
+- adb and scrcpy bundled (see "How the sandbox changes Tether"). The "Bundled helpers" step installs the
+  bundle and runs `adb version` and `scrcpy --version` inside the sandbox.
+- Store screenshots (`docs/screenshots/store/`, light theme, 1280x800, the stand-in phone only) in the
+  metainfo, linked from `main`. Retake them with a WebDriver script like `testing/ui/test_window.py`'s
+  `screenshots` step; hide other KDE Connect devices on the network before saving.
+- The "Flathub lint" step runs `flatpak-builder-lint manifest` and `repo` from `org.flatpak.Builder` on
+  every Release build (non-blocking; read its log). First run: the manifest passes; the repo check
+  reported missing screenshots (added since) and `appstream-screenshots-not-mirrored-in-ostree`, which
+  only Flathub's own build fixes (it mirrors the screenshots). GNOME 51 sits on freedesktop 26.08: SDL
+  3.4 and FFmpeg 62 there; still missing from the runtime: `canberra-gtk-play`, `loginctl`, `dotool`.
+- Pinned phone apps: `apps_menu_set` already runs off the API's workers (`spawn_blocking`). The pin button
+  stays hidden in the Flatpak until someone pins, opens and unpins an app in a Flatpak on GNOME or KDE
+  (no desktop with portals here to try it on).
+- Notifications to the phone: stays hidden (decision above).
 
 Left:
-1. Move to the GNOME 51 runtime (the linter's one warning): `runtime-version: '51'` in the manifest and the
-   `gnome-51` builder image in `release.yml` together, then a dispatched Release build to prove it.
-2. Bundle `adb` (android-tools) and `scrcpy` (meson; SDL3 + FFmpeg) as modules and set `TETHER_ADB` /
-   `TETHER_SCRCPY`, so phone apps need no download (Flathub prefers no runtime downloads).
-3. Pinned phone apps: the service side is written (see above) but untried. Try it in a Flatpak on GNOME
-   or KDE, then show the pin button in the Flatpak (`ui/app.js`, the two `state.me?.flatpak` checks on
-   the Apps page) and run `apps_menu_set` off the API's worker threads (`spawn_blocking`, as
-   `settings_set` does), since it waits for the portal's dialog.
-4. Sending this computer's notifications: needs `--socket=session-bus` (Flathub asks for a reason) or a
-   different source of notifications; until then it stays hidden.
-5. Screenshots in the metainfo, hosted in the public repo (Flathub's `metainfo-missing-screenshots` is an
-   error at submission). Take them after the window redesign settles; the one in `docs/screenshots/`
-   predates it.
-6. Run `flatpak-builder-lint repo` on a real build and fix what it reports.
-7. Submit: fork `flathub/flathub`, add the manifest on a `new-pr` branch, open the PR, answer review.
+1. On a real desktop: install the bundle, check start at login (the portal dialog), the tray icon,
+   notifications, a phone app window (H.264 decoding through `codecs-extra`), and pinning.
+2. aarch64: adb from source (android-tools) would let the Flatpak build there; today the `adb` module is
+   x86_64 only.
+3. Flathub: the owner's own work under Flathub's rules above.

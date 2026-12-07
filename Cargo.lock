@@ -4130,7 +4130,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4158,7 +4158,7 @@ dependencies = [
 
 [[package]]
 name = "tether-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4173,7 +4173,7 @@ dependencies = [
 
 [[package]]
 name = "tether-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "hex",
  "libc",

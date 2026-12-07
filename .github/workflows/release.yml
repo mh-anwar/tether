@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Flathub's builder image: flatpak-builder plus the GNOME runtime and SDK the manifest names.
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       # The host's preinstalled toolchains are mounted so the first step can delete them: the image,
       # the GNOME SDK and a release build of the Tauri app don't fit in the runner's free space.
       options: >-
@@ -88,6 +88,15 @@ jobs:
           find /hostfree -mindepth 2 -maxdepth 2 -exec rm -rf {} +
           df -h /__w
 
+      # When Flathub has a newer SDK than the image, flatpak-builder updates the image's system
+      # installation and fails with "Invalid cross-device link": ostree renames directories that sit in
+      # the image's lower overlay layer. A copy lives wholly in the writable layer and updates fine.
+      - name: Make the runtimes updatable
+        run: |
+          cp -a /var/lib/flatpak /var/lib/flatpak.new
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.new /var/lib/flatpak
+
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v6
@@ -100,6 +109,7 @@ jobs:
         with:
           manifest-path: packaging/flatpak/io.github.mh_anwar.Tether.yml
           bundle: Tether-x86_64.flatpak
+          repo-dir: repo
           cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}
           upload-artifact: false
 
@@ -108,9 +118,28 @@ jobs:
       - name: Programs in the runtime
         continue-on-error: true
         run: |
-          flatpak run --command=sh org.gnome.Platform//50 -c \
+          flatpak run --command=sh org.gnome.Platform//51 -c \
             'for p in pactl paplay pw-play canberra-gtk-play sftp xdg-open loginctl dotool; do
                command -v "$p" || echo "missing: $p"; done'
+
+      # Flathub's own checks, on the manifest and on the built repo. They don't stop a release, so
+      # read their output here before a Flathub submission (docs/flathub.md).
+      - name: Flathub lint
+        continue-on-error: true
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          lint() { flatpak run --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
+          lint manifest packaging/flatpak/io.github.mh_anwar.Tether.yml
+          lint repo repo
+
+      # The bundled phone-app helpers start inside the sandbox.
+      - name: Bundled helpers
+        run: |
+          flatpak install --user -y --noninteractive ./Tether-x86_64.flatpak
+          flatpak run --command=adb io.github.mh_anwar.Tether version
+          flatpak run --command=scrcpy io.github.mh_anwar.Tether --version
+          flatpak run --command=sh io.github.mh_anwar.Tether -c 'ls -l /app/share/scrcpy/scrcpy-server; echo "TETHER_ADB=$TETHER_ADB TETHER_SCRCPY=$TETHER_SCRCPY"'
 
       - uses: actions/upload-artifact@v4
         with:

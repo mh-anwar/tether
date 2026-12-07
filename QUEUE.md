@@ -8,10 +8,14 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 
 ## Waiting on the owner
 
-- Q20 **Launch plan** (docs/positioning.md, "Going viral"): approve the order: public repo, Flathub, demo
-  video, then posts.
-- Q17a **Make the GitHub repo public**: owner said not yet (2026-11-12). Flathub and auto-update (Q29) wait on
-  it: a private repo's releases can't be seen by installed copies.
+- Q20 **Launch plan** (docs/positioning.md, "Going viral"): order agreed: public repo (done), Flathub,
+  demo video, then posts. 2026-12-06: Flathub is the owner's own step (Q17); v1.2.0 is the release to
+  launch with. Next for the owner: Flathub by hand or our own Flatpak repo (Q47), then the demo video.
+- Q17 **Flathub submission, by the owner** (docs/flathub.md, "Flathub's rules"): Flathub forbids
+  agent-written manifests and agent-opened or agent-answered submission PRs, wants AI-generated parts of
+  the app disclosed, everything built from source, and a longer public history. Owner decides: submit
+  personally now (expect questions on history and AI use), wait a few months of public releases, or ship
+  our own Flatpak repo first (Q47).
 - Q39 **Phone apps without wireless debugging**: proposal in docs/decisions.md (a small optional companion
   app, "Tether Screen", using Android's screen sharing; adb stays as an Advanced path). Owner to pick it,
   the cheap stopgap (adb stays reachable until the phone reboots), or neither.
@@ -47,7 +51,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   pop-ups. Checked with unit tests and the fake phone in the WebDriver test. Done when: a text scheduled
   for a few minutes ahead arrives from the owner's Samsung with the window closed, and a quiet-mode
   summary shows on the owner's desktop and opens the notifications.
-- [~] Q29 **Auto-update** goes live once the repo is public (Q17a).
+- [~] Q29 **Auto-update**: the repo is public, so installed copies can see new releases. Done
+  when: a copy of 1.1.0 or 1.2.0 on the owner's laptop offers the next release.
 
 ## Next
 
@@ -68,9 +73,10 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   (SwapCalls), call rows and a tooltip line in the tray, Call back / Send a text on missed-call
   pop-ups, decline with a text, and a "Calls through this computer" status in Settings, Calls. Checked against fakes only; on the real phone also
   check that the keypad reaches phone menus, Mute silences the far end, and Switch works.
-- [ ] Q17 **Flathub**: the Flatpak builds and ships with releases; left: source from a tag, bundled adb +
-  scrcpy, Dynamic Launcher for pinned apps, screenshots, lint, then the Flathub PR (docs/flathub.md, "Work
-  left"). Needs Q17a.
+- [ ] Q47 **Our own Flatpak repository** (idea, 2026-12-06): CI builds and signs a Flatpak repo, served
+  from GitHub Pages, installed from a `.flatpakref` link; GNOME Software and Discover then update Tether
+  like a store app. Gives store-style installs without Flathub. Done when: a fresh desktop installs from
+  the link and gets the next release as an update.
 
 ## Later
 
@@ -100,6 +106,9 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
+- 2026-12-06 Q17a: the repo is public. Flatpak (Q17, our side): GNOME 51 runtime, adb and scrcpy bundled
+  (no download for phone apps), store screenshots in the metainfo, Flathub's linter in the release build,
+  notifications-to-phone stays hidden in the Flatpak (decision in docs/flathub.md). v1.2.0 released.
 - 2026-12-06 Q42/Q43/Q44 and test hygiene (#19): the Dec 3 batch merged in #15. Window flakes fixed at
   their cause: an app icon arriving while the window loads (or right after its notification) no longer
   leaves the letter badge, and a text scheduled for "now" no longer sticks in the thread; five other
@@ -107,7 +116,6 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   Tether sent empty files with a payload port, which hangs kdeconnect-kde's queue (nothing behind the
   empty file was saved). Test daemons listen on loopback only (`TETHER_BIND`), checked by
   `testing/ui/assert_hermetic.sh`. CI: the window job's flaky checks; pr-record skips dependency bots.
-
 - 2026-12-05 Q37: the window CI job is required (no `continue-on-error`).
 - 2026-11-26 Q23: the command palette is an ARIA combobox (active option announced, match count in a
   live region, Tab stays in the dialog); checked in `test_window.py` (branch `work/2026-11-26`).
