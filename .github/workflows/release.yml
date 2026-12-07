@@ -88,6 +88,15 @@ jobs:
           find /hostfree -mindepth 2 -maxdepth 2 -exec rm -rf {} +
           df -h /__w
 
+      # When Flathub has a newer SDK than the image, flatpak-builder updates the image's system
+      # installation and fails with "Invalid cross-device link": ostree renames directories that sit in
+      # the image's lower overlay layer. A copy lives wholly in the writable layer and updates fine.
+      - name: Make the runtimes updatable
+        run: |
+          cp -a /var/lib/flatpak /var/lib/flatpak.new
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.new /var/lib/flatpak
+
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v6
