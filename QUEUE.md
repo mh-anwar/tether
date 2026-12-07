@@ -100,7 +100,7 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
-- 2026-12-06 Q42/Q43/Q44 and test hygiene (PR below): the Dec 3 batch merged in #15. Window flakes fixed at
+- 2026-12-06 Q42/Q43/Q44 and test hygiene (#19): the Dec 3 batch merged in #15. Window flakes fixed at
   their cause: an app icon arriving while the window loads (or right after its notification) no longer
   leaves the letter badge, and a text scheduled for "now" no longer sticks in the thread; five other
   checks no longer fail when the window redraws mid-step. The interop `share_files` scenario passes:
