@@ -136,8 +136,10 @@ async fn phone_cancels_mid_request_then_pairs() -> Result<()> {
     api.pair_state(&sim, "unpaired").await?;
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
+    let mark = sim.received().len();
     api.device_call(&sim, "accept", json!({})).await?;
     api.pair_state(&sim, "paired").await?;
+    api.greeted_and_answered(&sim, mark).await?;
     // A paired phone asking again (it was reset) is a new request, not an accept.
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;

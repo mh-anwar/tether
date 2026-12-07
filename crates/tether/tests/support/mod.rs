@@ -157,8 +157,35 @@ impl Daemon {
         let sim = self.sim().await?;
         sim.pair().await?;
         self.pair_state(&sim, "requested_by_peer").await?;
+        let mark = sim.received().len();
         self.device_call(&sim, "accept", json!({})).await?;
         self.pair_state(&sim, "paired").await?;
+        self.greeted_and_answered(&sim, mark).await?;
         Ok(sim)
+    }
+    /// The simulator greets right after it learns it is paired, ending with its player list, which
+    /// we answer with a now-playing request, which it answers in turn. Until then, packets of the greeting can still be on
+    /// their way, and a packet from a device that is no longer paired cancels its pairing request
+    /// (as upstream), so a test that re-pairs straight away would lose its request.
+    pub async fn greeted_and_answered(&self, sim: &Simulator, mark: usize) -> Result<()> {
+        sim.wait_for(
+            "kdeconnect.mpris.request",
+            json!({"requestNowPlaying": true}),
+            mark,
+            WAIT,
+        )
+        .await?;
+        // ... and the simulator answers with the track and then the cover, the last packets of the exchange.
+        self.until(
+            "device_data",
+            json!({"device": sim.identity().device_id}),
+            |v| {
+                v["media"]
+                    .as_object()
+                    .is_some_and(|m| m.values().any(|p| p["art_path"].is_string()))
+            },
+        )
+        .await?;
+        Ok(())
     }
 }
