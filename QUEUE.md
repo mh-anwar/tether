@@ -112,7 +112,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 - 2026-12-06 Q17a: the repo is public. Flatpak (Q17, our side): GNOME 51 runtime, adb and scrcpy bundled
   (no download for phone apps), store screenshots in the metainfo, Flathub's linter in the release build,
-  notifications-to-phone stays hidden in the Flatpak (decision in docs/flathub.md). v1.2.0 released.
+  notifications-to-phone stays hidden in the Flatpak (decision in docs/flathub.md). v1.2.0 released
+  (https://github.com/mh-anwar/tether/releases/tag/v1.2.0), with #19 and #20.
 - 2026-12-06 Q42/Q43/Q44 and test hygiene (#19): the Dec 3 batch merged in #15. Window flakes fixed at
   their cause: an app icon arriving while the window loads (or right after its notification) no longer
   leaves the letter badge, and a text scheduled for "now" no longer sticks in the thread; five other

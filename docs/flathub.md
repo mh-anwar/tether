@@ -114,7 +114,8 @@ Done (2026-12-03, without a build):
 - `appstreamcli validate --pedantic` passes the metainfo (one pedantic note: the id has capitals, which
   Flathub allows). `desktop-file-validate` passes the desktop file.
 
-Done (2026-12-06, built by the Release workflow on GitHub):
+Done (2026-12-06, built by the Release workflow on GitHub; shipped in
+https://github.com/mh-anwar/tether/releases/tag/v1.2.0):
 - GNOME 51 runtime (`runtime-version` in the manifest and the `gnome-51` builder image in `release.yml`).
 - adb and scrcpy bundled (see "How the sandbox changes Tether"). The "Bundled helpers" step installs the
   bundle and runs `adb version` and `scrcpy --version` inside the sandbox.
@@ -122,9 +123,10 @@ Done (2026-12-06, built by the Release workflow on GitHub):
   metainfo, linked from `main`. Retake them with a WebDriver script like `testing/ui/test_window.py`'s
   `screenshots` step; hide other KDE Connect devices on the network before saving.
 - The "Flathub lint" step runs `flatpak-builder-lint manifest` and `repo` from `org.flatpak.Builder` on
-  every Release build (non-blocking; read its log). First run: the manifest passes; the repo check
-  reported missing screenshots (added since) and `appstream-screenshots-not-mirrored-in-ostree`, which
-  only Flathub's own build fixes (it mirrors the screenshots). GNOME 51 sits on freedesktop 26.08: SDL
+  every Release build (non-blocking; read its log). On `main` (2026-12-07) the manifest passes and
+  the repo check reports only `appstream-external-screenshot-url` and
+  `appstream-screenshots-not-mirrored-in-ostree`, which only Flathub's own build clears (it mirrors the
+  screenshots). GNOME 51 sits on freedesktop 26.08: SDL
   3.4 and FFmpeg 62 there; still missing from the runtime: `canberra-gtk-play`, `loginctl`, `dotool`.
 - Pinned phone apps: `apps_menu_set` already runs off the API's workers (`spawn_blocking`). The pin button
   stays hidden in the Flatpak until someone pins, opens and unpins an app in a Flatpak on GNOME or KDE
