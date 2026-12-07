@@ -26,6 +26,14 @@ rm -rf "$FAKE_APPS_DIR" "$W/data/tether/apps-paired" "$W/data/tether/apps-connec
 # fake phone doesn't know it) would be picked by later checks that send to the first thread. Start clean.
 # Icons too: the service downloads one only when it isn't on disk, and CI always starts without them.
 rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/icons"
+# Tether Screen: a stand-in app inside the fake phone, never paired at the start, switch off.
+export FAKE_SCREEN_PORT=${FAKE_SCREEN_PORT:-17651} FAKE_SCREEN_LOG=$W/screen-input.jsonl
+export TETHER_SCREEN_ADDR=127.0.0.1:$FAKE_SCREEN_PORT
+rm -f "$W/data/tether/screen.json" "$FAKE_SCREEN_LOG"
+python3 - "$W/cfg/tether/config.json" <<'PY'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c.pop("screen_companion", None); json.dump(c, open(p, "w"))
+PY
 # Call mute goes through a stand-in wpctl; the microphone starts unmuted.
 export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
 rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"

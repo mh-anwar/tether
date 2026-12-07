@@ -287,6 +287,27 @@ fn sync_autostart() {
     }
 }
 
+/// The Phone screen window: the page reads the service's local feed, whose address and token come
+/// in the environment (not argv, which other users can read).
+fn open_phone_screen(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    let feed = json!({"url": var("TETHER_SCREEN_URL"), "token": var("TETHER_SCREEN_TOKEN")});
+    let title = Some(var("TETHER_SCREEN_TITLE"))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Phone screen".into());
+    let (w, h) = var("TETHER_SCREEN_SIZE")
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
+        .unwrap_or((400.0, 872.0));
+    tauri::WebviewWindowBuilder::new(app, "screen", tauri::WebviewUrl::App("screen.html".into()))
+        .title(title)
+        .inner_size(w, h)
+        .min_inner_size(240.0, 360.0)
+        .initialization_script(format!("window.TETHER_SCREEN = {feed};"))
+        .build()?;
+    Ok(())
+}
+
 // Ties this crate's build to the embedded ui/ files (see build.rs).
 const _UI_HASH: &str = env!("TETHER_UI_HASH");
 
@@ -305,7 +326,12 @@ fn main() {
             .status();
         std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
-    std::thread::spawn(sync_autostart);
+    // The Phone screen window of Tether Screen, started by the background service (see the tether
+    // crate's `screen` module); a process of its own so the service can close it like scrcpy's.
+    let phone_screen = std::env::args().nth(1).as_deref() == Some("--phone-screen");
+    if !phone_screen {
+        std::thread::spawn(sync_autostart);
+    }
     tauri::Builder::default()
         .manage(Daemon::default())
         .manage(Clip::default())
@@ -315,7 +341,15 @@ fn main() {
             relaunch,
             choose_files
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if phone_screen {
+                return open_phone_screen(app);
+            }
+            // The main window is described in tauri.conf.json but not created by Tauri itself, so
+            // the Phone screen process doesn't open one.
+            if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), cfg)?.build()?;
+            }
             tauri::async_runtime::spawn(connection_loop(app.handle().clone()));
             Ok(())
         })

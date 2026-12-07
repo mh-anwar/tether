@@ -44,6 +44,14 @@
   open ports at the connected KDE Connect phone's address (same fallback as pairing). Only an online
   adb transport counts as connected; its address is saved in `apps-connect-address` and retried later.
   Automatic reconnects do not overlap; port discovery runs at most once per minute per attempt.
+- `screen`: phone apps through Tether Screen, the optional phone app (companion-app.md). `screen.json` in
+  the data folder (0600) holds the pairing secret, the phone's KDE Connect id and, after the first
+  connection, the app's pinned certificate. One TLS connection to the app at the phone's KDE Connect
+  address, port 1765, opened on demand and kept with 15 s pings; requests carry ids, frames go into a
+  `watch` channel (newest only). `screen/http.rs` serves the Phone screen window on 127.0.0.1 with a
+  random token: `GET /frames` (multipart JPEG), `GET /state`, `POST /input`, `POST /share`. The window is
+  `tether-app --phone-screen` (address and token in its environment), tracked with the scrcpy windows so
+  Close on the Apps page works. `apps` asks `screen::active` first; off or unreachable, it's adb as before.
 - `update`: once a day (first 90 s after start) asks GitHub's latest-release API (`update_url` in config),
   compares with the running version, and for self-updating installs (AppImage, an `install.sh` folder)
   downloads, checks the release's `SHA256SUMS` and renames the new files over the old (running copies keep

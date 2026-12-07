@@ -1,6 +1,7 @@
 //! Scriptable Android protocol peer for integration tests and screenshots.
 //! Each connection records packets before scenario handling, including payload bytes.
 mod scenario;
+pub mod screen;
 
 use crate::{
     cert::LocalCert,

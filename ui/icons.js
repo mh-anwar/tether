@@ -1,6 +1,9 @@
 // Inline SVG icons (stroke style, 24px grid). Never font glyphs: they render as boxes on some systems.
 const ICONS = {
   check: '<path d="m5 12 4 4L19 6"/>',
+  back: '<path d="M15 5 8 12l7 7"/>',
+  home: '<circle cx="12" cy="12" r="6.5"/>',
+  recents: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   dot: '<circle cx="12" cy="12" r="2.5"/>',
   apps: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   pin: '<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6Z"/><path d="M12 15v5"/>',

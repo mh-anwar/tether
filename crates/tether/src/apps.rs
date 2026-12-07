@@ -415,6 +415,7 @@ pub async fn status(svc: &Service) -> Result<Value> {
         "ownWindows": own_windows(sdk),
         "windows": windows(),
         "installHint": install_hint(),
+        "screen": crate::screen::status(svc),
     }))
 }
 
@@ -872,6 +873,9 @@ async fn serial(svc: &Service) -> Result<String> {
 }
 
 pub async fn list(svc: &Service) -> Result<Value> {
+    if crate::screen::active(svc).await {
+        return crate::screen::list(svc).await;
+    }
     let serial = serial(svc).await?;
     if let Some((s, apps)) = &state().apps {
         if *s == serial {
@@ -912,6 +916,9 @@ fn scrcpy_error(out: &str) -> String {
 /// than Android 10 have no virtual displays, so their apps start on the phone's own screen and show in
 /// the one "Phone screen" window instead.
 pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<Value> {
+    if crate::screen::active(svc).await {
+        return crate::screen::open(svc, package).await;
+    }
     if package.is_some_and(|p| !valid_package(p)) {
         bail!("not an app package name");
     }
@@ -984,7 +991,7 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
 /// with `process::exit` (no destructors run, so `kill_on_drop` never fires), and a crash or SIGKILL
 /// runs no code at all. The kernel's parent-death signal covers every case. It is tied to the thread
 /// that spawned the child, which here is a Tokio worker that lives as long as the service.
-fn die_with_parent(cmd: &mut Command) {
+pub(crate) fn die_with_parent(cmd: &mut Command) {
     // SAFETY: the closure runs between fork and exec and only makes async-signal-safe calls
     // (prctl, getppid, _exit), allocating nothing.
     let parent = std::process::id() as libc::pid_t;
@@ -1090,6 +1097,45 @@ fn reserve_window(
 
 fn forget_window(id: u64) {
     open_windows().retain(|w| w.id != id);
+}
+
+/// The Phone screen window of Tether Screen (one per phone; every app shows in it). Returns false
+/// when it's open already. The window closes with the service, like scrcpy's.
+pub(crate) fn open_screen_window(
+    phone: &str,
+    spawn: impl FnOnce() -> Result<tokio::process::Child>,
+) -> Result<bool> {
+    let Some((id, close_rx)) = reserve_window(&format!("screen:{phone}"), None, "Phone screen")
+    else {
+        return Ok(false);
+    };
+    let mut child = match spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            forget_window(id);
+            return Err(e);
+        }
+    };
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = child.wait() => {}
+            _ = close_rx => { let _ = child.kill().await; }
+        }
+        forget_window(id);
+    });
+    Ok(true)
+}
+
+/// Closes Tether Screen's windows, after its pairing was forgotten.
+pub(crate) fn close_screen_windows() {
+    for w in open_windows()
+        .iter_mut()
+        .filter(|w| w.serial.starts_with("screen:"))
+    {
+        if let Some(tx) = w.close.take() {
+            let _ = tx.send(());
+        }
+    }
 }
 
 /// The app windows open now, for the Apps page.
@@ -1288,7 +1334,7 @@ fn menu_file(package: &str) -> Option<PathBuf> {
 /// two or more dot-separated parts, each a letter followed by letters, digits or underscores. The
 /// name reaches `adb shell`, whose argument string the phone's shell parses again, and file names in
 /// the app menu, so anything else is refused rather than escaped.
-fn valid_package(pkg: &str) -> bool {
+pub(crate) fn valid_package(pkg: &str) -> bool {
     let mut parts = 0;
     for part in pkg.split('.') {
         let mut chars = part.chars();

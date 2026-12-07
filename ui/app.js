@@ -519,8 +519,9 @@ async function restartTether() {
 }
 
 async function checkForUpdates() {
-  toast('Checking for updates', 'progress', 3000);
+  const busy = toast('Checking for updates', 'progress', 30000);
   await loadUpdate(true);
+  busy.remove();
   const u = state.update;
   if (!u) return toast("Couldn't check for updates", 'error');
   if (u.error) return toast(u.error, 'error');
@@ -1176,6 +1177,16 @@ function callsReadiness() {
       h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'calls-dial', onclick: dialDialog }, icon('call', 'sm'), 'Call a number'))));
 }
 
+async function forgetScreen() {
+  try {
+    await api('screen_forget');
+    toast('Tether Screen forgotten');
+    loadSettings();
+  } catch (e) {
+    toast(String(e), 'error');
+  }
+}
+
 async function quitTether() {
   try { await api('quit'); } catch (e) { toast(e.message || String(e), 'error'); }
 }
@@ -1205,7 +1216,13 @@ function settingsPanel(s, d, flatpak) {
         settingSwitch('allow_lock', 'Lock the screen'),
         settingSwitch('allow_volume', 'Change the volume'),
         settingSwitch('allow_ring', 'Ring this computer')),
-      commandsEditor(s.commands || [], flatpak)];
+      commandsEditor(s.commands || [], flatpak),
+      group('Phone apps', 'How phone apps reach this computer.',
+        settingSwitch('screen_companion', 'Use Tether Screen (experimental)',
+          'A small app on the phone shares its screen, with no developer settings. Apps open in one Phone screen window. Off: wireless debugging, one window per app.'),
+        s.screen_paired ? h('div', { class: 'setting' }, h('b', { text: 'Tether Screen is paired' }),
+          h('small', { text: 'Forget it to stop this computer from connecting. Remove the computer in Tether Screen on the phone as well.' }),
+          h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget Tether Screen'))) : null)];
     case 'files': return [
       group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
       group('Files', '', settingText('downloads_dir', 'Save files from the phone in', flatpak ? 'The whole path of a folder inside Downloads.' : 'The whole path of a folder.'))];
@@ -1441,7 +1458,9 @@ const apps = {
   formError: null,
   timer: null,
   polling: false,
-  serial: null, // adb device the list belongs to
+  serial: null, // adb device (or "screen:<phone>") the list belongs to
+  preferAdb: false, // "Use wireless debugging instead" on the Tether Screen setup
+  pairSent: false, // a Tether Screen pairing link went to the phone in this session
   // App name (lower case) -> icon file, learned from phone notifications, kept between runs.
   icons: (() => { try { return JSON.parse(localStorage.getItem('tether.appIcons') || '{}'); } catch { return {}; } })(),
   menu: new Set(), // packages with an entry in the desktop's app menu
@@ -1472,23 +1491,36 @@ async function pollApps() {
   apps.polling = false;
   if (state.view !== 'apps') return;
   const st = apps.status;
-  if (st.device) {
+  const via = appsVia(st);
+  if (via) {
     apps.setup = false;
-    if (st.device.serial !== apps.serial) {
-      // A different phone: its apps, not the last one's.
-      apps.serial = st.device.serial;
+    const key = via === 'screen' ? `screen:${st.screen.phone}` : st.device.serial;
+    if (key !== apps.serial) {
+      // A different phone (or the other way to it): its apps, not the last one's.
+      apps.serial = key;
       apps.list = null;
       apps.error = null;
     }
     if (!apps.list && !apps.loading && !apps.error) loadApps();
-  } else if (st.adb && st.scrcpy && !st.scrcpyTooOld && st.phase === 'idle' && !st.error && wantsSetup()) {
+  } else if (!screenSetupShown(st) && st.adb && st.scrcpy && !st.scrcpyTooOld && st.phase === 'idle' && !st.error && wantsSetup()) {
     // The setup screen shows the QR code straight away; nothing to click first.
     api('apps_pair_qr').then(pollApps).catch(() => {});
   }
   renderApps();
   const busy = st.phase && st.phase !== 'idle';
   clearTimeout(apps.timer);
-  apps.timer = setTimeout(pollApps, busy || !st.device ? 1500 : st.windows?.length ? 4000 : 10000);
+  apps.timer = setTimeout(pollApps, busy || !via ? 1500 : st.windows?.length ? 4000 : 10000);
+}
+
+/** How phone apps reach this computer right now: 'screen' (Tether Screen), 'adb', or null. */
+function appsVia(st) {
+  if (st?.screen?.enabled && st.screen.connected) return 'screen';
+  return st?.device ? 'adb' : null;
+}
+
+/** Tether Screen is switched on in Settings and not working yet: show its setup, not adb's. */
+function screenSetupShown(st) {
+  return !!st?.screen?.enabled && !st.screen.connected && !st.device && !apps.preferAdb;
 }
 
 function wantsSetup() {
@@ -1511,9 +1543,11 @@ async function openApp(app) {
   if (apps.opening) return;
   apps.opening = app ? app.package : 'screen';
   renderApps();
-  toast(app ? `Opening ${app.name}` : 'Opening your phone screen', 'progress', 4000);
+  // Gone once the answer is in, so it never sits next to the result.
+  const busy = toast(app ? `Opening ${app.name}` : 'Opening your phone screen', 'progress', 30000);
   try {
     const r = await api('apps_open', app ? { package: app.package, title: app.name } : { title: 'Phone screen' });
+    busy.remove();
     if (r?.alreadyOpen) toast(app ? `${app.name} is already open in its own window` : 'Your phone screen is already open');
     else if (r?.sharedScreen) toast(`${app.name} is open in the Phone screen window`);
     if (app) {
@@ -1523,6 +1557,7 @@ async function openApp(app) {
   } catch (e) {
     toast(String(e), 'error', 5000);
   }
+  busy.remove();
   apps.opening = null;
   pollApps();
 }
@@ -1544,14 +1579,55 @@ function renderApps() {
     if (!st) return h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Checking your phone' }));
     if (st.failed) return h('div', { class: 'empty' }, icon('alert'), h('p', { text: st.failed }),
       h('button', { class: 'btn', 'data-key': 'apps-retry', onclick: pollApps }, icon('refresh', 'sm'), 'Try again'));
+    if (appsVia(st)) return appsGrid(st);
+    if (screenSetupShown(st)) return screenSetup(st);
     if (!st.adb || !st.scrcpy || st.scrcpyTooOld) return appsHelper(st);
-    if (!st.device) return appsSetup(st);
-    return appsGrid(st);
+    return appsSetup(st);
   });
 }
 
 function appsIntro(title, text) {
   return h('div', { class: 'apps-intro' }, h('h1', { text: title }), h('p', { text }));
+}
+
+const SCREEN_DOWNLOAD = 'https://github.com/mh-anwar/tether/releases';
+
+async function sendScreenLink(kind) {
+  const d = device();
+  if (!d?.connected) return toast('Connect your phone first.', 'error');
+  try {
+    if (kind === 'pair') {
+      await api('screen_pair', { device: d.id });
+      apps.pairSent = true;
+      toast('Pairing link sent. Tap the notification on your phone.');
+    } else {
+      await api('share_url', { device: d.id, url: SCREEN_DOWNLOAD });
+      toast('Download page sent to your phone');
+    }
+  } catch (e) {
+    toast(String(e), 'error');
+  }
+  pollApps();
+}
+
+/** Setting up Tether Screen, the phone app that shares the screen without developer settings. */
+function screenSetup(st) {
+  const sc = st.screen;
+  const waiting = sc.paired && !sc.error;
+  return h('div', { class: 'apps-setup narrow', 'data-key': 'screen-setup' },
+    appsIntro("Use your phone's apps on this computer",
+      "Tether Screen is a small app for your phone that shares its screen with this computer and lets you tap and type from here. Apps open in one Phone screen window."),
+    h('ol', { class: 'steps' },
+      h('li', {}, h('b', { text: 'Install Tether Screen on your phone. ' }), 'Open the download page on the phone and install the app file. If Android asks, allow your browser to install apps.',
+        h('div', { class: 'row' }, h('button', { class: 'btn', 'data-key': 'screen-download', onclick: () => sendScreenLink('download') }, icon('send', 'sm'), 'Send download page to phone'))),
+      h('li', {}, h('b', { text: 'Pair it with this computer. ' }), 'Send the pairing link, tap the KDE Connect notification on your phone, then tap Allow.',
+        h('div', { class: 'row' }, h('button', { class: sc.paired ? 'btn' : 'btn primary', 'data-key': 'screen-pair', onclick: () => sendScreenLink('pair') }, icon('link', 'sm'), sc.paired ? 'Send a new pairing link' : 'Send pairing link'))),
+      h('li', {}, h('b', { text: 'Turn it on. ' }), 'Tether Screen opens Accessibility settings on your phone; turn Tether Screen on there. If the switch is greyed out, open App info for Tether Screen, tap the three dots and Allow restricted settings first.')),
+    sc.paired ? (sc.error
+      ? h('p', { class: 'note error', role: 'alert', 'data-key': 'screen-error' }, icon('alert', 'sm'), sc.error)
+      : h('div', { class: 'row' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), h('span', { class: 'hint', text: waiting ? 'Waiting for Tether Screen on your phone' : '' }))) : null,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn ghost link-btn', 'data-key': 'screen-use-adb', onclick: () => { apps.preferAdb = true; pollApps(); } }, 'Use wireless debugging instead')));
 }
 
 function appsHelper(st) {
@@ -1685,7 +1761,7 @@ function learnAppIcons() {
 }
 
 function appIcon(a) {
-  const path = apps.icons[a.name.toLowerCase()];
+  const path = a.icon || apps.icons[a.name.toLowerCase()];
   if (!path) return avatar(a.name, false);
   const img = h('img', { class: 'avatar app-icon', alt: '', src: T.core.convertFileSrc(path) });
   // The icon file may have been pruned; fall back to letters and forget it.
@@ -1715,7 +1791,7 @@ function appTile(a) {
 async function toggleMenuEntry(a) {
   const on = !apps.menu.has(a.package);
   try {
-    await api('apps_menu_set', { package: a.package, name: a.name, icon: apps.icons[a.name.toLowerCase()] || null, on });
+    await api('apps_menu_set', { package: a.package, name: a.name, icon: a.icon || apps.icons[a.name.toLowerCase()] || null, on });
     if (on) apps.menu.add(a.package); else apps.menu.delete(a.package);
     toast(on ? `${a.name} is in your app menu` : `${a.name} removed from your app menu`);
   } catch (e) {
@@ -1742,14 +1818,16 @@ function appsGrid(st) {
   return [
     h('div', { class: 'apps-head' },
       h('div', { class: 'row' },
-        h('div', {}, h('h1', { text: 'Apps' }), h('p', { class: 'sub', text: `From ${device()?.name || st.device.model || 'your phone'}.${state.me?.flatpak ? '' : " Pin an app to add it to this computer's app menu."}` })),
+        h('div', {}, h('h1', { text: 'Apps' }), h('p', { class: 'sub', text: `From ${device()?.name || st.screen?.phoneName || st.device?.model || 'your phone'}.${state.me?.flatpak ? '' : " Pin an app to add it to this computer's app menu."}` })),
         h('button', { class: 'btn', 'data-key': 'apps-screen', disabled: !!apps.opening, onclick: () => openApp(null) },
           apps.opening === 'screen' ? h('span', { class: 'spinner sm', 'aria-hidden': 'true' }) : icon('phone', 'sm'), 'Phone screen')),
       h('label', { class: 'search' }, icon('search', 'sm'),
         h('input', { type: 'search', 'data-key': 'apps-filter', placeholder: 'Search apps', 'aria-label': 'Search apps', value: apps.filter,
           oninput: (e) => { apps.filter = e.target.value; renderApps(); },
           onkeydown: (e) => { if (e.key === 'Enter' && shown[0]) openApp(shown[0]); } })),
-      st.ownWindows === false ? h('p', { class: 'note', 'data-key': 'apps-shared-note' }, icon('alert', 'sm'),
+      appsVia(st) === 'screen' ? h('p', { class: 'note', 'data-key': 'apps-screen-note' }, icon('phone', 'sm'),
+        'Through Tether Screen, apps open on your phone and show in the Phone screen window, one at a time.') : null,
+      appsVia(st) === 'adb' && st.ownWindows === false ? h('p', { class: 'note', 'data-key': 'apps-shared-note' }, icon('alert', 'sm'),
         `Your phone runs Android ${st.device.android || '9 or older'}, so apps open on its own screen, shown in the Phone screen window. With Android 10 or newer each app gets a window of its own.`) : null,
       openWindows(st)),
     body,

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phone screen</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="screen.css">
+</head>
+<body class="phone-screen">
+  <main class="stage" id="stage" tabindex="0" aria-label="Your phone's screen. Click to tap, drag to swipe, type to enter text, Escape goes back.">
+    <img id="screen" alt="" draggable="false">
+    <div class="status" id="status" role="status" aria-live="polite">
+      <div class="spinner" id="status-spinner" aria-hidden="true"></div>
+      <p id="status-text">Connecting to your phone</p>
+      <button class="btn primary" id="status-action" type="button" hidden>Share again</button>
+    </div>
+  </main>
+  <nav class="bar" aria-label="Phone buttons">
+    <button class="btn ghost icon-only" type="button" data-key="back" aria-label="Back" title="Back (Escape)"><span data-icon="back"></span></button>
+    <button class="btn ghost icon-only" type="button" data-key="home" aria-label="Home" title="Home"><span data-icon="home"></span></button>
+    <button class="btn ghost icon-only" type="button" data-key="recents" aria-label="Recent apps" title="Recent apps"><span data-icon="recents"></span></button>
+  </nav>
+  <script src="icons.js"></script>
+  <script src="screen.js"></script>
+</body>
+</html>

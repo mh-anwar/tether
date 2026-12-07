@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stand-in for `tether-app --phone-screen` in tests without a display: records how it was started,
+# then reads the frame stream like the window's <img> does until it is stopped.
+[ "$1" = "--phone-screen" ] || exit 2
+dir=${FAKE_WINDOW_DIR:?}
+{
+  echo "url=$TETHER_SCREEN_URL"
+  echo "token=$TETHER_SCREEN_TOKEN"
+  echo "title=$TETHER_SCREEN_TITLE"
+  echo "size=$TETHER_SCREEN_SIZE"
+} > "$dir/started.tmp" && mv "$dir/started.tmp" "$dir/started"
+exec curl -sN "$TETHER_SCREEN_URL/frames?t=$TETHER_SCREEN_TOKEN" -o "$dir/frames.bin"
