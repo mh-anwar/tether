@@ -10,12 +10,12 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 
 - Q20 **Launch plan** (docs/positioning.md, "Going viral"): order agreed: public repo (done), Flathub,
   demo video, then posts. 2026-12-06: Flathub is the owner's own step (Q17); v1.2.0 is the release to
-  launch with. Next for the owner: Flathub by hand or our own Flatpak repo (Q45), then the demo video.
+  launch with. Next for the owner: Flathub by hand or our own Flatpak repo (Q47), then the demo video.
 - Q17 **Flathub submission, by the owner** (docs/flathub.md, "Flathub's rules"): Flathub forbids
   agent-written manifests and agent-opened or agent-answered submission PRs, wants AI-generated parts of
   the app disclosed, everything built from source, and a longer public history. Owner decides: submit
   personally now (expect questions on history and AI use), wait a few months of public releases, or ship
-  our own Flatpak repo first (Q45).
+  our own Flatpak repo first (Q47).
 - Q39 **Phone apps without wireless debugging**: proposal in docs/decisions.md (a small optional companion
   app, "Tether Screen", using Android's screen sharing; adb stays as an Advanced path). Owner to pick it,
   the cheap stopgap (adb stays reachable until the phone reboots), or neither.
@@ -73,7 +73,7 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   (SwapCalls), call rows and a tooltip line in the tray, Call back / Send a text on missed-call
   pop-ups, decline with a text, and a "Calls through this computer" status in Settings, Calls. Checked against fakes only; on the real phone also
   check that the keypad reaches phone menus, Mute silences the far end, and Switch works.
-- [ ] Q45 **Our own Flatpak repository** (idea, 2026-12-06): CI builds and signs a Flatpak repo, served
+- [ ] Q47 **Our own Flatpak repository** (idea, 2026-12-06): CI builds and signs a Flatpak repo, served
   from GitHub Pages, installed from a `.flatpakref` link; GNOME Software and Discover then update Tether
   like a store app. Gives store-style installs without Flathub. Done when: a fresh desktop installs from
   the link and gets the next release as an update.
