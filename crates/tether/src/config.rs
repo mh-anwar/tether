@@ -39,6 +39,9 @@ pub struct Config {
     pub update_url: Option<String>,
     /// The window's note about GNOME having no tray was read and closed.
     pub tray_note_dismissed: bool,
+    /// Phone apps through the Tether Screen companion app instead of wireless debugging
+    /// (experimental until checked on real phones; docs/companion-app.md).
+    pub screen_companion: bool,
     #[serde(skip)]
     pub data_dir: PathBuf,
 }
@@ -67,6 +70,7 @@ impl Default for Config {
             auto_update: true,
             update_url: None,
             tray_note_dismissed: false,
+            screen_companion: false,
             data_dir: PathBuf::new(),
         }
     }
@@ -204,6 +208,8 @@ pub fn settings() -> Result<Value> {
         "autostart": crate::autostart::is_enabled(),
         "tray_missing": crate::tray::missing(),
         "tray_note_dismissed": cfg.tray_note_dismissed,
+        "screen_companion": cfg.screen_companion,
+        "screen_paired": cfg.data_dir.join("screen.json").exists(),
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -316,6 +322,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "auto_update"
             | "send_notifications"
             | "mute_media"
+            | "screen_companion"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
             }
@@ -341,7 +348,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
 
 /// Writes through a private temporary file and a rename, so a crash or a full disk leaves the
 /// old file whole rather than half written. Private because commands the phone may run live here.
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {

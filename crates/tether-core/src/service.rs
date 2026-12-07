@@ -310,6 +310,16 @@ impl Service {
         &self.inner.config.data_dir
     }
 
+    /// Our certificate (DER) and TLS settings, for Tether's own connections that present the same
+    /// identity (Tether Screen, see `screen`).
+    pub fn cert_der(&self) -> &[u8] {
+        &self.inner.cert.cert_der
+    }
+
+    pub fn tls(&self) -> &TlsContext {
+        &self.inner.tls
+    }
+
     pub fn key_pem(&self) -> String {
         self.inner.cert.key_pem()
     }

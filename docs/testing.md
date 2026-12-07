@@ -146,6 +146,31 @@ pillow`), write `"<name> <password>" > $FAKE_APPS_DIR/scanned`. Pair-by-code acc
 pairing-code screen (the form then fills in the address). `TETHER_SCRCPY=` (empty) shows the helper-download screen.
 Use the stand-ins here rather than the real adb: its server listens on localhost:5037, shared with everyone on the box.
 
+## Tether Screen (no phone needed, or the Android emulator)
+- Protocol and handshake: `cargo test -p tether-core screen` (HMAC vectors, the pairing link, framing,
+  and the TLS handshake against `sim::screen::FakeScreen`: pairing, pinning, strangers refused).
+- Daemon end to end: `box heavy -- cargo test -p tether --test screen_e2e`: the real daemon, the stand-in
+  KDE Connect phone, `FakeScreen`, and `testing/screen/window` (a stand-in window that reads the frame feed
+  with curl). Covers pairing by link, the app list, open, the window feed, input, Close, declined sharing,
+  forgetting.
+- Window: `testing/ui/wd.sh testing/ui/test_screen.py`. wd.sh starts the fake phone with
+  `FAKE_SCREEN_PORT`, so it "taps" the pairing link like a person would. The Phone screen window is its own
+  process, so the test checks it with `xdotool` and a screenshot of the virtual display.
+- Real app on the emulator (this box has KVM): SDK in `~/android-sdk`, JDK 21 in `~/jdks/21`.
+  ```sh
+  export ANDROID_HOME=~/android-sdk JAVA_HOME=~/jdks/21 PATH=~/android-sdk/platform-tools:$PATH
+  (cd android/tether-screen && ./gradlew assembleDebug)
+  ~/android-sdk/emulator/emulator -avd ts34 -no-window -no-audio -gpu swiftshader_indirect -port 5580 &
+  adb -s emulator-5580 install -r android/tether-screen/app/build/outputs/apk/debug/app-debug.apk
+  adb -s emulator-5580 shell settings put secure enabled_accessibility_services app.tether.screen/app.tether.screen.ScreenService
+  adb -s emulator-5580 forward tcp:17652 tcp:1765
+  ```
+  Run a daemon with `TETHER_SCREEN_ADDR=127.0.0.1:17652` and `"screen_companion": true`. The emulator has
+  no KDE Connect, so write `screen.json` (`{"phone":"emulator","secret":"<64 hex>"}`) in the daemon's data
+  folder and open the same link on the emulator: `adb shell am start -a android.intent.action.VIEW -d
+  '"tetherscreen://pair?v=1&id=<device_id>&name=Test&fp=<sha256 of cert.der>&s=<secret>"'`, then tap Allow.
+  "Start now" is at the lower right of the dialog. See gotchas.md before using `uiautomator`.
+
 ## Window pages: Files, Contacts, Keyboard, Devices
 `test_window.py` covers each, and writes light and dark screenshots of them plus 720 and 1000 px layouts to
 `$TETHER_SHOTS` (default: `shots/` next to the test's config folder); the README's pictures in

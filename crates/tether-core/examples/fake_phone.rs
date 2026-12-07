@@ -1,4 +1,5 @@
 //! Stand-in phone. Optional third argument: JSON-lines control socket.
+//! `FAKE_SCREEN_PORT` also runs a stand-in Tether Screen app (see `sim::screen`).
 use std::{path::PathBuf, time::Duration};
 use tether_core::{sim::Simulator, Packet};
 
@@ -32,6 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     media_test_control(sim.clone());
     file_control(sim.clone());
+    screen_app(sim.clone()).await?;
     loop {
         if sim.connect(addr).await.is_ok() {
             if !dir.join("paired").exists() {
@@ -158,4 +160,51 @@ fn file_control(sim: Simulator) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     });
+}
+
+/// Opt-in stand-in for the Tether Screen app on `127.0.0.1:$FAKE_SCREEN_PORT`. It "taps" every
+/// `tetherscreen://` link the computer shares, as the real phone's notification would be tapped.
+/// `FAKE_SCREEN_CONSENT` (grant, deny, wait) answers the sharing dialog; input received is appended
+/// to `$FAKE_SCREEN_LOG` as JSON lines.
+async fn screen_app(sim: Simulator) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use tether_core::sim::screen::{Consent, FakeScreen};
+    let Some(port) = std::env::var("FAKE_SCREEN_PORT").ok() else {
+        return Ok(());
+    };
+    let screen = FakeScreen::start(format!("127.0.0.1:{port}").parse()?).await?;
+    screen.set_consent(Consent::from_name(
+        &std::env::var("FAKE_SCREEN_CONSENT").unwrap_or_default(),
+    ));
+    let log = std::env::var_os("FAKE_SCREEN_LOG").map(PathBuf::from);
+    tokio::spawn(async move {
+        use std::io::Write;
+        let (mut seen, mut logged) = (0, 0);
+        loop {
+            let received = sim.received();
+            seen = seen.min(received.len());
+            for r in &received[seen..] {
+                if let Some(url) = r.packet.body.get("url").and_then(|u| u.as_str()) {
+                    if url.starts_with("tetherscreen://") {
+                        println!("tether screen link opened: {}", screen.accept_link(url));
+                    }
+                }
+            }
+            seen = received.len();
+            let input = screen.input();
+            if let (Some(log), true) = (&log, input.len() > logged) {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log)
+                {
+                    for v in &input[logged..] {
+                        let _ = writeln!(f, "{v}");
+                    }
+                }
+                logged = input.len();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+    Ok(())
 }

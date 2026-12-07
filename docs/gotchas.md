@@ -12,6 +12,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   and cargo's fingerprint looks at that checkout's files. `touch` the files you changed (for the window,
   also `ui/*` and `crates/tether-app/src/main.rs`) before building, and copy the binaries away before a
   long window test so another thread's build can't replace them mid-run.
+- **A test or check fails on code that is plainly there ("could not find `screen` in `tether_core`")**:
+  another checkout rebuilt the shared crate from its own sources in the middle of yours. When two
+  sessions work on different branches at once, give this worktree its own `CARGO_TARGET_DIR` (a full
+  build is ~15 minutes with `-j 2`).
 - **`target/` size**: ~3.3 GB with the window app. `cargo clean` past ~15 GB.
 
 ## Flatpak
@@ -267,3 +271,24 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **The microphone stays muted after Tether crashed or was restarted mid-call**: fixed by a marker,
   `~/.local/state/tether/mic-muted-for-call`, written while Tether has it muted; the next Tether unmutes
   once no call is live. Delete the marker to make Tether forget.
+
+## Tether Screen (the phone app)
+- **The accessibility service stops while testing on the emulator**: `adb shell uiautomator dump` (and any
+  UiAutomation) turns every other accessibility service off while it runs, so Tether Screen's server goes
+  away and connections drop. Take screenshots with `adb exec-out screencap -p` and tap known coordinates
+  with `adb shell input tap` instead.
+- **App crash "NetworkOnMainThreadException" when the service stops**: closing a TLS socket writes
+  close_notify, which Android forbids on the main thread. `Session.close` and `Server.stop` close on a
+  thread of their own.
+- **Gradle says "Unsupported class file major version"**: Android's Gradle plugin needs JDK 17 or 21, not
+  the box's Java 25. `JAVA_HOME=~/jdks/21`.
+- **Self-deadlock in the stand-in phone**: `if s.lock().a && s.lock().b` holds the first guard while taking
+  the second; a std `Mutex` isn't reentrant, and under `#[tokio::test]` the whole test hangs with no
+  timeout firing. Take one guard and read both fields.
+- **The Phone screen window says the app "isn't answering" right after `adb root`**: restarting adbd
+  drops every `adb forward`. Set the forward again; the daemon reconnects by itself within a few seconds.
+- **The window waits on "tap Start now" but the phone shows no dialog**: an app opened on top of
+  Android's sharing dialog closes it unanswered (ConsentActivity is `noHistory`). The phone now reports
+  an unanswered dialog as turned down, and asks again when the computer is the one that opened the app.
+- **A click on "Share again" tapped the phone instead**: the picture's pointer handler captured clicks
+  on the status card above an old picture. Input now goes to the phone only while the picture is live.

@@ -16,8 +16,14 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   the app disclosed, everything built from source, and a longer public history. Owner decides: submit
   personally now (expect questions on history and AI use), wait a few months of public releases, or ship
   our own Flatpak repo first (Q47).
-- Q39 **Phone apps without wireless debugging**: building the companion app "Tether Screen"
-  (docs/companion-app.md); adb stays as the Advanced path.
+- [~] Q39 **Phone apps without wireless debugging** (2026-12-06): the companion app "Tether Screen"
+  (android/tether-screen, docs/companion-app.md) and the desktop side are built, behind Settings > Phone
+  access > "Use Tether Screen (experimental)". Verified on an Android 14 emulator against the real daemon
+  and window: pairing, app list with icons, launch, live picture, taps, typing, back/home, scrolling,
+  rotation, turning sharing down, reconnecting. adb stays as the Advanced path. Waits on the owner: a
+  release (or pre-release) so the APK gets attached (android.yml does it), then install it on the phone
+  and try the steps; then decide whether the switch stops being experimental. The release signing key is
+  backed up outside the repo and stored as GitHub secrets (TETHER_SCREEN_*).
 - Q40 **Logo**: "Links" is applied; "Orbit" and "Leash" are in docs/logo/ (sheet.png). Owner to confirm.
 
 ## Needs a real phone
@@ -84,8 +90,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 ## Later
 
 - [ ] Q13 **Drag-and-drop send** verified for real (needs a session with a window manager or the owner).
-- [ ] Q18 **Real app icons for every app**: icons now come from notifications; the rest show letters. Next:
-  pull icons from the phone over adb, or from the companion app if Q39 goes that way (decide after Q39).
+- [ ] Q18 **Real app icons for every app**: icons come from notifications, and from Tether Screen when it's
+  in use (every launcher app). Left: the adb path still shows letters for the rest; pull icons over adb.
 - [ ] Q24 **Phone-app workspaces** (idea): "Work" opens several pinned phone apps at once; dropping a file
   on a pinned app opens it in that app on the phone.
 - [ ] Q16 **Forked Android app** only if a feature can't go through KDE Connect (for example call control
