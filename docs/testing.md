@@ -69,6 +69,11 @@ box heavy -- cargo build -p tether && box heavy -- cargo build -p tether-core --
 TETHER_UI_DIR=/tmp/tw-tray TETHER_PORT=14840 testing/ui/tray_e2e.sh
 TETHER_UI_DIR=/tmp/tw-tray TETHER_PORT=14840 WD_DISPLAY=:82 testing/ui/tray_xembed.sh
 ```
+`testing/ui/tray_polybar.sh` does the same with a real polybar (`internal/tray`) and real `xdotool` clicks: left
+click starts the window (a stand-in `tether-app` records it), middle click does nothing, right click opens the
+menu, a second click on the icon, Escape and a click elsewhere close it. It skips when polybar is missing
+(`sudo apt install polybar xdotool`); `WITH_I3=1` adds i3. The stand-in `trayhost.py` can't catch icons that
+miss the button press, polybar can.
 By hand: `testing/ui/trayhost.py :57` is a stand-in bar tray next to `run.sh start`; click the icon with
 `drive.py :57 click 1230 30` (`rclick` for the menu). `sniwatcher.py` without `--check`, run with the
 service's `DBUS_SESSION_BUS_ADDRESS` (from `/proc/<service pid>/environ`), prints the title and icon sizes and

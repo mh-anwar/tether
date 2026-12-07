@@ -46,6 +46,8 @@ struct Docked {
     gc: Gcontext,
     depth: u8,
     size: u16,
+    /// The button whose press we saw, so only a full click counts (see `dock`).
+    pressed: Option<u8>,
 }
 
 pub(super) fn run(state: watch::Receiver<TrayState>, actions: mpsc::UnboundedSender<Action>) {
@@ -121,14 +123,24 @@ fn serve(
                         redraw = true;
                     }
                 }
-                Event::ButtonRelease(e) if e.event == d.win && e.detail == 1 => {
-                    let _ = actions.send(Action::Open);
-                }
-                Event::ButtonRelease(e) if e.event == d.win && e.detail == 3 => {
-                    let rows = entries(&state.borrow());
-                    match Popup::open(conn, screen_num, rows, e.root_x, e.root_y) {
-                        Ok(p) => popup = Some(p),
-                        Err(err) => debug!("tray: menu didn't open: {err}"),
+                Event::ButtonPress(e) if e.event == d.win => d.pressed = Some(e.detail),
+                Event::ButtonRelease(e) if e.event == d.win => {
+                    let clicked = d.pressed.take() == Some(e.detail);
+                    if clicked && e.detail == 1 {
+                        let _ = actions.send(Action::Open);
+                    } else if clicked && e.detail == 3 {
+                        let rows = entries(&state.borrow());
+                        match Popup::open(
+                            conn,
+                            screen_num,
+                            rows,
+                            e.root_x,
+                            e.root_y,
+                            e.root_y - e.event_y,
+                        ) {
+                            Ok(p) => popup = Some(p),
+                            Err(err) => debug!("tray: menu didn't open: {err}"),
+                        }
                     }
                 }
                 // The bar went away (restart, crash): the window is gone or back on the root.
@@ -173,7 +185,13 @@ fn serve(
 fn dock(conn: &RustConnection, screen_num: usize, owner: Window) -> Res<Docked> {
     let screen = &conn.setup().roots[screen_num];
     let win = conn.generate_id()?;
-    let events = EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY | EventMask::BUTTON_RELEASE;
+    // Press as well as release: the press goes to the deepest window that selects it, and a bar
+    // that wraps the icon (polybar) selects it on the wrapper. Without ours the wrapper takes the
+    // implicit grab and the release never reaches us.
+    let events = EventMask::EXPOSURE
+        | EventMask::STRUCTURE_NOTIFY
+        | EventMask::BUTTON_PRESS
+        | EventMask::BUTTON_RELEASE;
     // A tray that draws with transparency names a 32-bit visual; icons must use it.
     let visual_atom = atom(conn, "_NET_SYSTEM_TRAY_VISUAL")?;
     let wanted = conn
@@ -252,6 +270,7 @@ fn dock(conn: &RustConnection, screen_num: usize, owner: Window) -> Res<Docked> 
         gc,
         depth,
         size,
+        pressed: None,
     })
 }
 
@@ -381,13 +400,14 @@ fn layout_rows(rows: &[Entry], row_h: u16) -> (Vec<(i16, u16)>, u16) {
 }
 
 /// Where the menu goes: at the pointer, flipped up or left when it would leave the screen
-/// (bars sit at the bottom as often as at the top).
-fn place(pointer: (i16, i16), size: (u16, u16), screen: (u16, u16)) -> (i16, i16) {
+/// (bars sit at the bottom as often as at the top). Flipped up, it ends at the icon's top edge so
+/// the icon stays clickable (a second click on it closes the menu).
+fn place(pointer: (i16, i16), icon_top: i16, size: (u16, u16), screen: (u16, u16)) -> (i16, i16) {
     let (px, py) = (pointer.0 as i32, pointer.1 as i32);
     let (w, h) = (size.0 as i32, size.1 as i32);
     let (sw, sh) = (screen.0 as i32, screen.1 as i32);
     let x = if px + w > sw { px - w } else { px };
-    let y = if py + h > sh { py - h } else { py };
+    let y = if py + h > sh { icon_top as i32 - h } else { py };
     (
         x.clamp(0, (sw - w).max(0)) as i16,
         y.clamp(0, (sh - h).max(0)) as i16,
@@ -401,6 +421,7 @@ impl Popup {
         rows: Vec<Entry>,
         x: i16,
         y: i16,
+        icon_top: i16,
     ) -> Res<Popup> {
         let screen = &conn.setup().roots[screen_num];
         let font = conn.generate_id()?;
@@ -437,6 +458,7 @@ impl Popup {
         let (spans, height) = layout_rows(&rows, row_h);
         let (wx, wy) = place(
             (x, y),
+            icon_top,
             (width, height),
             (screen.width_in_pixels, screen.height_in_pixels),
         );
@@ -760,10 +782,10 @@ mod tests {
     #[test]
     fn menu_fits_on_screen() {
         // Bar at the top: below the pointer, and left of it at the right edge.
-        assert_eq!(place((300, 30), (200, 150), (1400, 900)), (300, 30));
-        assert_eq!(place((1230, 30), (200, 150), (1400, 900)), (1030, 30));
+        assert_eq!(place((300, 30), 6, (200, 150), (1400, 900)), (300, 30));
+        assert_eq!(place((1230, 30), 6, (200, 150), (1400, 900)), (1030, 30));
         // Bar at the bottom: above it.
-        assert_eq!(place((300, 890), (200, 150), (1400, 900)), (300, 740));
+        assert_eq!(place((300, 890), 882, (200, 150), (1400, 900)), (300, 732));
         let rows = vec![
             Entry {
                 id: 1,
