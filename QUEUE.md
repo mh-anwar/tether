@@ -46,6 +46,10 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   work with "Filesystem expose" on the Samsung.
 - [~] Q10 **Tray icon** on the owner's i3 and on KDE/GNOME (checked with stand-in trays). Done when: the
   menu, tooltip and badge look right on a real KDE panel, GNOME with the AppIndicator extension, and i3bar.
+  2026-12-06: the icon is docked and visible in the owner's polybar (confirmed on the laptop); clicks did
+  nothing (the icon didn't select button presses). Fixed and checked against a real polybar 3.7 under Xvfb
+  (`testing/ui/tray_polybar.sh`: left, middle, right click, second click and Escape close the menu). Still
+  to check by the owner: a click on the real polybar after updating.
 - [~] Q2 **Scheduled texts and quiet mode** (2026-11-19, merged into the 2026-11-19 window PR): Send
   later in the composer (service sends at the time, waits for the phone if it's away), quiet mode summary
   pop-ups. Checked with unit tests and the fake phone in the WebDriver test. Done when: a text scheduled

@@ -165,6 +165,13 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **Icon with a black square on a transparent bar**: a tray that draws with transparency must publish
   `_NET_SYSTEM_TRAY_VISUAL` (a 32-bit visual); without it the icon is mixed with the bar colour read
   from the screen, which a compositor can get wrong.
+- **Tray icon shows in polybar but clicking it does nothing**: polybar selects only `ButtonPress` on its
+  bar window, and a press goes to the deepest window that selects it. An icon that selects only
+  `ButtonRelease` never gets the press, the bar takes the implicit pointer grab, and the release is
+  lost. Select both on the icon window and act on a release that follows our own press
+  (`xembed.rs`, `dock`). The stand-in tray (`trayhost.py`) does not show this; `testing/ui/tray_polybar.sh`
+  runs the real polybar. Also: `xdotool search --class` matches the second WM_CLASS field ("Tether",
+  also the menu), use `--classname`.
 
 ## Phone files
 - **Copy/Save on a screenshot says the phone didn't share its files**: the phone's "Filesystem expose"
