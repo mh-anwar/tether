@@ -208,6 +208,21 @@ Traps that already cost time. Add new ones here with the symptom first.
   releases (and forks that kept it) show it.
 - **Screenshot buttons only in English**: notifications are matched on the word "screenshot" in the app
   name, title or text; other languages miss them.
+- **Photos page shows no previews at all after a picture was deleted on the phone**: sftp keeps going
+  after a failed `get`, but any line on stderr failed the whole batch. `thumbs` now treats a
+  "Phone files:" error as per-picture; a refused login is checked first (exit status, empty output), so
+  it still gets the retry with a fresh password in `sftp`.
+
+## Daemon
+- **The service stalls after days: settings don't save, pop-ups stop, caches stop writing**: every
+  pop-up with buttons waited with `wait_for_action` inside `spawn_blocking`, holding a thread until the
+  pop-up closed. GNOME keeps expired pop-ups in its list without `NotificationClosed`, so they piled up
+  toward tokio's 512 blocking threads. Use `notify::show_and_wait` (async, capped, can close the pop-up).
+- **A `zbus::MessageStream` item is `Err`**: in zbus 6 that is a socket error; the connection is closed
+  and the stream ends right after. Treating it as the end is correct; skipping it changes nothing.
+- **A window stops reacting to the tray (Open, Quit) and to calls**: a broadcast receiver that sees
+  `Lagged` is still usable. Loop on `recv()` and carry on after `Lagged` (`api::forward_broadcast`);
+  `while let Ok(..) = rx.recv()` ends at the first burst.
 
 ## Phone apps (adb)
 - **QR pairing never finds the phone**: adb (37, from the scrcpy bundle) finds phones over multicast DNS

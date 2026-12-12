@@ -21,6 +21,10 @@ pub const REQUEST: &str = "kdeconnect.mpris.request";
 /// A phone has a handful of players; don't let a bad peer grow the map without bound.
 const MAX_PLAYERS: usize = 32;
 
+/// Positions and lengths past this are clamped: the desktop side works in microseconds (MPRIS),
+/// and a phone's `i64::MAX` would overflow there. A thousand days is longer than any recording.
+pub const MAX_MEDIA_MS: i64 = 1000 * 24 * 3600 * 1000;
+
 /// Actions MprisReceiverPlugin.kt accepts.
 pub const ACTIONS: &[&str] = &["Play", "Pause", "PlayPause", "Next", "Previous", "Stop"];
 
@@ -104,11 +108,11 @@ pub fn handle(players: &mut BTreeMap<String, Player>, p: &Packet, out: &mut Outc
         b("canGoPrevious", &mut pl.can_go_previous);
         b("canSeek", &mut pl.can_seek);
         if let Some(pos) = p.i64("pos") {
-            pl.position_ms = pos.max(0);
+            pl.position_ms = pos.clamp(0, MAX_MEDIA_MS);
             pl.position_at = now_millis();
         }
         if let Some(len) = p.i64("length") {
-            pl.length_ms = len.max(0);
+            pl.length_ms = len.clamp(0, MAX_MEDIA_MS);
         }
         if let Some(v) = p.i64("volume") {
             pl.volume = Some(v.clamp(0, 100));
@@ -173,6 +177,21 @@ mod tests {
 
     fn pkt(body: serde_json::Value) -> Packet {
         Packet::new(MPRIS, body)
+    }
+
+    #[test]
+    fn huge_positions_are_clamped_so_microseconds_fit() {
+        let mut players = BTreeMap::new();
+        let mut out = Outcome::default();
+        handle(
+            &mut players,
+            &pkt(json!({"player": "P", "pos": i64::MAX, "length": i64::MAX})),
+            &mut out,
+        );
+        let p = &players["P"];
+        assert!(p.length_ms.checked_mul(1000).is_some());
+        assert!(p.position_ms.checked_mul(1000).is_some());
+        assert_eq!(p.length_ms, MAX_MEDIA_MS);
     }
 
     #[test]

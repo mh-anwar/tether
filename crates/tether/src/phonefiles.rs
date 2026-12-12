@@ -45,6 +45,9 @@ const CAMERA_DIRS: [&str; 1] = ["DCIM/Camera"];
 const LIST_LIMIT: usize = 60;
 /// Full-size pictures kept on disk after viewing; older ones are deleted.
 const FULL_KEEP: usize = 20;
+/// Previews kept, and files opened from the phone (their folders) kept.
+const THUMBS_KEEP: usize = 1000;
+const OPENED_KEEP: usize = 20;
 const THUMB_SIZE: u32 = 360;
 
 fn explain(e: Error) -> anyhow::Error {
@@ -85,6 +88,10 @@ async fn login(svc: &Service, dev: &str, fresh: bool) -> Result<Login> {
 
 /// Runs sftp commands on the phone. `commands` gets the login (for the shared folders) and
 /// returns the script; a remembered login that no longer works is replaced once.
+/// Starts the error of a command the phone refused (a file that's gone): logged in, so a fresh
+/// login wouldn't help.
+const COMMAND_FAILED: &str = "Phone files:";
+
 async fn sftp(
     svc: &Service,
     dev: &str,
@@ -97,7 +104,7 @@ async fn sftp(
     let first = login(svc, dev, false).await?;
     match run_sftp(&first, &key, &commands(&first)?).await {
         Ok(out) => Ok(out),
-        Err(e) if e.to_string().starts_with("Phone files:") => Err(e),
+        Err(e) if e.to_string().starts_with(COMMAND_FAILED) => Err(e),
         Err(_) => {
             let again = login(svc, dev, true).await?;
             run_sftp(&again, &key, &commands(&again)?).await
@@ -173,7 +180,10 @@ pub async fn file_operation(
             if matches!(file_name(path), "" | "." | "..") {
                 bail!("Choose a file, not a folder.");
             }
-            let dir = files_dir(svc).join("files").join(local_name(path));
+            let opened = files_dir(svc).join("files");
+            // Every file ever opened (videos too) stayed here.
+            prune(&opened, OPENED_KEEP);
+            let dir = opened.join(local_name(path));
             std::fs::create_dir_all(&dir)?;
             let local = dir.join(file_name(path));
             fetch(svc, dev, &[(path.into(), local.clone())]).await?;
@@ -181,8 +191,10 @@ pub async fn file_operation(
                 bail!("The phone did not send this file.");
             }
             if action == "save" {
-                let saved = svc.save_to_downloads(&local, file_name(path))?;
-                return Ok(serde_json::json!({"path": saved}));
+                let saved = svc.save_to_downloads(&local, file_name(path));
+                // The copy in Downloads is the one kept.
+                let _ = std::fs::remove_dir_all(&dir);
+                return Ok(serde_json::json!({"path": saved?}));
             }
             Command::new("xdg-open")
                 .arg(&local)
@@ -273,7 +285,20 @@ pub async fn thumbs(svc: &Service, dev: &str, remotes: &[String]) -> Result<serd
             .iter()
             .map(|(r, t, _)| (r.clone(), t.clone()))
             .collect();
-        fetch(svc, dev, &files).await?;
+        match fetch(svc, dev, &files).await {
+            Ok(()) => {}
+            // A picture deleted since the listing, or unreadable: only its own preview is
+            // missing (`make_thumb` fails on the absent file); it used to fail the whole batch.
+            Err(e) if e.to_string().starts_with(COMMAND_FAILED) => {
+                tracing::debug!("some previews not fetched: {e}");
+            }
+            Err(e) => {
+                for (_, full, _) in &missing {
+                    let _ = std::fs::remove_file(full);
+                }
+                return Err(e);
+            }
+        }
         let made = tokio::task::spawn_blocking(move || {
             missing
                 .into_iter()
@@ -291,6 +316,8 @@ pub async fn thumbs(svc: &Service, dev: &str, remotes: &[String]) -> Result<serd
                 thumb.map_or(serde_json::Value::Null, |t| t.to_string_lossy().into()),
             );
         }
+        // Previews of pictures long scrolled past; the page shows the newest 60 of each folder.
+        prune(&dir, THUMBS_KEEP);
     }
     Ok(out.into())
 }
@@ -351,7 +378,7 @@ pub fn preview_copy(svc: &Service, saved: &Path) -> Result<PathBuf> {
     Ok(local)
 }
 
-/// Keeps the `keep` newest files of a folder.
+/// Keeps the `keep` newest entries of a folder (files, or folders with their contents).
 fn prune(dir: &Path, keep: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -362,7 +389,11 @@ fn prune(dir: &Path, keep: usize) {
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, path) in files.into_iter().skip(keep) {
-        let _ = std::fs::remove_file(path);
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
     }
 }
 
@@ -405,7 +436,8 @@ pub async fn save_screenshot(svc: &Service, dev: &str) -> Result<PathBuf> {
 }
 
 async fn run_sftp(login: &Login, key: &Path, commands: &str) -> Result<String> {
-    let exe = std::env::current_exe().context("finding Tether's own program")?;
+    // The askpass helper is this program; after a self-update `current_exe` names the replaced file.
+    let exe = crate::update::exe_path().context("finding Tether's own program")?;
     let mut child = Command::new("sftp")
         .args(["-q", "-P", &login.port.to_string(), "-i"])
         .arg(key)
@@ -451,16 +483,17 @@ async fn run_sftp(login: &Login, key: &Path, commands: &str) -> Result<String> {
         .map_err(|_| anyhow!("Your phone stopped answering."))??;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let err = String::from_utf8_lossy(&out.stderr);
-    // Photo discovery deliberately probes folders that may not exist.
-    if !commands.starts_with("ls -1t") && !err.trim().is_empty() {
-        bail!("Phone files: {}", err.trim());
-    }
+    // First: ssh prints a refused login on stderr too, and read as a command's error it skipped
+    // the retry with a fresh password in `sftp`.
     if !out.status.success() && stdout.trim().is_empty() {
-        let err = String::from_utf8_lossy(&out.stderr);
         tracing::warn!("sftp to the phone failed: {}", err.trim());
         // "No such file" for a missing folder still exits 0 when fed from stdin; a failure here
         // means the connection or the login itself.
         bail!("Couldn't log in to your phone's files.");
+    }
+    // Photo discovery deliberately probes folders that may not exist.
+    if !commands.starts_with("ls -1t") && !err.trim().is_empty() {
+        bail!("{COMMAND_FAILED} {}", err.trim());
     }
     Ok(stdout)
 }
@@ -533,6 +566,27 @@ fn set_clipboard_image(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_keeps_the_newest_files_and_folders() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("tether-prune-{}", uuid::Uuid::new_v4()));
+        let t0 = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for (i, name) in ["old", "mid", "new"].iter().enumerate() {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub)?;
+            std::fs::write(sub.join("video.mp4"), b"x")?;
+            std::fs::File::open(&sub)?.set_modified(t0 + Duration::from_secs(i as u64 * 60))?;
+        }
+        prune(&dir, 2);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["mid", "new"]);
+        Ok(())
+    }
 
     #[test]
     fn listing_keeps_spaces_and_metadata() {

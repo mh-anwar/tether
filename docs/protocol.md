@@ -455,7 +455,8 @@ Reference: kdeconnect-kde `plugins/runcommand/runcommandplugin.cpp`,
   a parseable IP address and a plain user name (a leading `-` would be read as an ssh option).
 - `kdeconnect.lock.request`: requestLocked or setLocked; `kdeconnect.lock`: isLocked. GetActive on
   org.freedesktop.ScreenSaver supplies the observed state; absent a provider, explicit requests return
-  false. Lock uses loginctl, xdg-screensaver, then ScreenSaver.Lock. Unlock uses loginctl.
+  false. Lock uses loginctl, xdg-screensaver, then ScreenSaver.Lock. `setLocked: false` never
+  unlocks (it only answers with the state): a phone must not get past the computer's password.
 - `kdeconnect.systemvolume.request`: requestSinks or name plus volume/muted/enabled. Replies contain
   sinkList with name/description/volume/muted/maxVolume/enabled. pactl JSON supplies per-sink state;
   wpctl fallback exposes the default output. Enabling a sink selects it as the default output.

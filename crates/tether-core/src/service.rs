@@ -539,6 +539,9 @@ impl Service {
             let d = devs
                 .get_mut(id)
                 .ok_or_else(|| Error::UnknownDevice(id.into()))?;
+            // Callers that timed out (file access off on the phone) or couldn't send are gone;
+            // without this every Photos page refresh would leave one behind until the phone answers.
+            d.sftp_waiters.retain(|w| !w.is_closed());
             d.sftp_waiters.push(tx);
         }
         self.send(id, sftp::request())?;
@@ -1481,6 +1484,9 @@ impl Inner {
         let ok: Result<()> = async {
             if let Some(dir) = path.parent() {
                 tokio::fs::create_dir_all(dir).await?;
+                // Every app, and every chat whose picture is the icon, adds a file. Tether
+                // Screen keeps its app icons in the same folder; those aren't counted.
+                prune_dir_matching(dir, ICONS_KEPT, |name| !name.starts_with("screen-")).await;
             }
             download_capped(&self, target, &cert, size, &path, IMAGE_MAX).await
         }
@@ -1881,6 +1887,8 @@ fn clear_live_state(d: &mut Dev) -> Update {
 }
 
 const IMAGE_MAX: i64 = 8 * 1024 * 1024;
+/// Notification icons kept on disk; the window shows the app's letter for one pruned meanwhile.
+const ICONS_KEPT: usize = 1000;
 /// MMS carriers cap messages at a few MB; leave room for RCS videos.
 const ATTACHMENT_MAX: i64 = 200 * 1024 * 1024;
 
@@ -1919,11 +1927,19 @@ async fn download_capped(
 
 /// Keeps a cache folder to at most `keep` files, oldest removed first.
 async fn prune_dir(dir: &std::path::Path, keep: usize) {
+    prune_dir_matching(dir, keep, |_| true).await
+}
+
+/// Like `prune_dir`, counting (and removing) only the files whose name passes `counts`.
+async fn prune_dir_matching(dir: &std::path::Path, keep: usize, counts: impl Fn(&str) -> bool) {
     let Ok(mut rd) = tokio::fs::read_dir(dir).await else {
         return;
     };
     let mut files = vec![];
     while let Ok(Some(e)) = rd.next_entry().await {
+        if !counts(&e.file_name().to_string_lossy()) {
+            continue;
+        }
         if let Ok(m) = e.metadata().await {
             files.push((m.modified().ok(), e.path()));
         }
@@ -2016,6 +2032,29 @@ fn reserve_path(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn icon_cache_is_pruned_without_touching_other_files() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("tether-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let t0 = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for (i, name) in ["a.png", "b.png", "c.png", "screen-com.x.png", "d.png"]
+            .iter()
+            .enumerate()
+        {
+            let f = std::fs::File::create(dir.join(name))?;
+            f.set_modified(t0 + Duration::from_secs(i as u64 * 60))?;
+        }
+        prune_dir_matching(&dir, 2, |n| !n.starts_with("screen-")).await;
+        let mut left: Vec<String> = std::fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["c.png", "d.png", "screen-com.x.png"]);
+        Ok(())
+    }
 
     #[test]
     fn file_names_cannot_escape() {

@@ -60,8 +60,9 @@ pub fn set_seen(seen: HashMap<i64, i64>) {
         *slot = (*slot).max(date);
     }
     if let Some(path) = SEEN_FILE.get() {
+        // Written whole or not at all: a torn file loads as empty and every old text is unread.
         if let Ok(bytes) = serde_json::to_vec(map) {
-            let _ = std::fs::write(path, bytes);
+            let _ = crate::config::write_atomic(path, &bytes);
         }
     }
     drop(guard);

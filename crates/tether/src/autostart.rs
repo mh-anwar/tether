@@ -34,7 +34,8 @@ fn daemon_command() -> Result<(String, &'static str)> {
     if let Some(appimage) = crate::update::own_appimage() {
         return Ok((appimage.to_string_lossy().into_owned(), "--daemon"));
     }
-    let exe = std::env::current_exe().context("finding the tether binary")?;
+    // Not `current_exe`: after a self-update it names the replaced file, "tether (deleted)".
+    let exe = crate::update::exe_path().context("finding the tether binary")?;
     Ok((exe.to_string_lossy().into_owned(), "daemon"))
 }
 
@@ -44,7 +45,7 @@ pub fn cli_command() -> Result<(String, Vec<&'static str>)> {
     if let Some(appimage) = crate::update::own_appimage() {
         return Ok((appimage.to_string_lossy().into_owned(), vec!["--tether"]));
     }
-    let exe = std::env::current_exe().context("finding the tether binary")?;
+    let exe = crate::update::exe_path().context("finding the tether binary")?;
     Ok((exe.to_string_lossy().into_owned(), vec![]))
 }
 

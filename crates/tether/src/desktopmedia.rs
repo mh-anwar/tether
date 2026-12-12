@@ -241,42 +241,49 @@ pub async fn run(s: Service) {
     else {
         return;
     };
-    // A single stream watches player arrival, properties and Seeked (Position deliberately emits no property change).
-    let Ok(rule) = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .build()
-    else {
+    // Player arrival, properties and Seeked (Position deliberately emits no property change).
+    // Only MPRIS signals: every other signal on the bus used to rescan all players.
+    let Some((owners, props)) = signal_rules() else {
         return;
     };
-    let Ok(mut signals) =
-        zbus::MessageStream::for_match_rule(rule, &c, std::num::NonZeroUsize::new(128)).await
-    else {
+    let size = std::num::NonZeroUsize::new(128);
+    let (Ok(owners), Ok(props)) = (
+        zbus::MessageStream::for_match_rule(owners, &c, size).await,
+        zbus::MessageStream::for_match_rule(props, &c, size).await,
+    ) else {
         return;
     };
+    let mut signals = futures_util::stream::select(owners, props);
     let mut events = s.subscribe();
     let mut previous = BTreeMap::new();
     let mut paused: HashMap<String, Option<f64>> = HashMap::new();
     let mut calls = HashSet::new();
+    let mut rescan = true;
     loop {
-        let players = match tokio::time::timeout(std::time::Duration::from_secs(4), scan(&c)).await
-        {
-            Ok(p) => p,
-            Err(_) => previous.clone(),
-        };
-        if players.keys().collect::<Vec<_>>() != previous.keys().collect::<Vec<_>>() {
-            broadcast(&s, list(&players));
-        }
-        for (name, (_, body)) in &players {
-            if previous.get(name).map(|(_, v)| v) != Some(body) {
-                broadcast(&s, Packet::new(mpris::MPRIS, body.clone()));
+        // Only after a player signal: phone events (each touchpad move, battery, notification)
+        // used to rescan every player too.
+        if std::mem::take(&mut rescan) {
+            let players =
+                match tokio::time::timeout(std::time::Duration::from_secs(4), scan(&c)).await {
+                    Ok(p) => p,
+                    Err(_) => previous.clone(),
+                };
+            if players.keys().collect::<Vec<_>>() != previous.keys().collect::<Vec<_>>() {
+                broadcast(&s, list(&players));
             }
+            for (name, (_, body)) in &players {
+                if previous.get(name).map(|(_, v)| v) != Some(body) {
+                    broadcast(&s, Packet::new(mpris::MPRIS, body.clone()));
+                }
+            }
+            previous = players;
         }
-        previous = players;
         tokio::select! {
             msg = signals.next() => {
+                // An error means the bus connection is gone; zbus ends the stream with it.
                 let Some(Ok(msg)) = msg else { return };
                 let h = msg.header();
-                if !matches!(h.member().map(|m|m.as_str()),Some("NameOwnerChanged"|"PropertiesChanged"|"Seeked")) { continue; }
+                rescan = matches!(h.member().map(|m|m.as_str()),Some("NameOwnerChanged"|"PropertiesChanged"|"Seeked"));
             }
             ev = events.recv() => {
                 match ev {
@@ -305,9 +312,37 @@ pub async fn run(s: Service) {
         }
     }
 }
+/// Players appearing or leaving, and changes on the MPRIS object of any player.
+fn signal_rules() -> Option<(zbus::MatchRule<'static>, zbus::MatchRule<'static>)> {
+    let owners = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg0ns("org.mpris.MediaPlayer2")
+        .build()
+        .ok()?;
+    let props = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path("/org/mpris/MediaPlayer2")
+        .build()
+        .ok()?;
+    Some((owners, props))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_player_signals_are_watched() {
+        let (owners, props) = signal_rules().expect("valid match rules");
+        assert_eq!(
+            owners.to_string(),
+            "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'"
+        );
+        assert_eq!(
+            props.to_string(),
+            "type='signal',path='/org/mpris/MediaPlayer2'"
+        );
+    }
     #[test]
     fn wire_units_and_capabilities() {
         let p = HashMap::from([

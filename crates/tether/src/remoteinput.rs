@@ -183,11 +183,19 @@ fn x11(i: &Input) -> Result<()> {
 /// X11 wheel buttons for a phone scroll. Positive `dy` is wheel up (button 4), as in
 /// kdeconnect-kde plugins/mousepad/x11remoteinput.cpp (`dy > 0` -> MouseWheelUp) and its libei
 /// path (`dy * -1`); Android's MousePadActivity already applies the user's reverse-scroll setting.
+/// Wheel clicks for one scroll from the phone: its deltas are pixels, about five to a click,
+/// capped so one odd packet can't spin the wheel thousands of times.
+fn scroll_clicks(d: f64) -> usize {
+    ((d.abs() / 5.).ceil() as usize).clamp(0, 50)
+}
 fn scroll_buttons(dx: f64, dy: f64) -> Vec<u8> {
-    let clicks = |d: f64| ((d.abs() / 5.).ceil() as usize).clamp(0, 50);
-    let mut v = vec![if dy > 0. { 4 } else { 5 }; clicks(dy)];
-    v.extend(vec![if dx > 0. { 7 } else { 6 }; clicks(dx)]);
+    let mut v = vec![if dy > 0. { 4 } else { 5 }; scroll_clicks(dy)];
+    v.extend(vec![if dx > 0. { 7 } else { 6 }; scroll_clicks(dx)]);
     v
+}
+/// The same scaling for the Wayland helpers, which take a signed count of clicks.
+fn wheel(d: f64) -> i32 {
+    scroll_clicks(d) as i32 * if d < 0. { -1 } else { 1 }
 }
 fn key_name(sym: u32) -> Option<String> {
     Some(
@@ -225,7 +233,7 @@ async fn wayland(i: &Input) -> Result<()> {
     if has("dotool") {
         let mut text = String::new();
         if i.scroll {
-            text += &format!("wheel {}\nhwheel {}\n", i.dy as i32, i.dx as i32);
+            text += &format!("wheel {}\nhwheel {}\n", wheel(i.dy), wheel(i.dx));
         } else {
             text += &format!("mousemove {} {}\n", mx as i32, my as i32);
         }
@@ -286,7 +294,12 @@ async fn wayland(i: &Input) -> Result<()> {
             .context("dotool stdin")?
             .write_all(text.as_bytes())
             .await?;
-        anyhow::ensure!(child.wait().await?.success(), "dotool failed");
+        // Phone input is handled one request at a time: a dotool that hangs would stall every
+        // later click, key, lock and volume request. Long text needs a while to type.
+        let status = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait())
+            .await
+            .context("dotool didn't finish")??;
+        anyhow::ensure!(status.success(), "dotool failed");
         return Ok(());
     }
     if has("ydotool") {
@@ -297,8 +310,8 @@ async fn wayland(i: &Input) -> Result<()> {
                     "mousemove",
                     "--wheel",
                     "--",
-                    &(i.dx as i32).to_string(),
-                    &(i.dy as i32).to_string(),
+                    &wheel(i.dx).to_string(),
+                    &wheel(i.dy).to_string(),
                 ],
             )
             .await?;
@@ -406,5 +419,8 @@ mod tests {
         assert_eq!(scroll_buttons(-1., 0.), [6]);
         assert!(scroll_buttons(0., 0.).is_empty());
         assert_eq!(scroll_buttons(0., 1e9).len(), 50);
+        // Wayland gets the same scaling and cap, with the sign kept.
+        assert_eq!((wheel(40.), wheel(-40.), wheel(0.)), (8, -8, 0));
+        assert_eq!(wheel(-1e9), -50);
     }
 }

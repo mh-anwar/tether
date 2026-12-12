@@ -43,27 +43,34 @@ pub async fn run(s: Service) {
                 if should_open {
                     let _ = open(&path);
                 }
-                tokio::task::spawn_blocking(move || {
+                tokio::spawn(async move {
                     let name = std::path::Path::new(&path)
                         .file_name()
                         .unwrap_or_default()
-                        .to_string_lossy();
-                    if let Ok(handle) = notify_rust::Notification::new()
-                        .appname("Tether")
+                        .to_string_lossy()
+                        .into_owned();
+                    let mut desk = notify_rust::Notification::new();
+                    desk.appname("Tether")
                         .summary(&format!("Received {name}"))
                         .action("open", "Open")
-                        .action("folder", "Show in folder")
-                        .show()
-                    {
-                        handle.wait_for_action(|a| {
-                            if a == "open" {
-                                let _ = open(&path);
-                            } else if a == "folder" {
-                                if let Some(parent) = std::path::Path::new(&path).parent() {
-                                    let _ = open(&parent.to_string_lossy());
-                                }
+                        .action("folder", "Show in folder");
+                    let clicked = crate::notify::show_and_wait(
+                        desk,
+                        std::future::pending(),
+                        crate::notify::Until::Leave,
+                        |_| {},
+                    )
+                    .await;
+                    match clicked.as_deref() {
+                        Some("open") => {
+                            let _ = open(&path);
+                        }
+                        Some("folder") => {
+                            if let Some(parent) = std::path::Path::new(&path).parent() {
+                                let _ = open(&parent.to_string_lossy());
                             }
-                        });
+                        }
+                        _ => {}
                     }
                 });
             }
