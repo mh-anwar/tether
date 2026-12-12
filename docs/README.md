@@ -16,6 +16,7 @@ when you learn something (one line on why is enough). The task list is `../QUEUE
 | [flathub-submission.md](flathub-submission.md) | The owner's checklist for the Flathub submission: steps, manifest facts, permissions and why, AI disclosure |
 | [flatpak-repo.md](flatpak-repo.md) | Our own signed Flatpak repository on GitHub Pages: how CI builds it, the signing key |
 | [logo/](logo/README.md) | The app icon, tray and panel icons: the three concepts, where each file lives, how to regenerate |
+| [agents.md](agents.md) | AI agents (Claude Code, Codex, other MCP apps) using the phone through `tether mcp`: tools, permissions, setup |
 | [gotchas.md](gotchas.md) | Traps that cost time once; check before debugging something odd |
 
 What still needs a real phone: `../QUEUE.md` and [real-phone-checklist.md](real-phone-checklist.md). History of what was done and why: the merged pull requests

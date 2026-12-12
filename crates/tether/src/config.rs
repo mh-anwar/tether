@@ -42,6 +42,14 @@ pub struct Config {
     /// Phone apps through the Tether Screen companion app instead of wireless debugging
     /// (experimental until checked on real phones; docs/companion-app.md).
     pub screen_companion: bool,
+    /// AI agents (MCP clients) may use the phone through `tether mcp`; the switches below narrow
+    /// what they may do. All off by default; see agents.rs and docs/agents.md.
+    pub agents_enabled: bool,
+    pub agents_read: bool,
+    pub agents_send: bool,
+    pub agents_files: bool,
+    /// A desktop pop-up with Allow and Deny before each text an agent sends.
+    pub agents_confirm_send: bool,
     #[serde(skip)]
     pub data_dir: PathBuf,
 }
@@ -71,6 +79,11 @@ impl Default for Config {
             update_url: None,
             tray_note_dismissed: false,
             screen_companion: false,
+            agents_enabled: false,
+            agents_read: false,
+            agents_send: false,
+            agents_files: false,
+            agents_confirm_send: true,
             data_dir: PathBuf::new(),
         }
     }
@@ -211,6 +224,11 @@ pub fn settings() -> Result<Value> {
         "screen_companion": cfg.screen_companion || crate::apps::adb_unavailable(),
         "screen_only": crate::apps::adb_unavailable(),
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
+        "agents_enabled": cfg.agents_enabled,
+        "agents_read": cfg.agents_read,
+        "agents_send": cfg.agents_send,
+        "agents_files": cfg.agents_files,
+        "agents_confirm_send": cfg.agents_confirm_send,
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -324,6 +342,11 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "send_notifications"
             | "mute_media"
             | "screen_companion"
+            | "agents_enabled"
+            | "agents_read"
+            | "agents_send"
+            | "agents_files"
+            | "agents_confirm_send"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
             }

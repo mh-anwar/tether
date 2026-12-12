@@ -1,0 +1,19 @@
+/* Settings > Agents (agents.js). */
+.setting.check.disabled { cursor: default; }
+.setting.check.disabled b { color: var(--text-3); }
+.agent-setup { justify-items: stretch; }
+.agent-setup > .btn { justify-self: start; }
+.agent-cmd { margin: 0; font: 12px/1.45 ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--bg-raised); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.settings-card > .agent-activity { list-style: none; margin: 0; padding: 4px 14px; display: grid; }
+.agent-activity li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 12px; align-items: center; padding: 6px 0; }
+.agent-activity li + li { border-top: 1px solid var(--border); }
+.agent-activity .when { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.agent-activity .what { min-width: 0; }
+.agent-activity .what b, .agent-activity .what small { display: block; }
+.agent-activity .what b { font-weight: 550; }
+.agent-activity .what small { color: var(--text-3); font-size: 12.5px; margin-top: 2px; }
+.agent-activity .what small { overflow-wrap: anywhere; }
+.agent-activity .outcome { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 550; }
+.agent-activity .outcome.allowed { color: var(--text-2); }
+.agent-activity .outcome.denied, .agent-activity .outcome.failed { color: var(--danger); }

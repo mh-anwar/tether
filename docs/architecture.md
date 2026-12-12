@@ -104,6 +104,10 @@
   Calls, pairing requests and notifications with a sign-in code (`has_code`, like the window's
   `findCode`) still pop up at once. Dismissed on the phone before the summary: not counted. Tray row
   "Quiet mode" and the palette write the setting through `save_settings` and send a `settings` event.
+- `agents` + `mcp`: AI agents. `tether mcp` is an MCP server on stdio that turns each tool call into one
+  `agent_call` on the socket; the service checks Settings > Agents, shows the Allow/Deny pop-up for texts,
+  runs the tool on the existing service calls and keeps `agent-activity.json` (docs/agents.md). A socket
+  connection that made an agent call can make no other call.
 - `autostart`: `tether autostart on|off` writes a systemd user unit (XDG autostart fallback); inside a
   Flatpak it asks the Background portal instead. The window turns it on at first launch and rewrites it
   each launch while on (follows a moved AppImage).

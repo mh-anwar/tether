@@ -85,6 +85,9 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         }
     });
     let mut reader = BufReader::new(rd);
+    // A connection that made an agent call belongs to `tether mcp` and may make only those, so a
+    // bug or a changed copy there can't reach settings or the other methods.
+    let mut agent = false;
     while let Ok(Some(line)) = request_line(&mut reader).await {
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
@@ -98,6 +101,12 @@ async fn handle_conn(service: Service, stream: UnixStream) {
                 continue;
             }
         };
+        agent |= method == "agent_call";
+        if agent && method != "agent_call" {
+            let e = "This connection belongs to an agent and can only use agent tools.";
+            let _ = tx.send(json!({"id": id, "error": e})).await;
+            continue;
+        }
         let (service, tx) = (service.clone(), tx.clone());
         // Each request runs on its own so a slow file transfer doesn't block the rest.
         tokio::spawn(async move {
@@ -139,7 +148,7 @@ fn parse_request(line: &[u8]) -> std::result::Result<(Value, String, Value), (Va
 
 /// The message a person sees (the window shows it as is, the command line prints it), so the
 /// core's terse errors become sentences.
-fn human_error(e: &anyhow::Error) -> String {
+pub(crate) fn human_error(e: &anyhow::Error) -> String {
     use tether_core::Error as E;
     // Only a bare core error: a caller that added its own context already said it better.
     match e.chain().next().and_then(|top| top.downcast_ref::<E>()) {
@@ -268,6 +277,8 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             svc.add_manual_address(addr);
             ok()
         }
+        "agent_call" => crate::agents::call(svc, p).await,
+        "agents_status" => crate::agents::status(),
         "apps_status" => crate::apps::status(svc).await,
         "apps_pair_qr" => crate::apps::pair_qr(svc),
         "apps_pair_code" => {
