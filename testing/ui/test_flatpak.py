@@ -79,7 +79,8 @@ try:
     def settings():
         d.execute_script("showView('settings')")
         wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=access]"))).click()
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=set-screen-only]")))
+        row = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=set-screen-only]")))
+        d.execute_script("arguments[0].scrollIntoView({block: 'center'})", row)
         assert not present("set-screen_companion"), "the switch is still there"
         d.save_screenshot(str(SHOTS / "flatpak-settings.png"))
     check("Settings shows Tether Screen as the way, not a switch", settings)
