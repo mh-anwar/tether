@@ -326,3 +326,9 @@ Traps that already cost time. Add new ones here with the symptom first.
   screen width (Android sends gyroscope deltas times 0.03), clamped to ±1. Send fractions, not pixels.
 - **WebDriver `.text` is empty for an element that exists**: it returns only text on screen. The received
   files list is in the Notifications side panel and Settings is split into tabs; open them first.
+- **`flatpak install` in a container prints "bwrap: Creating new namespace failed"**: those are the
+  post-install triggers (desktop database, icon cache), which need namespaces the container lacks. The
+  install itself worked; check with `flatpak info`. Seen testing the Flatpak repository (docs/flatpak-repo.md).
+- **The Flatpak repository workflow never deploys from a branch**: the `github-pages` environment only
+  allows `main`. It runs from `main` anyway (`workflow_run` and `workflow_dispatch` use the default
+  branch); a pull request only builds and test-installs.
