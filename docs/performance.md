@@ -35,40 +35,42 @@ threads, memory and helper runs are steady from run to run.
 ## Numbers
 
 Measured 2026-12-12 with release builds, the fake phone, an X11 virtual screen and no notification server
-or desktop players. "Before" is `main` at 901c971; "after" is the same with the changes listed under
-"What wakes the service". Each service figure is a 60 s sample.
+or desktop players. "Before" is `main` at 901c971; "after" is this work on top of d3ab46c (which includes
+the idle fixes of #28), with the changes listed under "What wakes the service". Each service figure is a
+60 s sample.
 
 | Service at rest | Wakeups/min | Threads | PSS / RSS (MB) | Open files | CPU ms/min | Helper programs/min (CPU ms) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Before, phone connected | 2,149 | 14 | 13.5 / 16.1 | 29 | 60 | 40 (1,640) |
 | Before, phone away | 1,990 | 14 | 13.6 / 16.2 | 28 | 70 | 40 (1,380) |
-| After, phone connected | 177 | 9 | 12.9 / 15.5 | 32 | 20 | 0 |
-| After, phone away | 114 | 9 | 12.9 / 15.5 | 29 | under 10 | 0 |
-| After, every feature off, phone connected | 167 | 7 | 12.8 / 15.3 | 27 | 20 | 0 |
-| After, every feature off, phone away | 103 | 7 | 12.5 / 15.0 | 24 | under 10 | 0 |
+| After, phone connected | 178 | 9 | 13.9 / 16.5 | 32 | 10 | 0 |
+| After, phone away | 112 | 9 | 13.9 / 16.5 | 29 | 10 | 0 |
+| After, every feature off, phone connected | 163 | 7 | 13.3 / 15.9 | 27 | 10 | 0 |
+| After, every feature off, phone away | 105 | 7 | 13.0 / 15.6 | 24 | 10 | 0 |
 
 Wakeups by thread, phone connected:
 
 | Thread | Before | After | What it was |
 | --- | --- | --- | --- |
-| Async workers (`tokio-rt-worker`) | 724 | 126 | One per CPU core before, 2 now; every D-Bus signal on the bus was parsed by the desktop players watcher |
+| Async workers (`tokio-rt-worker`) | 724 | 125 | One per CPU core before, 2 now; every D-Bus signal on the bus was parsed by the desktop players watcher |
 | Clipboard | 693 | 0 | Read the clipboard every second; now woken by XFixes when something is copied |
 | Tray (X11) | 412 | 24 | Woke every 150 ms; now sleeps until an X event or a tray change |
-| D-Bus (`zbus` own thread) | 320 | 27 | Fewer, narrower signal subscriptions |
+| D-Bus (`zbus` own thread) | 320 | 29 | Fewer, narrower signal subscriptions |
 
 Helper programs: before, the service ran `pactl` twice every 3 s, phone or no phone (40 runs and about
 1.5 s of CPU a minute). After, one `pactl subscribe` runs while a paired phone is connected and `pactl` is
 read again only when it reports a change; nothing runs while the phone is away.
 
-Turning every feature off saves 2 threads and a few more wakeups on top; most of the remaining cost is the
-connection to the phone itself and the 5 s maintenance tick, which stay while Tether runs at all.
+Memory is the same within a megabyte either way; the gain is in wakeups, CPU and helper programs.
+Turning every feature off saves 2 threads and a few more wakeups on top; most of the remaining cost is
+the connection to the phone itself and the 5 s maintenance tick, which stay while Tether runs at all.
 
 | Window (WebKitGTK, X11 virtual screen, software drawing) | Before | After |
 | --- | --- | --- |
-| Launch to window on screen | 0.13 s | 0.13 s |
-| Launch to first painted frame | 1.06 s | 1.27 s |
-| Memory 10 s in, window and its two WebKit processes (PSS / RSS) | 278 / 528 MB | 249 / 532 MB |
-| Close button to every window process gone | 0.05 s | 0.1 s |
+| Launch to window on screen | 0.13 s | 0.16 s |
+| Launch to first painted frame | 1.06 s | 1.26 s |
+| Memory 10 s in, window and its two WebKit processes (PSS / RSS) | 278 / 528 MB | 259 / 529 MB |
+| Close button to every window process gone | 0.05 s | 0.05 s |
 | Service still running after the window closed | yes | yes (or quits, with "Keep running in the background" off) |
 
 The window costs about twenty times the service, so it only runs while open: closing it ends all three of
