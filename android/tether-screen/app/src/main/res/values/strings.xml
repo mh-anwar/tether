@@ -32,7 +32,7 @@
 
     <!-- Step: notifications -->
     <string name="notif_step_title">Allow notifications</string>
-    <string name="notif_step_body">If Android won\'t show the screen-sharing question by itself, Tether shows it as a notification instead. Tether also says here when sharing is on.</string>
+    <string name="notif_step_body">If Android won\'t show the screen-sharing question by itself, Tether shows it as a notification instead. Tether also says here when sharing is on, and asks here before it sends a two-factor code when you want it to.</string>
     <string name="allow_notifications">Allow notifications</string>
 
     <!-- Step: battery -->
@@ -75,7 +75,7 @@
 
     <!-- Pairing link -->
     <string name="pair_title">Pair with %1$s?</string>
-    <string name="pair_body">%1$s will be able to tap and type on this phone, and see its screen while you share it. Only allow a computer you use, and only if you just sent the link from it.</string>
+    <string name="pair_body">%1$s will be able to ask for your two-factor codes, and to tap and type on this phone and see its screen while you share it. Only allow a computer you use, and only if you just sent the link from it.</string>
     <string name="pair_allow">Allow</string>
     <string name="pair_cancel">Cancel</string>
     <string name="pair_bad_link">This pairing link isn\'t valid. On the computer, send a new one.</string>

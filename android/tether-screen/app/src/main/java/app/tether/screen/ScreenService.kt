@@ -27,19 +27,20 @@ import org.json.JSONObject
  * the background.
  */
 class ScreenService : AccessibilityService() {
-    private var server: Server? = null
     private var lastRefusal = 0L
 
     override fun onServiceConnected() {
         instance = this
-        server = Server(this).also { it.start() }
+        Server.acquire("screen", this)
+        // Connections made without us said "no screen" in their hello; the computer reconnects.
+        Hub.sessions.forEach { it.close() }
         Hub.changed()
     }
 
     override fun onDestroy() {
-        server?.stop()
-        server = null
         if (instance === this) instance = null
+        Server.release("screen")
+        Hub.sessions.forEach { it.close() }
         Hub.changed()
         super.onDestroy()
     }
@@ -48,7 +49,7 @@ class ScreenService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    fun serverError(): String? = server?.error
+    fun serverError(): String? = Server.error
 
     fun displaySize(): Point {
         val wm = getSystemService(WindowManager::class.java)

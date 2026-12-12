@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Nothing leaves the phone in a backup or a transfer to a new phone (Android 12+, where
      allowBackup="false" no longer covers device-to-device transfer): the pairing secrets belong to
-     this phone, and its key in the Keystore can't move anyway, so a copied pairing would only fail. -->
+     this phone, and its key in the Keystore can't move anyway, so a copied pairing would only fail.
+     Two-factor accounts leave only in the password-protected export (docs/authenticator.md). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

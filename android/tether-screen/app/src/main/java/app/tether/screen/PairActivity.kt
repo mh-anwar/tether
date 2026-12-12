@@ -35,6 +35,7 @@ class PairActivity : Activity() {
         body.addView(Ui.text(this, getString(R.string.pair_body, desktop.name)))
         val allow = Ui.primary(this, getString(R.string.pair_allow)) {
             Store.add(this, desktop)
+            LinkService.sync(this)
             Toast.makeText(this, getString(R.string.pair_done, desktop.name), Toast.LENGTH_SHORT).show()
             // On to the next setup step (usually Accessibility).
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
