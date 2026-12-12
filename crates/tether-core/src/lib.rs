@@ -12,6 +12,7 @@ pub mod identity;
 pub mod link;
 pub mod mdns;
 pub mod netwatch;
+pub mod otp;
 pub mod packet;
 pub mod payload;
 pub mod plugins;
