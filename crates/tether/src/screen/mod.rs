@@ -37,15 +37,15 @@ pub(crate) type Frame = Option<Arc<Vec<u8>>>;
 
 /// What the phone's Tether Screen trusts us with, in `$XDG_DATA_HOME/tether/screen.json` (0600).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-struct Pairing {
+pub(crate) struct Pairing {
     /// The KDE Connect id of the phone the link went to.
-    phone: String,
+    pub(crate) phone: String,
     secret: String,
     /// The app's certificate, pinned at the first connection after pairing.
     #[serde(default)]
-    phone_fp: Option<String>,
+    pub(crate) phone_fp: Option<String>,
     #[serde(default)]
-    phone_name: Option<String>,
+    pub(crate) phone_name: Option<String>,
 }
 
 fn pairing_file(svc: &Service) -> PathBuf {
@@ -54,6 +54,11 @@ fn pairing_file(svc: &Service) -> PathBuf {
 
 fn load(svc: &Service) -> Option<Pairing> {
     serde_json::from_slice(&std::fs::read(pairing_file(svc)).ok()?).ok()
+}
+
+/// The pairing with the phone's app, also used by two-factor codes (`crate::codes`).
+pub(crate) fn pairing(svc: &Service) -> Option<Pairing> {
+    load(svc)
 }
 
 fn save(svc: &Service, p: &Pairing) -> Result<()> {
@@ -90,17 +95,9 @@ impl Link {
         let _ = self.out.send(v);
     }
 
-    async fn request(&self, mut v: Value, wait: Duration) -> Result<Value> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        v["id"] = json!(id);
-        let (tx, rx) = oneshot::channel();
-        lock(&self.waiters).insert(id, tx);
-        self.send(v);
-        let reply = tokio::time::timeout(wait, rx).await;
-        lock(&self.waiters).remove(&id);
-        let reply = reply
-            .map_err(|_| anyhow!("The Tether app on your phone didn't answer in time."))?
-            .map_err(|_| anyhow!("The connection to the Tether app on your phone was lost."))?;
+    /// A request whose answer must say `ok`; its `error` otherwise.
+    pub(crate) async fn request(&self, v: Value, wait: Duration) -> Result<Value> {
+        let reply = self.call(v, wait).await?;
         if reply["ok"] != true {
             bail!(
                 "{}",
@@ -110,6 +107,20 @@ impl Link {
             );
         }
         Ok(reply)
+    }
+
+    /// A request and the phone's answer as it is, `ok` or not.
+    pub(crate) async fn call(&self, mut v: Value, wait: Duration) -> Result<Value> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        v["id"] = json!(id);
+        let (tx, rx) = oneshot::channel();
+        lock(&self.waiters).insert(id, tx);
+        self.send(v);
+        let reply = tokio::time::timeout(wait, rx).await;
+        lock(&self.waiters).remove(&id);
+        reply
+            .map_err(|_| anyhow!("The Tether app on your phone didn't answer in time."))?
+            .map_err(|_| anyhow!("The connection to the Tether app on your phone was lost."))
     }
 
     pub(crate) fn frames(&self) -> watch::Receiver<Frame> {
@@ -492,24 +503,36 @@ pub fn status(svc: &Service) -> Value {
         poke(svc);
     }
     let link = current();
+    // The app also answers for two-factor codes with its accessibility service off; then it can't
+    // share the screen.
+    let screen_on = link.as_ref().is_some_and(|l| l.hello.has("screen"));
     let s = lock(&STATE);
     json!({
         "enabled": on,
         "paired": pairing.is_some(),
         "confirmed": pairing.as_ref().is_some_and(|p| p.phone_fp.is_some()),
         "phone": pairing.as_ref().map(|p| p.phone.clone()),
-        "connected": link.is_some(),
+        "connected": screen_on,
         "phoneName": link.as_ref().map(|l| l.hello.name.clone())
             .or_else(|| pairing.as_ref().and_then(|p| p.phone_name.clone())),
         "android": link.as_ref().map(|l| l.hello.sdk).filter(|s| *s > 0),
         "sharing": link.as_ref().map(|l| l.sharing()),
-        "error": if link.is_some() { None } else { s.error.clone() },
+        "error": if screen_on {
+            None
+        } else if link.is_some() {
+            Some(SCREEN_OFF.to_string())
+        } else {
+            s.error.clone()
+        },
     })
 }
 
-/// Whether the Apps page should go through Tether Screen: switched on and the phone app answers.
+const SCREEN_OFF: &str = "The Tether app on your phone answers, but screen sharing is off. Open the app on the phone and turn Tether on in Accessibility settings.";
+
+/// Whether the Apps page should go through Tether Screen: switched on and the phone app answers
+/// with screen sharing on.
 pub async fn active(svc: &Service) -> bool {
-    enabled() && load(svc).is_some() && link(svc).await.is_ok()
+    enabled() && load(svc).is_some() && link(svc).await.is_ok_and(|l| l.hello.has("screen"))
 }
 
 fn icon_dir(svc: &Service) -> PathBuf {

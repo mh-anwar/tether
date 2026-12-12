@@ -631,6 +631,7 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                 .await?;
             println!("Sent to the phone.");
         }
+        Cmd::Code { search } => code(&mut c, &search.join(" ")).await?,
         Cmd::Clip { text } => {
             let d = c.device(&device, Want::Paired).await?;
             c.call("clipboard", json!({"device": d, "content": text}))
@@ -776,6 +777,76 @@ fn one_line(s: &str) -> String {
     } else {
         flat
     }
+}
+
+/// `tether code <search>`: the one matching account's code, printed alone on stdout for scripts and
+/// copied; the notes go to stderr.
+async fn code(c: &mut Client, search: &str) -> Result<()> {
+    let list = c.call("codes_list", json!({"from": "cli"})).await?;
+    let accounts = list["accounts"].as_array().cloned().unwrap_or_default();
+    let label = |a: &Value| match (str_of(a, "issuer"), str_of(a, "name")) {
+        (i, n) if i.is_empty() => n,
+        (i, n) if n.is_empty() => i,
+        (i, n) => format!("{i} ({n})"),
+    };
+    if accounts.is_empty() {
+        bail!("There are no accounts on the phone yet. Add one in the Tether app on the phone or on the Codes page.");
+    }
+    let q = search.trim().to_lowercase();
+    if q.is_empty() {
+        for a in &accounts {
+            println!("{}", label(a));
+        }
+        eprintln!("Run `tether code <name>` to copy one's code.");
+        return Ok(());
+    }
+    let exact: Vec<&Value> = accounts
+        .iter()
+        .filter(|a| str_of(a, "issuer").to_lowercase() == q || label(a).to_lowercase() == q)
+        .collect();
+    let found: Vec<&Value> = if exact.is_empty() {
+        accounts
+            .iter()
+            .filter(|a| label(a).to_lowercase().contains(&q))
+            .collect()
+    } else {
+        exact
+    };
+    let a = match found.as_slice() {
+        [] => bail!("No account matches \"{search}\". Run `tether code` to list them."),
+        [one] => *one,
+        many => bail!(
+            "Several accounts match: {}. Be more specific.",
+            many.iter().map(|a| label(a)).collect::<Vec<_>>().join(", ")
+        ),
+    };
+    if list["confirm"] == true {
+        eprintln!("Confirm on your phone to send the code.");
+    }
+    let r = c
+        .call_slow(
+            "code_copy",
+            json!({"account": str_of(a, "id"), "from": "cli"}),
+        )
+        .await?;
+    println!("{}", str_of(&r, "code"));
+    let changes = r
+        .get("left")
+        .and_then(Value::as_u64)
+        .map(|left| format!(" It changes in {left} s."))
+        .unwrap_or_default();
+    if r["copied"] == true {
+        eprintln!(
+            "Copied the code for {}.{changes} It leaves the clipboard in 30 s.",
+            label(a)
+        );
+    } else {
+        eprintln!(
+            "Not copied: {}{changes}",
+            str_of(&r, "copyError").trim_end_matches('.').to_string() + "."
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

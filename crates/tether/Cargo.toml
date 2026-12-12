@@ -24,6 +24,8 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 # Phone apps: QR code for wireless-debugging pairing (no image deps), helper checksum, random secrets.
 qrcode = { version = "0.14", default-features = false }
+# Reading two-factor QR codes off the screen (codes/scan.rs); pure Rust, no image codecs of its own.
+rqrr = { version = "0.11", default-features = false }
 sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true

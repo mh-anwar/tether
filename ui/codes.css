@@ -1,0 +1,36 @@
+/* Two-factor codes page (codes.js). Same layout as the Apps and Photos pages. */
+.codes-page { display: none; }
+.app.view-codes .list, .app.view-codes .thread { display: none; }
+.app.view-codes .codes-page { display: flex; flex-direction: column; grid-column: 2 / span 2; min-width: 0; overflow-y: auto; background: var(--bg-raised); }
+.app.view-codes .resizer[data-part="list"] { display: none; }
+
+.codes-head { padding: 24px 28px 12px; display: grid; gap: 12px; max-width: 760px; width: 100%; box-sizing: border-box; }
+.codes-head .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.codes-head h1 { margin: 0; font-size: 20px; }
+.codes-list { display: grid; gap: 2px; padding: 0 20px 24px; max-width: 760px; width: 100%; box-sizing: border-box; }
+.code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 96px; align-items: center; gap: 16px; width: 100%; text-align: left;
+  padding: 12px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.code-row:hover { background: var(--bg-hover); }
+.code-row:focus-visible { outline: none; box-shadow: var(--focus); }
+.code-row .who { display: grid; gap: 2px; min-width: 0; }
+.code-row .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-row .who span { color: var(--text-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-row .digits { font: 600 26px/1.1 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.code-row .digits.hidden { font-family: inherit; font-size: 13px; line-height: 1.2; font-weight: 400; letter-spacing: 0; color: var(--text-3); }
+.code-row .time { display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; color: var(--text-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.code-row .time .next { flex-basis: 100%; text-align: right; color: var(--text-3); font-size: 12px; }
+.code-row .ring { width: 18px; height: 18px; flex: none; }
+.code-row .ring circle { fill: none; stroke-width: 2.5; }
+.code-row .ring .track { stroke: var(--border); }
+.code-row .ring .left { stroke: var(--accent); }
+.code-row .ring.soon .left { stroke: var(--warn); }
+
+.codes-add .codes-ways { display: flex; gap: 8px; flex-wrap: wrap; }
+.codes-add .row { display: flex; align-items: center; gap: 10px; }
+.codes-add .row.end { justify-content: flex-end; }
+.codes-add input[type=password] { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); }
+.codes-preview { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.codes-preview li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.codes-preview li:last-child { border-bottom: 0; }
+.codes-preview li.dup > span:first-child { color: var(--text-3); }
+.codes-preview .hint { padding: 0; }

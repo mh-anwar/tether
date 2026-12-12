@@ -165,7 +165,10 @@ fn file_control(sim: Simulator) {
 /// Opt-in stand-in for the Tether Screen app on `127.0.0.1:$FAKE_SCREEN_PORT`. It "taps" every
 /// `tetherscreen://` link the computer shares, as the real phone's notification would be tapped.
 /// `FAKE_SCREEN_CONSENT` (grant, deny, wait) answers the sharing dialog; input received is appended
-/// to `$FAKE_SCREEN_LOG` as JSON lines.
+/// to `$FAKE_SCREEN_LOG` as JSON lines. Two-factor codes: `FAKE_SCREEN_CODES` holds otpauth:// links
+/// the app starts with; `FAKE_SCREEN_CONFIRM=deny` makes the person on the phone say no to requests
+/// that need a yes (agents always do). Writing `confirm-all deny` or `confirm-all allow` to
+/// `$FAKE_SCREEN_CONTROL` turns "Confirm on this phone" on for every caller and answers no or yes.
 async fn screen_app(sim: Simulator) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use tether_core::sim::screen::{Consent, FakeScreen};
     let Some(port) = std::env::var("FAKE_SCREEN_PORT").ok() else {
@@ -175,7 +178,17 @@ async fn screen_app(sim: Simulator) -> Result<(), Box<dyn std::error::Error + Se
     screen.set_consent(Consent::from_name(
         &std::env::var("FAKE_SCREEN_CONSENT").unwrap_or_default(),
     ));
+    if let Ok(links) = std::env::var("FAKE_SCREEN_CODES") {
+        for a in tether_core::otp::parse_links(&links)
+            .map(|i| i.accounts)
+            .unwrap_or_default()
+        {
+            screen.add_code(a);
+        }
+    }
+    screen.set_confirm_answer(std::env::var("FAKE_SCREEN_CONFIRM").as_deref() != Ok("deny"));
     let log = std::env::var_os("FAKE_SCREEN_LOG").map(PathBuf::from);
+    let control = std::env::var_os("FAKE_SCREEN_CONTROL").map(PathBuf::from);
     tokio::spawn(async move {
         use std::io::Write;
         let (mut seen, mut logged) = (0, 0);
@@ -190,6 +203,18 @@ async fn screen_app(sim: Simulator) -> Result<(), Box<dyn std::error::Error + Se
                 }
             }
             seen = received.len();
+            if let Some(cmd) = control.as_ref().and_then(|c| {
+                let t = std::fs::read_to_string(c).ok()?;
+                let _ = std::fs::remove_file(c);
+                Some(t)
+            }) {
+                let mut words = cmd.split_whitespace();
+                if words.next() == Some("confirm-all") {
+                    let allow = words.next() == Some("allow");
+                    screen.set_confirm_all(!allow);
+                    screen.set_confirm_answer(allow);
+                }
+            }
             let input = screen.input();
             if let (Some(log), true) = (&log, input.len() > logged) {
                 if let Ok(mut f) = std::fs::OpenOptions::new()

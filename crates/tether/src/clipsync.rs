@@ -110,7 +110,7 @@ pub fn start(service: Service) {
                             // Like Android, say nothing until we have seen the clipboard.
                             cur.text
                                 .as_ref()
-                                .filter(|t| t.len() <= MAX_LEN)
+                                .filter(|t| t.len() <= MAX_LEN && !crate::codes::clip::is_secret(t))
                                 .map(|t| plugins::clipboard_connect(t, cur.changed_at))
                         };
                         if let Some(p) = packet {
@@ -256,7 +256,9 @@ fn clipboard_thread(
             text: now.clone(),
             changed_at: tether_core::packet::now_millis(),
         };
-        if let Some(text) = now.filter(|t| t.len() <= MAX_LEN) {
+        // A two-factor code copied here stays on this computer (codes::clip).
+        if let Some(text) = now.filter(|t| t.len() <= MAX_LEN && !crate::codes::clip::is_secret(t))
+        {
             if to_phone.send(text).is_err() {
                 return;
             }

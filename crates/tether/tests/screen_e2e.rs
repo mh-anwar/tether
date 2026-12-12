@@ -314,3 +314,121 @@ async fn repairing_declined_sharing_and_forgetting() -> Result<()> {
     .await?;
     Ok(())
 }
+
+/// Two-factor codes: the computer only ever gets codes, the phone decides who must be confirmed,
+/// and accounts added on the computer go to the phone.
+#[tokio::test]
+async fn two_factor_codes_from_the_phone() -> Result<()> {
+    use tether_core::otp;
+    let screen = FakeScreen::start("127.0.0.1:0".parse()?).await?;
+    let win = Window::new()?;
+    let api = daemon(&screen, &win).await?;
+    let sim = api.paired().await?;
+
+    // Not set up: the page says so, and asking for a code says what to do.
+    let st = api.call("codes_status", json!({})).await?;
+    assert_eq!(st["paired"], false);
+    assert!(api
+        .call("code_get", json!({"account": "x", "from": "window"}))
+        .await
+        .is_err());
+
+    // The Codes page pairs the phone's app the same way as the Apps page, without the
+    // experimental switch.
+    api.call("screen_pair", json!({"device": sim.identity().device_id}))
+        .await?;
+    open_link(&sim, &screen, 0).await?;
+    let st = api
+        .until("codes_status", json!({}), |v| v["connected"] == true)
+        .await?;
+    assert_eq!(st["confirmed"], true);
+    assert_eq!(st["outdated"], false);
+
+    let gh =
+        otp::parse_otpauth("otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub")?;
+    let id = screen.add_code(gh.clone());
+    let list = api
+        .call("codes_list", json!({"current": true, "from": "window"}))
+        .await?;
+    let acct = &list["accounts"][0];
+    assert_eq!(acct["issuer"], "GitHub");
+    assert!(acct.get("secret").is_none(), "{list}");
+    assert!(
+        acct["code"].as_str().is_some_and(|c| c.len() == 6),
+        "{list}"
+    );
+
+    let got = api
+        .call("code_get", json!({"account": id, "from": "window"}))
+        .await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    // Either side of a period boundary.
+    let want = [gh.code_at(now).0, gh.code_at(now.saturating_sub(2)).0];
+    assert!(
+        want.contains(&got["code"].as_str().unwrap_or("").to_string()),
+        "{got}"
+    );
+    assert_eq!(got["kind"], "totp");
+    assert!(got["left"].as_u64().is_some_and(|l| (1..=30).contains(&l)));
+    assert!(
+        got.get("type").is_none() && got.get("id").is_none(),
+        "{got}"
+    );
+
+    // Agents (and callers that don't say who they are) always need the phone's yes.
+    screen.set_confirm_answer(false);
+    let list = api.call("codes_list", json!({"current": true})).await?;
+    assert_eq!(list["confirm"], true);
+    assert!(list["accounts"][0].get("code").is_none(), "{list}");
+    let denied = api.call("code_get", json!({"account": id})).await;
+    assert!(denied.is_err());
+    // The window isn't asked unless the phone's switch says so.
+    assert!(api
+        .call("code_get", json!({"account": id, "from": "window"}))
+        .await
+        .is_ok());
+    screen.set_confirm_all(true);
+    assert!(api
+        .call("code_get", json!({"account": id, "from": "cli"}))
+        .await
+        .is_err());
+    assert_eq!(screen.code_requests(), ["window", "agent", "window", "cli"]);
+    screen.set_confirm_all(false);
+    screen.set_confirm_answer(true);
+
+    // Adding from the computer: a preview first, duplicates marked, then saved on the phone.
+    let text = "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub\n\
+                otpauth://hotp/Bank:me?secret=GEZDGNBVGY3TQOJQ&counter=3&issuer=Bank\n";
+    let preview = api.call("codes_import", json!({"text": text})).await?;
+    assert_eq!(preview["new"], 1, "{preview}");
+    assert_eq!(preview["accounts"][0]["duplicate"], true);
+    assert_eq!(preview["accounts"][1]["duplicate"], false);
+    assert_eq!(screen.codes().len(), 1, "a preview saves nothing");
+    let saved = api
+        .call("codes_import", json!({"text": text, "save": true}))
+        .await?;
+    assert_eq!(saved["added"], 1);
+    let codes = screen.codes();
+    assert_eq!(codes.len(), 2);
+    assert_eq!(codes[1].issuer, "Bank");
+    assert!(api
+        .call("codes_import", json!({"text": "hello"}))
+        .await
+        .is_err());
+
+    // Counter-based codes move the phone's counter on each request.
+    let list = api.call("codes_list", json!({"from": "window"})).await?;
+    let bank = list["accounts"][1]["id"].clone();
+    let first = api
+        .call("code_get", json!({"account": bank, "from": "window"}))
+        .await?;
+    let second = api
+        .call("code_get", json!({"account": bank, "from": "window"}))
+        .await?;
+    assert_eq!(first["kind"], "hotp");
+    assert_ne!(first["code"], second["code"]);
+    assert_eq!(screen.codes()[1].counter, 5);
+    Ok(())
+}

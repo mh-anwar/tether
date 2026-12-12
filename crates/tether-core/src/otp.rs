@@ -128,16 +128,23 @@ impl Account {
 
     /// The rules the phone applies too (Otp.kt), so nothing it would refuse is sent.
     pub fn check(&self) -> Result<(), ImportError> {
-        let key = base32_decode(&self.secret)
-            .ok_or_else(|| ImportError("The key has letters a two-factor key can't have.".into()))?;
+        let key = base32_decode(&self.secret).ok_or_else(|| {
+            ImportError("The key has letters a two-factor key can't have.".into())
+        })?;
         if key.is_empty() || key.len() > MAX_SECRET {
             return err("The key is empty or far too long.");
         }
         if !(MIN_DIGITS..=MAX_DIGITS).contains(&self.digits) {
-            return err(format!("Codes of {} digits aren't supported (6 to 8 are).", self.digits));
+            return err(format!(
+                "Codes of {} digits aren't supported (6 to 8 are).",
+                self.digits
+            ));
         }
         if self.kind == Kind::Totp && !(MIN_PERIOD..=MAX_PERIOD).contains(&self.period) {
-            return err(format!("A new code every {} seconds isn't supported.", self.period));
+            return err(format!(
+                "A new code every {} seconds isn't supported.",
+                self.period
+            ));
         }
         if self.issuer.is_empty() && self.name.is_empty() {
             return err("The account has no name.");
@@ -385,7 +392,12 @@ pub fn parse_otpauth(uri: &str) -> Result<Account, ImportError> {
         None => (String::new(), lbl.trim().to_string()),
     };
     let params = query(q, true);
-    let get = |k: &str| params.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.as_str());
+    let get = |k: &str| {
+        params
+            .iter()
+            .find(|(pk, _)| pk == k)
+            .map(|(_, v)| v.as_str())
+    };
     if let Some(i) = get("issuer").filter(|i| !i.trim().is_empty()) {
         issuer = i.trim().to_string();
     }
@@ -428,7 +440,8 @@ pub fn parse_otpauth(uri: &str) -> Result<Account, ImportError> {
 
 fn strip_scheme<'a>(s: &'a str, scheme: &str) -> Option<&'a str> {
     let head = s.get(..scheme.len())?;
-    head.eq_ignore_ascii_case(scheme).then(|| &s[scheme.len()..])
+    head.eq_ignore_ascii_case(scheme)
+        .then(|| &s[scheme.len()..])
 }
 
 // ---------- otpauth-migration:// (Google Authenticator's "Transfer accounts") ----------
@@ -493,7 +506,9 @@ pub fn parse_migration(uri: &str) -> Result<Imported, ImportError> {
     let raw = base64_decode(&data.replace(' ', "+")).ok_or_else(bad)?;
     let mut out = Imported::default();
     for (f, v) in fields(&raw).ok_or_else(bad)? {
-        let (1, Field::Bytes(p)) = (f, v) else { continue };
+        let (1, Field::Bytes(p)) = (f, v) else {
+            continue;
+        };
         let (mut secret, mut name, mut issuer) = (&[][..], String::new(), String::new());
         let (mut algo, mut digits, mut kind, mut counter) = (1u64, 1u64, 2u64, 0u64);
         for (f, v) in fields(p).ok_or_else(bad)? {

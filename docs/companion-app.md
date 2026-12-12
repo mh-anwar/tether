@@ -160,6 +160,10 @@ video frame (a JPEG). Frames over 16 MiB close the connection.
 | `{"type":"error","code":C,"message":M}` | Something failed outside a request |
 | kind 2 frames | The screen, while sharing is on |
 
+Two-factor codes (`codes`, `code`, `codes-import`) use the same link and are in authenticator.md. The
+phone's hello lists `features` (`screen` while the accessibility service runs, `codes` while codes are on);
+an app without the field means `["screen"]`.
+
 ## Video
 
 **JPEG frames, not H.264.** The phone captures with MediaProjection into an `ImageReader`, scales so the

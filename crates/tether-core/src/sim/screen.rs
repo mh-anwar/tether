@@ -1,6 +1,7 @@
 //! Stand-in for the Tether Screen phone app (docs/companion-app.md), so the computer's side can be
 //! tested end to end without a phone: its own certificate, pairing links, the handshake, an app
-//! list, consent for sharing, test frames, and a log of the input it was sent.
+//! list, consent for sharing, test frames, a log of the input it was sent, and two-factor codes
+//! (docs/authenticator.md) with links as the only import format.
 
 use std::{
     net::SocketAddr,
@@ -19,6 +20,7 @@ use tokio_rustls::{server::TlsStream, TlsAcceptor};
 use super::Result;
 use crate::{
     cert::LocalCert,
+    otp,
     screen::{self, PairLink, Role, KIND_FRAME, KIND_JSON},
     tls::TlsContext,
 };
@@ -59,6 +61,14 @@ struct State {
     clients: Vec<mpsc::UnboundedSender<(u8, Vec<u8>)>>,
     /// Clients that asked for frames.
     watching: usize,
+    /// Two-factor accounts, with their ids.
+    codes: Vec<(String, otp::Account)>,
+    /// The phone's "Confirm on this phone" switch.
+    confirm_all: bool,
+    /// The answer a person gives on the phone when asked to confirm.
+    confirm_answer: bool,
+    /// `from` of each single-code request, oldest first.
+    code_requests: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -91,6 +101,10 @@ impl FakeScreen {
                 launched: Vec::new(),
                 clients: Vec::new(),
                 watching: 0,
+                codes: Vec::new(),
+                confirm_all: false,
+                confirm_answer: true,
+                code_requests: Vec::new(),
             })),
             addr,
             fp,
@@ -178,6 +192,127 @@ impl FakeScreen {
         self.lock().launched.clone()
     }
 
+    /// Adds a two-factor account as if set up on the phone; returns its id.
+    pub fn add_code(&self, a: otp::Account) -> String {
+        let mut s = self.lock();
+        let id = format!("acct-{}", s.codes.len() + 1);
+        s.codes.push((id.clone(), a));
+        id
+    }
+
+    pub fn codes(&self) -> Vec<otp::Account> {
+        self.lock().codes.iter().map(|(_, a)| a.clone()).collect()
+    }
+
+    /// "Confirm on this phone" for the window and command line too (agents always confirm).
+    pub fn set_confirm_all(&self, on: bool) {
+        self.lock().confirm_all = on;
+    }
+
+    /// What the person taps when the phone asks: Send (true) or Don't send.
+    pub fn set_confirm_answer(&self, yes: bool) {
+        self.lock().confirm_answer = yes;
+    }
+
+    /// Who asked for single codes (`window`, `cli`, `agent`), oldest first.
+    pub fn code_requests(&self) -> Vec<String> {
+        self.lock().code_requests.clone()
+    }
+
+    /// The phone side of the code messages, as Codes.kt answers them.
+    fn codes_reply(&self, msg: &Value) -> Value {
+        let id = msg["id"].clone();
+        let from = msg["from"]
+            .as_str()
+            .filter(|f| matches!(*f, "window" | "cli"))
+            .unwrap_or("agent");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut s = self.lock();
+        let confirm = from == "agent" || s.confirm_all;
+        let fail = |e: &str| json!({"type": "result", "id": id, "ok": false, "error": e});
+        match msg["type"].as_str().unwrap_or("") {
+            "codes" => {
+                let current = msg["current"] == true && !confirm;
+                let list: Vec<Value> = s
+                    .codes
+                    .iter()
+                    .map(|(aid, a)| {
+                        let mut o = json!({"id": aid, "type": a.kind, "issuer": a.issuer, "name": a.name,
+                            "digits": a.digits, "period": a.period});
+                        if current && a.kind == otp::Kind::Totp {
+                            let (code, left) = a.code_at(now);
+                            o["code"] = json!(code);
+                            o["left"] = json!(left);
+                            o["next"] = json!(a.code_at(now + u64::from(a.period)).0);
+                        }
+                        o
+                    })
+                    .collect();
+                json!({"type": "result", "id": id, "ok": true, "accounts": list, "confirm": confirm})
+            }
+            "code" => {
+                s.code_requests.push(from.to_string());
+                if confirm && !s.confirm_answer {
+                    return json!({"type": "result", "id": id, "ok": false, "denied": true, "error": "Not allowed on the phone."});
+                }
+                let want = msg["account"].as_str().unwrap_or("");
+                let Some((_, a)) = s.codes.iter_mut().find(|(aid, _)| aid == want) else {
+                    return fail("That account isn't on the phone any more.");
+                };
+                let (code, left) = a.code_at(now);
+                let mut o = json!({"type": "result", "id": id, "ok": true, "kind": a.kind, "code": code, "digits": a.digits});
+                match a.kind {
+                    otp::Kind::Hotp => a.counter += 1,
+                    otp::Kind::Totp => {
+                        o["left"] = json!(left);
+                        o["period"] = json!(a.period);
+                        o["next"] = json!(a.code_at(now + u64::from(a.period)).0);
+                    }
+                }
+                o
+            }
+            "codes-import" => {
+                let data = msg["data"]
+                    .as_str()
+                    .and_then(otp::base64_decode)
+                    .unwrap_or_default();
+                let text = String::from_utf8_lossy(&data);
+                match otp::parse_links(&text) {
+                    Err(e) => fail(&e.0),
+                    Ok(r) => {
+                        let mut list = Vec::new();
+                        let mut fresh = Vec::new();
+                        for a in r.accounts {
+                            let dup = s
+                                .codes
+                                .iter()
+                                .any(|(_, b)| b.key() == a.key() && b.kind == a.kind)
+                                || fresh.iter().any(|b: &otp::Account| b.key() == a.key());
+                            list.push(json!({"issuer": a.issuer, "name": a.name, "type": a.kind, "duplicate": dup}));
+                            if !dup {
+                                fresh.push(a);
+                            }
+                        }
+                        let mut o = json!({"type": "result", "id": id, "ok": true, "format": "Links",
+                            "accounts": list, "skipped": r.skipped, "new": fresh.len()});
+                        if msg["save"] == true {
+                            o["added"] = json!(fresh.len());
+                            for a in fresh {
+                                let n = s.codes.len() + 1;
+                                s.codes.push((format!("acct-{n}"), a));
+                            }
+                        }
+                        o
+                    }
+                }
+            }
+            _ => fail("unknown"),
+        }
+    }
+
     fn broadcast(&self, kind: u8, body: Vec<u8>) {
         self.lock()
             .clients
@@ -224,6 +359,7 @@ impl FakeScreen {
                 "sdk": 34,
                 "width": 1080,
                 "height": 2340,
+                "features": ["screen", "codes"],
                 "proof": screen::proof(&link.secret, Role::Phone, &self.fp, &desktop_fp),
             }),
         )
@@ -271,6 +407,7 @@ impl FakeScreen {
                     }
                 }
                 "ping" => send(json!({"type": "result", "id": id, "ok": true})),
+                "codes" | "code" | "codes-import" => send(self.codes_reply(&msg)),
                 "stream" => {
                     let on = msg["on"].as_bool().unwrap_or(false);
                     if on != watching.swap(on, Relaxed) {

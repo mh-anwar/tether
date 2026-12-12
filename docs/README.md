@@ -13,6 +13,7 @@ when you learn something (one line on why is enough). The task list is `../QUEUE
 | [positioning.md](positioning.md) | What other Linux phone apps do, and what only Tether does |
 | [real-phone-checklist.md](real-phone-checklist.md) | The owner's test script for what needs a real phone and laptop, with what to capture when a step fails |
 | [companion-app.md](companion-app.md) | Tether Screen, the optional phone app for phone apps without wireless debugging: protocol, pairing, video, input, what Android forces |
+| [authenticator.md](authenticator.md) | Two-factor codes from the phone: design, threat model, import formats, what the user does |
 | [flathub.md](flathub.md) | Getting onto Flathub: blockers and remaining work |
 | [flathub-submission.md](flathub-submission.md) | The owner's checklist for the Flathub submission: steps, manifest facts, permissions and why, AI disclosure |
 | [flatpak-repo.md](flatpak-repo.md) | Our own signed Flatpak repository on GitHub Pages: how CI builds it, the signing key |

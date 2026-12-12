@@ -29,8 +29,16 @@ fn totp_matches_rfc6238() {
     ];
     for (t, s1, s256, s512) in rows {
         assert_eq!(totp(RFC_SHA1, t, 30, 8, Algo::Sha1), s1, "SHA1 at {t}");
-        assert_eq!(totp(RFC_SHA256, t, 30, 8, Algo::Sha256), s256, "SHA256 at {t}");
-        assert_eq!(totp(RFC_SHA512, t, 30, 8, Algo::Sha512), s512, "SHA512 at {t}");
+        assert_eq!(
+            totp(RFC_SHA256, t, 30, 8, Algo::Sha256),
+            s256,
+            "SHA256 at {t}"
+        );
+        assert_eq!(
+            totp(RFC_SHA512, t, 30, 8, Algo::Sha512),
+            s512,
+            "SHA512 at {t}"
+        );
     }
     // Six digits are the last six; a 60 s period halves the step.
     assert_eq!(totp(RFC_SHA1, 59, 30, 6, Algo::Sha1), "287082");
@@ -50,7 +58,10 @@ fn code_at_counts_down() {
 #[test]
 fn base32_round_trips_and_forgives_typing() {
     assert_eq!(base32_encode(b"Hello!\xde\xad\xbe\xef"), "JBSWY3DPEHPK3PXP");
-    assert_eq!(base32_decode("jbsw y3dp-ehpk 3pxp====").unwrap(), b"Hello!\xde\xad\xbe\xef");
+    assert_eq!(
+        base32_decode("jbsw y3dp-ehpk 3pxp====").unwrap(),
+        b"Hello!\xde\xad\xbe\xef"
+    );
     for n in 0..40u8 {
         let data: Vec<u8> = (0..n).map(|i| i.wrapping_mul(37)).collect();
         assert_eq!(base32_decode(&base32_encode(&data)).unwrap(), data);
@@ -67,8 +78,22 @@ fn otpauth_links_parse() {
     )
     .unwrap();
     assert_eq!(
-        (a.issuer.as_str(), a.name.as_str(), a.algo, a.digits, a.period, a.kind),
-        ("ACME Co", "john.doe@email.com", Algo::Sha256, 8, 60, Kind::Totp)
+        (
+            a.issuer.as_str(),
+            a.name.as_str(),
+            a.algo,
+            a.digits,
+            a.period,
+            a.kind
+        ),
+        (
+            "ACME Co",
+            "john.doe@email.com",
+            Algo::Sha256,
+            8,
+            60,
+            Kind::Totp
+        )
     );
     assert_eq!(a.secret, "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ");
     // The issuer parameter wins over the label's prefix; a label without one is the account.
@@ -76,7 +101,9 @@ fn otpauth_links_parse() {
     assert_eq!((b.issuer.as_str(), b.name.as_str()), ("New", "me"));
     let c = parse_otpauth("otpauth://totp/me%40example.com?secret=JBSWY3DPEHPK3PXP").unwrap();
     assert_eq!((c.issuer.as_str(), c.name.as_str()), ("", "me@example.com"));
-    let h = parse_otpauth("otpauth://hotp/Bank:me?secret=JBSWY3DPEHPK3PXP&counter=42&algorithm=SHA512").unwrap();
+    let h =
+        parse_otpauth("otpauth://hotp/Bank:me?secret=JBSWY3DPEHPK3PXP&counter=42&algorithm=SHA512")
+            .unwrap();
     assert_eq!((h.kind, h.counter, h.algo), (Kind::Hotp, 42, Algo::Sha512));
     // A round trip through to_otpauth keeps everything.
     for x in [&a, &b, &c, &h] {
@@ -90,9 +117,18 @@ fn otpauth_links_refuse_what_cant_work() {
         ("https://example.com", "otpauth"),
         ("otpauth://totp/x?issuer=a", "no key"),
         ("otpauth://totp/x?secret=0000", "isn't valid"),
-        ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5", "MD5"),
-        ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=4", "4 digits"),
-        ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=1", "every 1 seconds"),
+        (
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+            "MD5",
+        ),
+        (
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=4",
+            "4 digits",
+        ),
+        (
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=1",
+            "every 1 seconds",
+        ),
         ("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP", "no counter"),
         ("otpauth://steam/x?secret=JBSWY3DPEHPK3PXP", "Steam"),
         ("otpauth://totp/?secret=JBSWY3DPEHPK3PXP", "no name"),
@@ -110,7 +146,15 @@ fn secrets_stay_out_of_debug_output() {
 }
 
 /// Builds an OtpParameters message the way Google Authenticator does.
-fn otp_param(secret: &[u8], name: &str, issuer: &str, algo: u8, digits: u8, kind: u8, counter: u8) -> Vec<u8> {
+fn otp_param(
+    secret: &[u8],
+    name: &str,
+    issuer: &str,
+    algo: u8,
+    digits: u8,
+    kind: u8,
+    counter: u8,
+) -> Vec<u8> {
     let mut m = vec![0x0a, secret.len() as u8];
     m.extend_from_slice(secret);
     m.extend([0x12, name.len() as u8]);
@@ -125,7 +169,9 @@ fn b64(b: &[u8]) -> String {
     const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::new();
     for c in b.chunks(3) {
-        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
         for i in 0..=c.len() {
             s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
         }
@@ -142,8 +188,14 @@ fn google_migration_links_parse() {
     .unwrap();
     assert_eq!(r.skipped, Vec::<String>::new());
     let a = &r.accounts[0];
-    assert_eq!((a.issuer.as_str(), a.name.as_str(), a.secret.as_str()), ("Example", "alice@google.com", "JBSWY3DPEHPK3PXP"));
-    assert_eq!((a.kind, a.algo, a.digits, a.period), (Kind::Totp, Algo::Sha1, 6, 30));
+    assert_eq!(
+        (a.issuer.as_str(), a.name.as_str(), a.secret.as_str()),
+        ("Example", "alice@google.com", "JBSWY3DPEHPK3PXP")
+    );
+    assert_eq!(
+        (a.kind, a.algo, a.digits, a.period),
+        (Kind::Totp, Algo::Sha1, 6, 30)
+    );
 
     // Two accounts, a batch header, URL-encoded base64; an MD5 one is skipped by name.
     let mut payload = Vec::new();
@@ -156,17 +208,29 @@ fn google_migration_links_parse() {
         payload.extend(p);
     }
     payload.extend([0x10, 1, 0x18, 1, 0x20, 0, 0x28, 0x95, 0x9a, 0xef, 0x3a]);
-    let data = b64(&payload).replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let data = b64(&payload)
+        .replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D");
     let r = parse_migration(&format!("otpauth-migration://offline?data={data}")).unwrap();
     assert_eq!(r.accounts.len(), 2);
     let (bank, mail) = (&r.accounts[0], &r.accounts[1]);
-    assert_eq!((bank.kind, bank.algo, bank.digits, bank.counter), (Kind::Hotp, Algo::Sha512, 8, 7));
+    assert_eq!(
+        (bank.kind, bank.algo, bank.digits, bank.counter),
+        (Kind::Hotp, Algo::Sha512, 8, 7)
+    );
     assert_eq!(bank.key(), b"12345678901234567890");
-    assert_eq!((mail.issuer.as_str(), mail.name.as_str(), mail.algo), ("Mail", "you", Algo::Sha256));
+    assert_eq!(
+        (mail.issuer.as_str(), mail.name.as_str(), mail.algo),
+        ("Mail", "you", Algo::Sha256)
+    );
     assert_eq!(r.skipped, vec!["Legacy (old)".to_string()]);
 
     assert!(parse_migration("otpauth-migration://offline?data=%%%").is_err());
-    assert!(parse_migration("otpauth-migration://offline?data=CjEK").is_err(), "cut short");
+    assert!(
+        parse_migration("otpauth-migration://offline?data=CjEK").is_err(),
+        "cut short"
+    );
     assert!(parse_migration("otpauth-migration://offline").is_err());
 }
 
@@ -174,7 +238,16 @@ fn google_migration_links_parse() {
 fn pasted_text_takes_several_links() {
     let text = "\n otpauth://totp/A:a?secret=JBSWY3DPEHPK3PXP \n\notpauth://totp/B:b?secret=GEZDGNBVGY3TQOJQ\nnot a link\n";
     let r = parse_links(text).unwrap();
-    assert_eq!(r.accounts.iter().map(|a| a.issuer.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+    assert_eq!(
+        r.accounts
+            .iter()
+            .map(|a| a.issuer.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
     assert!(parse_links("hello").unwrap_err().0.contains("otpauth"));
-    assert!(parse_links("otpauth://totp/x?secret=0000").unwrap_err().0.contains("isn't valid"));
+    assert!(parse_links("otpauth://totp/x?secret=0000")
+        .unwrap_err()
+        .0
+        .contains("isn't valid"));
 }

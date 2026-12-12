@@ -359,12 +359,13 @@ function render() {
   if (!viewAllowed(state.view)) state.view = homeView();
   if (!featureOn('notifications')) state.feedOpen = false;
   if (!$('.rail', app)) buildLayout(app);
-  app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''}`;
+  app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''} ${state.view === 'codes' ? 'view-codes' : ''}`;
   renderRail();
   if (state.view === 'apps') renderApps();
   else if (state.view === 'calls') renderCalls();
   else if (state.view === 'photos') renderPhotos();
   else if (state.view === 'settings') renderSettings();
+  else if (state.view === 'codes') renderCodes();
   else if (['files', 'contacts', 'keyboard', 'devices'].includes(state.view)) renderTools();
   else { renderList(); renderThreadPane(false); }
   renderFeed();
@@ -387,6 +388,7 @@ function buildLayout(app) {
     h('main', { class: 'apps-page', 'aria-label': 'Phone apps' }),
     h('main', { class: 'calls-page', 'aria-label': 'Calls' }),
     h('main', { class: 'photos-page', 'aria-label': 'Phone photos' }),
+    h('main', { class: 'codes-page', 'aria-label': 'Two-factor codes' }),
     h('main', { class: 'tools-page', 'aria-label': 'Phone tools' }),
     h('main', { class: 'settings-page', 'aria-label': 'Settings' }),
     h('aside', { class: 'feed', 'aria-label': 'Notifications' }),
@@ -505,6 +507,7 @@ function renderRail() {
       featureOn('calls') && navButton('calls', 'Calls', 'call', missedCalls() ? `${missedCalls()} missed` : ''),
       featureOn('apps') && navButton('apps', 'Apps', 'apps'),
       featureOn('files') && navButton('photos', 'Photos', 'image'),
+      featureOn('codes') && navButton('codes', 'Codes', 'key'),
       featureOn('files') && navButton('files', 'Files', 'folder'),
       navButton('contacts', 'Contacts', 'user'),
       navButton('keyboard', 'Keyboard', 'keyboard'),
@@ -1463,6 +1466,7 @@ function showView(view) {
   if (view === 'apps') pollApps();
   if (view === 'photos' && photos.status !== 'ready') loadPhotos();
   if (view === 'settings') loadSettings();
+  if (view === 'codes') pollCodes();
   if (view === 'files') loadFiles(files.device === state.deviceId ? files.path : '');
   render();
   if (view === 'messages') $('#filter')?.focus();
@@ -2192,6 +2196,7 @@ function commands() {
   cmds.push({ label: 'Show phone apps', icon: 'apps', run: () => showView('apps'), feature: 'apps' });
   cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos'), feature: 'files' });
   cmds.push({ label: 'Show calls', sub: 'Recent calls and the dialer', icon: 'call', run: () => showView('calls'), feature: 'calls' });
+  if (featureOn('codes')) cmds.push(...codeCommands());
   // After the everyday commands: the palette shows nine before anything is typed.
   if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto, feature: 'files' });
   for (const [view, label, glyph] of [['files', 'Browse phone files', 'folder'], ['contacts', 'Show contacts', 'user'], ['keyboard', 'Type on the phone', 'keyboard'], ['devices', 'Show devices', 'phone']])

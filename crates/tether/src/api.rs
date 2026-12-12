@@ -425,6 +425,17 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         }
         "screen_pair" => crate::screen::pair(svc, s(p, "device")?),
         "screen_forget" => crate::screen::forget(svc),
+        // Two-factor codes from the phone (docs/authenticator.md). `from`: window, cli or agent
+        // (the default); the phone always asks its owner before answering an agent.
+        "codes_status" => Ok(crate::codes::status(svc)),
+        "codes_list" => {
+            let current = p.get("current").and_then(Value::as_bool).unwrap_or(false);
+            crate::codes::list(svc, current, crate::codes::from(p)).await
+        }
+        "code_get" => crate::codes::code(svc, s(p, "account")?, crate::codes::from(p)).await,
+        "code_copy" => crate::codes::copy(svc, s(p, "account")?, crate::codes::from(p)).await,
+        "codes_import" => crate::codes::import(svc, p).await,
+        "codes_scan_screen" => crate::codes::scan_screen(svc).await,
         "apps_windows" => Ok(crate::apps::windows()),
         "apps_close" => Ok(crate::apps::close(p.get("package").and_then(Value::as_str))),
         _ => {
