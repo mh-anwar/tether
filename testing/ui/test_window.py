@@ -240,10 +240,13 @@ try:
                 d.execute_script("showView(arguments[0])", view)
                 wait.until(lambda _: d.execute_script("return state.view !== 'files' || !files.loading"))
                 # Park the pointer on the page title so no nav item shows its hover colour.
-                titles = d.find_elements(By.CSS_SELECTOR, "h1")
-                visible = [t for t in titles if t.is_displayed()]
-                if visible:
-                    ActionChains(d).move_to_element(visible[0]).perform()
+                # A redraw can replace the title between finding it and moving there; then skip it.
+                try:
+                    visible = [t for t in d.find_elements(By.CSS_SELECTOR, "h1") if t.is_displayed()]
+                    if visible:
+                        ActionChains(d).move_to_element(visible[0]).perform()
+                except StaleElementReferenceException:
+                    pass
                 if view == "photos":
                     __import__("time").sleep(3)  # previews arrive a few at a time
                 d.save_screenshot(str(output / f"{name}{'-dark' if theme == 'dark' else ''}.png"))
