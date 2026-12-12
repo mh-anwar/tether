@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info};
 use zbus::{interface, object_server::SignalEmitter, ObjectPath, Variant};
@@ -217,6 +218,44 @@ fn item_name(flatpak_id: Option<&str>, pid: u32) -> String {
     }
 }
 
+/// Registers with the desktop's tray if a new one is there. False when registering failed, to try
+/// again soon.
+async fn look(
+    bus: &zbus::fdo::DBusProxy<'_>,
+    conn: &zbus::Connection,
+    watcher: &zbus::names::BusName<'_>,
+    name: &str,
+    registered_with: &mut Option<String>,
+) -> bool {
+    let owner = bus
+        .get_name_owner(watcher.clone())
+        .await
+        .ok()
+        .map(|o| o.to_string());
+    if owner != *registered_with {
+        if owner.is_some() {
+            let r = conn
+                .call_method(
+                    Some(WATCHER),
+                    "/StatusNotifierWatcher",
+                    Some(WATCHER),
+                    "RegisterStatusNotifierItem",
+                    &(name,),
+                )
+                .await;
+            if let Err(e) = r {
+                debug!("tray: registering with the desktop's tray failed: {e}");
+                return false;
+            }
+            info!("tray: icon shown in the desktop's tray");
+        }
+        SNI_ACTIVE.store(owner.is_some(), Ordering::Relaxed);
+        *registered_with = owner;
+    }
+    TRAY_CHECKED.store(true, Ordering::Relaxed);
+    true
+}
+
 pub(super) async fn serve(
     mut state: watch::Receiver<TrayState>,
     actions: mpsc::UnboundedSender<Action>,
@@ -269,32 +308,48 @@ pub(super) async fn serve(
     }
     // The watcher (the desktop's tray) can start after us or restart; register with each new one.
     let mut registered_with: Option<String> = None;
-    let mut tick = tokio::time::interval(Duration::from_secs(10));
+    // The bus says when the tray comes or goes; the minute's tick is only a fallback and the
+    // dock badge's resend.
+    let owner_changes = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, WATCHER)
+        .build()
+        .ok();
+    let mut owner_changes = match owner_changes {
+        Some(rule) => {
+            zbus::MessageStream::for_match_rule(rule, &conn, std::num::NonZeroUsize::new(8))
+                .await
+                .ok()
+        }
+        None => None,
+    };
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
     let mut ticks = 0u32;
     loop {
+        let owner_changed = async {
+            match owner_changes.as_mut() {
+                Some(s) => {
+                    s.next().await;
+                }
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = tick.tick() => {
                 ticks += 1;
-                if shown.unread > 0 && ticks.is_multiple_of(6) {
+                if shown.unread > 0 && ticks > 1 {
                     launcher_badge(&conn, &launchers, shown.unread).await;
                 }
-                let owner = bus.get_name_owner(watcher.clone()).await.ok().map(|o| o.to_string());
-                if owner != registered_with {
-                    if owner.is_some() {
-                        let r = conn
-                            .call_method(Some(WATCHER), "/StatusNotifierWatcher", Some(WATCHER),
-                                "RegisterStatusNotifierItem", &(name.as_str(),))
-                            .await;
-                        if let Err(e) = r {
-                            debug!("tray: registering with the desktop's tray failed: {e}");
-                            continue;
-                        }
-                        info!("tray: icon shown in the desktop's tray");
-                    }
-                    SNI_ACTIVE.store(owner.is_some(), Ordering::Relaxed);
-                    registered_with = owner;
+                if !look(&bus, &conn, &watcher, &name, &mut registered_with).await {
+                    tick.reset_after(Duration::from_secs(10));
                 }
-                TRAY_CHECKED.store(true, Ordering::Relaxed);
+            }
+            _ = owner_changed => {
+                if !look(&bus, &conn, &watcher, &name, &mut registered_with).await {
+                    tick.reset_after(Duration::from_secs(10));
+                }
             }
             changed = state.changed() => {
                 if changed.is_err() {

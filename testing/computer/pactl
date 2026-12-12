@@ -11,5 +11,14 @@ if a==['--format=json','list','sinks']:
 elif a==['get-default-sink']: print('test-sink')
 elif a[:1]==['set-sink-volume']: v['volume']=int(a[2].rstrip('%'))
 elif a[:1]==['set-sink-mute']: v['muted']=a[2]=='1'
+elif a==['subscribe']:
+ # Like pactl: quiet until a change, then one line per change; runs until stopped.
+ import time
+ seen=state.stat().st_mtime_ns if state.exists() else 0
+ while True:
+  time.sleep(0.2)
+  now=state.stat().st_mtime_ns if state.exists() else 0
+  if now!=seen: seen=now; print("Event 'change' on sink #0",flush=True)
 elif a[:1]!=['set-default-sink']: sys.exit(1)
-state.write_text(json.dumps(v))
+# Only a change touches the file: `subscribe` above reports each touch as a change, like pactl.
+if a[:1] in (['set-sink-volume'],['set-sink-mute']): state.write_text(json.dumps(v))

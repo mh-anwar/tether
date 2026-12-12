@@ -556,19 +556,23 @@ impl Watcher {
             .unwrap_or_default()
     }
 
-    /// Re-reads everything on any signal from PipeWire's telephony service or BlueZ, and every few
-    /// seconds besides: the service can appear later (PipeWire restarts, Bluetooth turned on), and a
-    /// full re-read can't drift the way applying single signals can.
+    /// Re-reads everything on any signal from PipeWire's telephony service or BlueZ, and when
+    /// either appears or goes (PipeWire restarts, Bluetooth turned on). A minute's tick is the
+    /// fallback: a full re-read can't drift the way applying single signals can.
     async fn watch(&self) {
         let mut tel = signal_stream(self.session.as_ref(), TELEPHONY).await;
         let mut bt = signal_stream(self.system.as_ref(), BLUEZ).await;
+        let mut tel_owner = owner_stream(self.session.as_ref(), TELEPHONY).await;
+        let mut bt_owner = owner_stream(self.system.as_ref(), BLUEZ).await;
         let mut clicks = action_stream(self.session.as_ref()).await;
-        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
         loop {
             self.refresh().await;
             tokio::select! {
                 Some(_) = next(&mut tel) => {}
                 Some(_) = next(&mut bt) => {}
+                Some(_) = next(&mut tel_owner) => {}
+                Some(_) = next(&mut bt_owner) => {}
                 Some(m) = next_message(&mut clicks) => self.clicked(m).await,
                 _ = tick.tick() => {}
                 _ = self.poke.notified() => {}
@@ -937,6 +941,20 @@ async fn signal_stream(conn: Option<&Connection>, sender: &str) -> Option<zbus::
         .build()
         .ok()?;
     zbus::MessageStream::for_match_rule(rule, conn?, std::num::NonZeroUsize::new(64))
+        .await
+        .ok()
+}
+
+/// The bus's note that a service appeared or went away.
+async fn owner_stream(conn: Option<&Connection>, name: &str) -> Option<zbus::MessageStream> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, name)
+        .build()
+        .ok()?;
+    zbus::MessageStream::for_match_rule(rule, conn?, std::num::NonZeroUsize::new(8))
         .await
         .ok()
 }

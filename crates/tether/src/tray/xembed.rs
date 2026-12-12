@@ -50,11 +50,80 @@ struct Docked {
     pressed: Option<u8>,
 }
 
-pub(super) fn run(state: watch::Receiver<TrayState>, actions: mpsc::UnboundedSender<Action>) {
+/// Rung when the tray's state changes, so the icon thread can sleep in poll(2) instead of waking
+/// every few milliseconds to look.
+struct Bell(std::os::fd::OwnedFd);
+
+impl Bell {
+    fn new() -> Option<Self> {
+        use std::os::fd::FromRawFd;
+        // SAFETY: eventfd returns a new descriptor we own, or -1.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        // SAFETY: fd is a valid, open descriptor nobody else owns.
+        (fd >= 0).then(|| Bell(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn ring(&self) {
+        use std::os::fd::AsRawFd;
+        let one = 1u64.to_ne_bytes();
+        // SAFETY: writes 8 bytes from a live buffer to our own eventfd.
+        let _ = unsafe { libc::write(self.0.as_raw_fd(), one.as_ptr().cast(), 8) };
+    }
+
+    fn clear(&self) {
+        use std::os::fd::AsRawFd;
+        let mut buf = [0u8; 8];
+        // SAFETY: reads at most 8 bytes into a live buffer from our own non-blocking eventfd.
+        let _ = unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), 8) };
+    }
+}
+
+/// Sleeps until the X server sends something, the bell rings, or `timeout` passes.
+fn wait(conn: &RustConnection, bell: &Bell, timeout: Duration) {
+    use std::os::fd::AsRawFd;
+    let mut fds = [
+        libc::pollfd {
+            fd: conn.stream().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: bell.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: two initialised pollfd structs, the length matches.
+    unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
+    if fds[1].revents != 0 {
+        bell.clear();
+    }
+}
+
+/// Starts the icon's thread; call from inside the runtime (it forwards state changes to the thread).
+pub(super) fn start(state: watch::Receiver<TrayState>, actions: mpsc::UnboundedSender<Action>) {
+    let Some(bell) = Bell::new().map(std::sync::Arc::new) else {
+        return;
+    };
+    let mut changes = state.clone();
+    let ringer = bell.clone();
+    tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            ringer.ring();
+        }
+    });
+    std::thread::Builder::new()
+        .name("tray".into())
+        .spawn(move || run(state, actions, &bell))
+        .ok();
+}
+
+fn run(state: watch::Receiver<TrayState>, actions: mpsc::UnboundedSender<Action>, bell: &Bell) {
     let Ok((conn, screen)) = x11rb::connect(None) else {
         return;
     };
-    if let Err(e) = serve(&conn, screen, state, actions) {
+    if let Err(e) = serve(&conn, screen, state, actions, bell) {
         debug!("tray: X11 tray stopped: {e}");
     }
     XEMBED_DOCKED.store(false, Ordering::Relaxed);
@@ -69,12 +138,15 @@ fn serve(
     screen_num: usize,
     state: watch::Receiver<TrayState>,
     actions: mpsc::UnboundedSender<Action>,
+    bell: &Bell,
 ) -> Res<()> {
     let selection = atom(conn, &format!("_NET_SYSTEM_TRAY_S{screen_num}"))?;
     let mut docked: Option<Docked> = None;
     let mut popup: Option<Popup> = None;
     let mut shown = usize::MAX;
     let mut last_look: Option<Instant> = None;
+    // An event x11rb read off the socket while waiting for a reply; poll(2) can't see those.
+    let mut pending: Option<Event> = None;
     loop {
         // Dock when a tray is there and the D-Bus kind isn't in use; leave when it is.
         if last_look.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
@@ -99,7 +171,14 @@ fn serve(
             XEMBED_DOCKED.store(docked.is_some(), Ordering::Relaxed);
         }
         let mut redraw = false;
-        while let Some(event) = conn.poll_for_event()? {
+        loop {
+            let event = match pending.take() {
+                Some(e) => e,
+                None => match conn.poll_for_event()? {
+                    Some(e) => e,
+                    None => break,
+                },
+            };
             if let Some(p) = popup.as_mut() {
                 match p.handle(conn, &event)? {
                     PopupResult::Open => continue,
@@ -175,9 +254,20 @@ fn serve(
                 conn.flush()?;
             }
         }
-        // Follow the pointer closely while the menu is open; otherwise a slow poll is enough.
-        let pause = if popup.is_some() { 15 } else { 150 };
-        std::thread::sleep(Duration::from_millis(pause));
+        pending = conn.poll_for_event()?;
+        if pending.is_none() {
+            // Clicks, exposes and the bar going away arrive as X events and state changes ring the
+            // bell, so the only reason to wake by the clock is looking for a tray that isn't there
+            // yet (or the D-Bus tray taking over). The open menu follows the pointer closely.
+            let timeout = if popup.is_some() {
+                Duration::from_millis(15)
+            } else if docked.is_none() && !SNI_ACTIVE.load(Ordering::Relaxed) {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_secs(30)
+            };
+            wait(conn, bell, timeout);
+        }
     }
 }
 

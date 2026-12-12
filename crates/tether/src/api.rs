@@ -234,6 +234,9 @@ pub(crate) fn quit_all() {
 
 async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
     let ok = || Ok(json!(true));
+    if let Some(name) = crate::config::method_off(method) {
+        anyhow::bail!("{name} is turned off in Settings > Features.");
+    }
     match method {
         "identity" => {
             let mut v = serde_json::to_value(svc.identity())?;
@@ -245,6 +248,10 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             v["flatpak"] = json!(crate::flatpak::active());
             v["clipboardSync"] =
                 json!(crate::clipsync::ACTIVE.load(std::sync::atomic::Ordering::Relaxed));
+            // What the window shows: pages, palette entries and settings of features turned off go.
+            let mut features = json!(crate::config::running_features());
+            features["clipboard"] = json!(svc.feature_on(tether_core::plugins::Feature::Clipboard));
+            v["features"] = features;
             Ok(v)
         }
         "received_list" => Ok(json!(crate::received::history())),
@@ -370,6 +377,7 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             }
             Ok(json!({"restart": restart}))
         }
+        "scheduled_list" if !crate::config::running_features().messages => Ok(json!([])),
         "scheduled_list" => crate::schedule::list(svc),
         "schedule_add" => crate::schedule::add(svc, p),
         "schedule_edit" => crate::schedule::edit(p),

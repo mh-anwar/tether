@@ -91,6 +91,15 @@ pub fn take_pending() -> Value {
 pub const EXTENSION_URL: &str = "https://extensions.gnome.org/extension/615/";
 
 /// GNOME without the AppIndicator extension has no tray at all; the window says so once.
+/// An X11 session (not Xwayland under a Wayland desktop): X11 trays and X11 events apply.
+pub fn x11_session() -> bool {
+    xembed::wanted(
+        std::env::var_os("DISPLAY").as_deref(),
+        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+    )
+}
+
 pub fn missing() -> bool {
     TRAY_CHECKED.load(Ordering::Relaxed)
         && !SNI_ACTIVE.load(Ordering::Relaxed)
@@ -126,6 +135,8 @@ pub(crate) struct TrayState {
     pub paused: bool,
     /// ... or summed up now and then (quiet mode).
     pub quiet: bool,
+    /// Notifications is turned off in Settings > Features: no rows for them.
+    pub notifications_off: bool,
     /// A Bluetooth call through this computer: the ringing one first, else the one being talked on.
     pub call: Option<TrayCall>,
 }
@@ -214,6 +225,7 @@ fn snapshot(service: &Service) -> TrayState {
         mirroring: crate::notify::ENABLED.load(Ordering::Relaxed),
         paused: crate::notify::PAUSED.load(Ordering::Relaxed),
         quiet: crate::notify::quiet(),
+        notifications_off: !service.feature_on(tether_core::plugins::Feature::Notifications),
         call: tray_call(),
     }
 }
@@ -280,15 +292,8 @@ pub fn start(service: Service) {
     });
 
     tokio::spawn(sni::serve(state_rx.clone(), action_tx.clone(), icons));
-    if xembed::wanted(
-        std::env::var_os("DISPLAY").as_deref(),
-        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
-        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-    ) {
-        std::thread::Builder::new()
-            .name("tray".into())
-            .spawn(move || xembed::run(state_rx, action_tx))
-            .ok();
+    if x11_session() {
+        xembed::start(state_rx, action_tx);
     }
 }
 
@@ -674,6 +679,7 @@ mod tests {
             mirroring: true,
             paused: false,
             quiet: false,
+            notifications_off: false,
             call: None,
         };
         assert_eq!(

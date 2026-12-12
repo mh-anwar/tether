@@ -152,20 +152,22 @@ pub(crate) fn entries(state: &TrayState) -> Vec<Entry> {
         !connected.is_empty(),
         Action::SendFiles,
     ));
-    out.push(Entry::separator(4));
-    out.push(Entry {
-        check: Some(state.paused && state.mirroring),
-        ..Entry::item(
-            PAUSE,
-            "Pause notification pop-ups",
-            state.mirroring,
-            Action::TogglePause,
-        )
-    });
-    out.push(Entry {
-        check: Some(state.quiet && state.mirroring),
-        ..Entry::item(QUIET, "Quiet mode", state.mirroring, Action::ToggleQuiet)
-    });
+    if !state.notifications_off {
+        out.push(Entry::separator(4));
+        out.push(Entry {
+            check: Some(state.paused && state.mirroring),
+            ..Entry::item(
+                PAUSE,
+                "Pause notification pop-ups",
+                state.mirroring,
+                Action::TogglePause,
+            )
+        });
+        out.push(Entry {
+            check: Some(state.quiet && state.mirroring),
+            ..Entry::item(QUIET, "Quiet mode", state.mirroring, Action::ToggleQuiet)
+        });
+    }
     out.push(Entry::separator(6));
     out.push(Entry::item(QUIT, "Quit Tether", true, Action::Quit));
     out
@@ -380,8 +382,25 @@ mod tests {
             mirroring,
             paused,
             quiet: false,
+            notifications_off: false,
             call: None,
         }
+    }
+
+    #[test]
+    fn notifications_turned_off_leave_no_rows_for_them() {
+        let s = TrayState {
+            notifications_off: true,
+            ..state(&["Galaxy"], true, false)
+        };
+        let rows = labels(&s);
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("Pause") || r.contains("Quiet")),
+            "{rows:?}"
+        );
+        assert_eq!(rows.last().map(String::as_str), Some("Quit Tether"));
     }
 
     fn labels(s: &TrayState) -> Vec<String> {

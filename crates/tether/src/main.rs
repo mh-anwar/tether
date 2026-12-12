@@ -166,7 +166,14 @@ fn main() -> std::process::ExitCode {
     if let Cmd::Daemon = cli.cmd {
         clipsync::guess_display_env();
     }
-    let result = tokio::runtime::Builder::new_multi_thread()
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        // The service mostly waits. Two threads keep one slow D-Bus call or file write from holding
+        // up the phone's packets, without an idle thread (and its stack) for every CPU core; a
+        // command line call needs one.
+        runtime.worker_threads(if matches!(cli.cmd, Cmd::Daemon) { 2 } else { 1 });
+    }
+    let result = runtime
         .enable_all()
         .build()
         .map_err(anyhow::Error::from)

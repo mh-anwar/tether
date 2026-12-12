@@ -33,6 +33,14 @@ pub async fn start_daemon_with_mdns(mdns: bool) -> Result<Daemon> {
 }
 /// A daemon with extra environment variables (stand-in helpers for phone apps, for example).
 pub async fn start_daemon_with(mdns: bool, env: &[(&str, &std::ffi::OsStr)]) -> Result<Daemon> {
+    start_daemon_configured(mdns, env, json!({})).await
+}
+/// A daemon with extra config.json keys (features turned off, for example).
+pub async fn start_daemon_configured(
+    mdns: bool,
+    env: &[(&str, &std::ffi::OsStr)],
+    extra: Value,
+) -> Result<Daemon> {
     let dir = PathBuf::from(format!(
         "/tmp/ts-{}",
         &uuid::Uuid::new_v4().simple().to_string()[..10]
@@ -40,7 +48,11 @@ pub async fn start_daemon_with(mdns: bool, env: &[(&str, &std::ffi::OsStr)]) -> 
     for part in ["cfg/tether", "data", "run", "downloads"] {
         std::fs::create_dir_all(dir.join(part))?;
     }
-    std::fs::write(dir.join("cfg/tether/config.json"), json!({"mdns":mdns, "device_name":"Integration test", "clipboard_sync":false, "mirror_notifications":false, "auto_update":false, "downloads_dir":dir.join("downloads")}).to_string())?;
+    let mut config = json!({"mdns":mdns, "device_name":"Integration test", "clipboard_sync":false, "mirror_notifications":false, "auto_update":false, "downloads_dir":dir.join("downloads")});
+    if let (Some(c), Some(extra)) = (config.as_object_mut(), extra.as_object()) {
+        c.extend(extra.clone());
+    }
+    std::fs::write(dir.join("cfg/tether/config.json"), config.to_string())?;
     // TCP and UDP have separate ephemeral allocators; reserve both to avoid another test's UDP client.
     let port = loop {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -90,6 +102,17 @@ pub async fn start_daemon_with(mdns: bool, env: &[(&str, &std::ffi::OsStr)]) -> 
     Ok(daemon)
 }
 impl Daemon {
+    /// Waits for the service to end by itself; its exit status, or None if it's still running.
+    pub async fn exited(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
+        let end = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < end {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        None
+    }
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
         tokio::time::timeout(WAIT, async {
             let mut stream = UnixStream::connect(self.dir.join("run/tether/tether.sock")).await?;

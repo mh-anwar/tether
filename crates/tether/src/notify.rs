@@ -280,6 +280,7 @@ pub async fn mirror(service: Service) {
     let mut popups: HashMap<u32, Popup> = HashMap::new();
     let mut held = Held::default();
     let mut tick = tokio::time::interval(Duration::from_secs(20));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let event = tokio::select! {
             e = events.recv() => match e {
@@ -338,7 +339,8 @@ pub async fn mirror(service: Service) {
                 }
                 continue;
             }
-            _ = tick.tick() => {
+            // Only a quiet-mode summary waits on the clock; with nothing held there's no timer.
+            _ = tick.tick(), if !held.items.is_empty() => {
                 if !ENABLED.load(Ordering::Relaxed) {
                     held = Held::default();
                 } else if !PAUSED.load(Ordering::Relaxed) {

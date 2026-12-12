@@ -1,8 +1,9 @@
 //! Two-way clipboard sync, run by the daemon so it works with the window closed.
 //!
-//! Desktop clipboards have no portable change signal, so a thread polls once a second. The
-//! clipboard handle lives on that thread for the daemon's life: on X11 our copied text exists only
-//! while its owner does. Contents are never logged.
+//! On X11 the X server says when the clipboard gets a new owner (XFixes), so the clipboard is read
+//! only after a copy. Wayland has no such signal for background apps that arboard exposes, so there a
+//! thread reads it once a second. The clipboard handle lives on that thread for the daemon's life:
+//! on X11 our copied text exists only while its owner does. Contents are never logged.
 //!
 //! Limits: GNOME on Wayland doesn't let background apps read the clipboard (no data-control
 //! protocol); phone-to-desktop still works there only while Tether's window is focused.
@@ -26,6 +27,15 @@ const MAX_LEN: usize = 256 * 1024;
 
 /// Whether sync is running; the window reads it to avoid copying phone text a second time.
 pub static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The X server tells us about copies, so there's no need to poll.
+static X11_EVENTS: AtomicBool = AtomicBool::new(false);
+
+enum Msg {
+    /// Text from the phone to put on this computer's clipboard.
+    Phone(String),
+    /// Something was copied here.
+    Changed,
+}
 
 /// The desktop clipboard's text as last seen, and when it changed (Unix ms; 0 = unknown, as it
 /// is for whatever was there before we started watching). Sent and compared in
@@ -44,7 +54,10 @@ fn current(shared: &Shared) -> std::sync::MutexGuard<'_, Current> {
 }
 
 pub fn start(service: Service) {
-    let (to_desk, from_phone) = mpsc::channel::<String>();
+    let (to_desk, from_phone) = mpsc::channel::<Msg>();
+    if crate::tray::x11_session() {
+        watch_x11(to_desk.clone());
+    }
     let (to_phone, mut changed) = tokio::sync::mpsc::unbounded_channel::<String>();
     let shared: Shared = Arc::default();
     let thread_shared = shared.clone();
@@ -83,7 +96,7 @@ pub fn start(service: Service) {
                             continue;
                         }
                     }
-                    if to_desk.send(content).is_err() {
+                    if to_desk.send(Msg::Phone(content)).is_err() {
                         return;
                     }
                 }
@@ -114,8 +127,60 @@ pub fn start(service: Service) {
     });
 }
 
+/// Asks the X server for a note each time the clipboard changes hands (every copy sets a new owner).
+/// The thread sleeps until then.
+fn watch_x11(tx: mpsc::Sender<Msg>) {
+    use x11rb::{
+        connection::Connection,
+        protocol::{xfixes, xfixes::ConnectionExt as _, xproto::ConnectionExt as _, Event},
+    };
+    let Ok((conn, screen)) = x11rb::connect(None) else {
+        return;
+    };
+    let setup = || -> Result<(), Box<dyn std::error::Error>> {
+        conn.xfixes_query_version(5, 0)?.reply()?;
+        let root = conn.setup().roots[screen].root;
+        let clipboard = conn.intern_atom(false, b"CLIPBOARD")?.reply()?.atom;
+        conn.xfixes_select_selection_input(
+            root,
+            clipboard,
+            xfixes::SelectionEventMask::SET_SELECTION_OWNER
+                | xfixes::SelectionEventMask::SELECTION_WINDOW_DESTROY
+                | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
+        )?;
+        conn.flush()?;
+        Ok(())
+    };
+    if let Err(e) = setup() {
+        debug!("clipboard: no X11 change events ({e}); reading it every second");
+        return;
+    }
+    X11_EVENTS.store(true, Ordering::Relaxed);
+    let spawned = std::thread::Builder::new()
+        .name("clipboard-x11".into())
+        .spawn(move || loop {
+            match conn.wait_for_event() {
+                Ok(Event::XfixesSelectionNotify(_)) => {
+                    if tx.send(Msg::Changed).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    // The X server went away: back to reading every second.
+                    X11_EVENTS.store(false, Ordering::Relaxed);
+                    let _ = tx.send(Msg::Changed);
+                    return;
+                }
+            }
+        });
+    if spawned.is_err() {
+        X11_EVENTS.store(false, Ordering::Relaxed);
+    }
+}
+
 fn clipboard_thread(
-    from_phone: mpsc::Receiver<String>,
+    from_phone: mpsc::Receiver<Msg>,
     to_phone: tokio::sync::mpsc::UnboundedSender<String>,
     shared: Shared,
 ) {
@@ -140,8 +205,17 @@ fn clipboard_thread(
                 }
             }
         }
-        match from_phone.recv_timeout(POLL) {
-            Ok(text) => {
+        // Polled until the first read, which only records what was there before.
+        let next = if clip.is_some() && baselined && X11_EVENTS.load(Ordering::Relaxed) {
+            from_phone
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            from_phone.recv_timeout(POLL)
+        };
+        match next {
+            Ok(Msg::Changed) => {}
+            Ok(Msg::Phone(text)) => {
                 if let Some(c) = clip.as_mut() {
                     if c.set_text(text.clone()).is_ok() {
                         // Remember what the clipboard now reports (it may normalise line endings),
