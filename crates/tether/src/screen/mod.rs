@@ -99,14 +99,14 @@ impl Link {
         let reply = tokio::time::timeout(wait, rx).await;
         lock(&self.waiters).remove(&id);
         let reply = reply
-            .map_err(|_| anyhow!("Your phone's Tether Screen didn't answer in time."))?
-            .map_err(|_| anyhow!("The connection to your phone's Tether Screen was lost."))?;
+            .map_err(|_| anyhow!("The Tether app on your phone didn't answer in time."))?
+            .map_err(|_| anyhow!("The connection to the Tether app on your phone was lost."))?;
         if reply["ok"] != true {
             bail!(
                 "{}",
                 reply["error"]
                     .as_str()
-                    .unwrap_or("Tether Screen on your phone couldn't do that.")
+                    .unwrap_or("The Tether app on your phone couldn't do that.")
             );
         }
         Ok(reply)
@@ -229,26 +229,26 @@ fn phone_addr(svc: &Service, phone: &str) -> Option<SocketAddr> {
 fn plain_error(e: &ConnectError, confirmed: bool) -> String {
     match e {
         ConnectError::Unreachable if confirmed => {
-            "Tether Screen on your phone isn't answering. Open it on the phone and check that it's turned on.".into()
+            "The Tether app on your phone isn't answering. Open it on the phone: it shows what to turn on.".into()
         }
         ConnectError::Unreachable => {
-            "Waiting for Tether Screen on your phone. Install it, open the pairing link, and turn it on.".into()
+            "Waiting for the Tether app on your phone. Install it, open the pairing link, and follow its steps.".into()
         }
         ConnectError::NotPaired if confirmed => {
-            "Your phone's Tether Screen no longer knows this computer. Send a new pairing link.".into()
+            "The Tether app on your phone no longer knows this computer. Send a new pairing link.".into()
         }
         ConnectError::NotPaired => {
             "On your phone, tap the KDE Connect notification to open the pairing link, then tap Allow.".into()
         }
         ConnectError::WrongPhone => {
-            "Tether Screen on your phone has a new identity, perhaps after a reinstall. Send a new pairing link to trust it.".into()
+            "The Tether app on your phone has a new identity, perhaps after a reinstall. Send a new pairing link to trust it.".into()
         }
         ConnectError::BadProof => {
-            "Something answered for Tether Screen but couldn't prove it's your phone. Send a new pairing link.".into()
+            "Something answered for the Tether app but couldn't prove it's your phone. Send a new pairing link.".into()
         }
         // The details are in the debug log; they mean nothing to the person reading this.
         ConnectError::Other(_) => {
-            "Couldn't connect to Tether Screen on your phone. Tether keeps trying.".into()
+            "Couldn't connect to the Tether app on your phone. Tether keeps trying.".into()
         }
     }
 }
@@ -296,9 +296,10 @@ pub(crate) fn poke(svc: &Service) {
 }
 
 async fn connect(svc: &Service) -> Result<Arc<Link>> {
-    let mut pairing = load(svc).ok_or_else(|| anyhow!("Tether Screen isn't paired yet."))?;
+    let mut pairing =
+        load(svc).ok_or_else(|| anyhow!("The Tether app on your phone isn't paired yet."))?;
     let addr = phone_addr(svc, &pairing.phone)
-        .ok_or_else(|| anyhow!("Your phone isn't connected. Tether Screen works when it is."))?;
+        .ok_or_else(|| anyhow!("Your phone isn't connected. Phone apps work when it is."))?;
     let desktop_fp = screen::fingerprint(svc.cert_der());
     let c = screen::connect(
         addr,
@@ -360,7 +361,7 @@ where
 }
 
 async fn write_loop<W: AsyncWrite + Unpin>(mut wr: W, mut rx: mpsc::UnboundedReceiver<Value>) {
-    let mut ping = tokio::time::interval(Duration::from_secs(15));
+    let mut ping = tokio::time::interval(PING);
     loop {
         let v = tokio::select! {
             v = rx.recv() => match v { Some(v) => v, None => break },
@@ -372,8 +373,13 @@ async fn write_loop<W: AsyncWrite + Unpin>(mut wr: W, mut rx: mpsc::UnboundedRec
     }
 }
 
-/// The phone answers our pings every 15 s, so 45 s of silence means it's gone (asleep off the
-/// network, or the app was stopped) even when TCP hasn't noticed.
+/// How often we ping the phone, and how long a silence means it's gone (off the network, asleep,
+/// or the app stopped) even when TCP hasn't noticed: the window then says so and reconnects, instead
+/// of showing a frozen picture. The phone answers a ping at once, ahead of any queued picture. (The
+/// app gives up on a silent computer after 45 s, so pings must come more often than that.)
+const PING: Duration = Duration::from_secs(5);
+const SILENCE: Duration = Duration::from_secs(15);
+
 async fn read_loop<R: AsyncRead + Unpin>(
     mut rd: R,
     link: &std::sync::Weak<Link>,
@@ -381,14 +387,17 @@ async fn read_loop<R: AsyncRead + Unpin>(
     sharing: watch::Sender<String>,
 ) -> Result<()> {
     loop {
-        let (kind, body) =
-            tokio::time::timeout(Duration::from_secs(45), screen::read_frame(&mut rd)).await??;
+        let (kind, body) = tokio::time::timeout(SILENCE, screen::read_frame(&mut rd)).await??;
         match kind {
             KIND_FRAME => {
                 frames.send_replace(Some(Arc::new(body)));
             }
             KIND_JSON => {
-                let v: Value = serde_json::from_slice(&body)?;
+                // A message this version doesn't understand is no reason to drop the picture.
+                let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+                    debug!("tether screen: a message that isn't JSON");
+                    continue;
+                };
                 match v["type"].as_str().unwrap_or("") {
                     "result" => {
                         let Some(l) = link.upgrade() else { break };

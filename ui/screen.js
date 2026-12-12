@@ -41,6 +41,10 @@ function setStatus(text, { busy = false, action = null } = {}) {
   if (action) statusAction.textContent = action;
 }
 
+/** The button in Android's own sharing question: "Start now" up to Android 13, "Start" on 14,
+ *  "Share screen" from 15 (Setup.startWord on the phone). */
+const startWord = (s) => (!s.android || s.android >= 35 ? 'Share screen' : s.android === 34 ? 'Start' : 'Start now');
+
 // Taps and typing only go to the phone while its picture is live: on an old picture they would
 // land blind, and a click on the status card's button would be taken for a tap.
 const live = () => last.connected && last.sharing === 'on' && hasPicture;
@@ -51,11 +55,11 @@ function render() {
   if (!s.connected) {
     setStatus(s.error || 'Connecting to your phone', { busy: !s.error });
   } else if (s.sharing === 'asking') {
-    setStatus('On your phone, tap Start now to share its screen.', { busy: true });
+    setStatus(`On your phone, tap ${startWord(s)} to share its screen.`, { busy: true });
   } else if (s.sharing === 'denied') {
-    setStatus('Sharing was turned down on the phone.', { action: 'Share again' });
+    setStatus(`Sharing was turned down on the phone. Choose Share again, then tap ${startWord(s)} on the phone.`, { action: 'Share again' });
   } else if (s.sharing === 'stopped') {
-    setStatus('Your phone stopped sharing its screen, for example because it locked.', { action: 'Share again' });
+    setStatus('Your phone stopped sharing its screen, for example because it locked or Stop sharing was tapped.', { action: 'Share again' });
   } else if (s.sharing !== 'on') {
     setStatus('Asking your phone to share its screen', { busy: true });
   } else if (!hasPicture) {

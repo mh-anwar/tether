@@ -1,4 +1,4 @@
-/* The Phone screen window (Tether Screen): the phone's picture, a status card over it while there
+/* The Phone screen window (the Tether app on the phone): the phone's picture, a status card over it while there
    is nothing to show, and the phone's three buttons underneath. */
 body.phone-screen { display: flex; flex-direction: column; background: var(--bg-sunken); }
 .stage {

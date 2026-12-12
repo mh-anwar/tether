@@ -1158,7 +1158,7 @@ function callsReadiness() {
 async function forgetScreen() {
   try {
     await api('screen_forget');
-    toast('Tether Screen forgotten');
+    toast('Forgotten. Remove this computer in Tether on your phone as well.');
     loadSettings();
   } catch (e) {
     toast(String(e), 'error');
@@ -1197,13 +1197,13 @@ function settingsPanel(s, d, flatpak) {
       commandsEditor(s.commands || [], flatpak),
       group('Phone apps', 'How phone apps reach this computer.',
         // A Flatpak without adb and scrcpy (Flathub's) has no other way, so there's nothing to switch.
-        s.screen_only ? h('div', { class: 'setting', 'data-key': 'set-screen-only' }, h('b', { text: 'Tether Screen' }),
-          h('small', { text: "A small app on the phone shares its screen. Apps open in one Phone screen window. Wireless debugging isn't available in this copy of Tether." }))
-          : settingSwitch('screen_companion', 'Use Tether Screen (experimental)',
-            'A small app on the phone shares its screen, with no developer settings. Apps open in one Phone screen window. Off: wireless debugging, one window per app.'),
-        s.screen_paired ? h('div', { class: 'setting' }, h('b', { text: 'Tether Screen is paired' }),
-          h('small', { text: 'Forget it to stop this computer from connecting. Remove the computer in Tether Screen on the phone as well.' }),
-          h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget Tether Screen'))) : null)];
+        s.screen_only ? h('div', { class: 'setting', 'data-key': 'set-screen-only' }, h('b', { text: 'The Tether app on your phone' }),
+          h('small', { text: "The phone shares its screen with no developer settings, and apps open in one Phone screen window. Wireless debugging isn't available in this copy of Tether." }))
+          : settingSwitch('screen_companion', 'Use the Tether app on your phone',
+            'Recommended. The phone shares its screen with no developer settings, and apps open in one Phone screen window. Off: wireless debugging only (advanced), one window per app.'),
+        s.screen_paired ? h('div', { class: 'setting' }, h('b', { text: 'The Tether app on your phone is paired' }),
+          h('small', { text: 'Forget it to stop this computer from connecting. Remove this computer in Tether on the phone as well.' }),
+          h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget the Tether app'))) : null)];
     case 'agents': return agentsPanel(s);
     case 'files': return [
       group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
@@ -1433,6 +1433,7 @@ const apps = {
   filter: '',
   opening: null, // package being opened
   setup: false, // "Set up again" pressed
+  screenGuide: false, // the Tether app's steps opened again while it reconnects
   byCode: false,
   manual: false, // "Enter the address yourself" opened
   address: '', // typed by hand, only when Tether can't find the phone
@@ -1442,8 +1443,8 @@ const apps = {
   timer: null,
   polling: false,
   serial: null, // adb device (or "screen:<phone>") the list belongs to
-  preferAdb: false, // "Use wireless debugging instead" on the Tether Screen setup
-  pairSent: false, // a Tether Screen pairing link went to the phone in this session
+  preferAdb: false, // "Use wireless debugging instead" on the Tether app setup
+  pairSent: false, // a Tether app pairing link went to the phone in this session
   // App name (lower case) -> icon file, learned from phone notifications, kept between runs.
   icons: (() => { try { return JSON.parse(localStorage.getItem('tether.appIcons') || '{}'); } catch { return {}; } })(),
   menu: new Set(), // packages with an entry in the desktop's app menu
@@ -1496,15 +1497,17 @@ async function pollApps() {
   apps.timer = setTimeout(pollApps, busy || !via ? 1500 : st.windows?.length ? 4000 : 10000);
 }
 
-/** How phone apps reach this computer right now: 'screen' (Tether Screen), 'adb', or null. */
+/** How phone apps reach this computer right now: 'screen' (the Tether app on the phone), 'adb', or null. */
 function appsVia(st) {
   if (st?.screen?.enabled && st.screen.connected) return 'screen';
   return st?.device ? 'adb' : null;
 }
 
-/** Tether Screen is switched on in Settings and not working yet: show its setup, not adb's. */
+/** The Tether app is the way (on in Settings, the default) and not working yet: show its setup, not
+ *  adb's. A phone already set up for wireless debugging keeps that until the Tether app is paired. */
 function screenSetupShown(st) {
-  return !!st?.screen?.enabled && !st.screen.connected && !st.device && !apps.preferAdb;
+  const sc = st?.screen;
+  return !!sc?.enabled && !sc.connected && !st.device && !apps.preferAdb && (sc.paired || !st.pairedBefore);
 }
 
 function wantsSetup() {
@@ -1574,7 +1577,8 @@ function appsIntro(title, text) {
   return h('div', { class: 'apps-intro' }, h('h1', { text: title }), h('p', { text }));
 }
 
-const SCREEN_DOWNLOAD = 'https://github.com/mh-anwar/tether/releases';
+// The newest release's APK, by a name that stays the same between releases (android.yml).
+const SCREEN_DOWNLOAD = 'https://github.com/mh-anwar/tether/releases/latest/download/tether-android.apk';
 
 async function sendScreenLink(kind) {
   const d = device();
@@ -1586,7 +1590,7 @@ async function sendScreenLink(kind) {
       toast('Pairing link sent. Tap the notification on your phone.');
     } else {
       await api('share_url', { device: d.id, url: SCREEN_DOWNLOAD });
-      toast('Download page sent to your phone');
+      toast('Download link sent to your phone');
     }
   } catch (e) {
     toast(String(e), 'error');
@@ -1594,26 +1598,38 @@ async function sendScreenLink(kind) {
   pollApps();
 }
 
-/** Setting up Tether Screen, the phone app that shares the screen without developer settings. */
+/** Setting up the Tether app on the phone: phone apps with no developer settings. */
 function screenSetup(st) {
   const sc = st.screen;
-  const waiting = sc.paired && !sc.error;
+  // Before the phone first answered, "not answering" just means a step on the phone is still to do.
+  const status = !sc.paired ? null : sc.confirmed && sc.error
+    ? h('p', { class: 'note error', role: 'alert', 'data-key': 'screen-error' }, icon('alert', 'sm'), sc.error)
+    : h('div', { class: 'row waiting', role: 'status', 'data-key': 'screen-waiting' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }),
+      h('span', { class: 'hint', text: sc.error || 'Waiting for the Tether app on your phone' }));
+  const useAdb = st.adbUnavailable
+    ? h('p', { class: 'hint', 'data-key': 'screen-no-adb', text: "Wireless debugging, the other way to use phone apps, needs helper programs this copy of Tether doesn't include." })
+    : h('div', { class: 'row' },
+      h('button', { class: 'btn ghost link-btn', 'data-key': 'screen-use-adb', onclick: () => { apps.preferAdb = true; pollApps(); } }, 'Use wireless debugging instead (advanced)'));
+  // It worked before: a network change or a closed app, not a missing step. Don't show the whole guide.
+  if (sc.confirmed && !apps.screenGuide) {
+    return h('div', { class: 'apps-setup narrow', 'data-key': 'screen-setup' },
+      appsIntro('Reconnecting to the Tether app on your phone', 'It reconnects by itself when the phone is on the same Wi-Fi as this computer and Tether is on in its Accessibility settings.'),
+      status,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', 'data-key': 'screen-guide', onclick: () => { apps.screenGuide = true; renderApps(); } }, 'Show the setup steps')),
+      useAdb);
+  }
   return h('div', { class: 'apps-setup narrow', 'data-key': 'screen-setup' },
     appsIntro("Use your phone's apps on this computer",
-      "Tether Screen is a small app for your phone that shares its screen with this computer and lets you tap and type from here. Apps open in one Phone screen window."),
+      'The Tether app on your phone shares its screen with this computer, and you tap and type from here. No developer settings or cables. Apps open in one Phone screen window.'),
     h('ol', { class: 'steps' },
-      h('li', {}, h('b', { text: 'Install Tether Screen on your phone. ' }), 'Open the download page on the phone and install the app file. If Android asks, allow your browser to install apps.',
-        h('div', { class: 'row' }, h('button', { class: 'btn', 'data-key': 'screen-download', onclick: () => sendScreenLink('download') }, icon('send', 'sm'), 'Send download page to phone'))),
+      h('li', {}, h('b', { text: 'Install Tether on your phone. ' }), 'Send the download link, tap the KDE Connect notification on your phone, and install the file. If Android asks, allow your browser to install apps.',
+        h('div', { class: 'row' }, h('button', { class: 'btn', 'data-key': 'screen-download', onclick: () => sendScreenLink('download') }, icon('send', 'sm'), 'Send download link to phone'))),
       h('li', {}, h('b', { text: 'Pair it with this computer. ' }), 'Send the pairing link, tap the KDE Connect notification on your phone, then tap Allow.',
         h('div', { class: 'row' }, h('button', { class: sc.paired ? 'btn' : 'btn primary', 'data-key': 'screen-pair', onclick: () => sendScreenLink('pair') }, icon('link', 'sm'), sc.paired ? 'Send a new pairing link' : 'Send pairing link'))),
-      h('li', {}, h('b', { text: 'Turn it on. ' }), 'Tether Screen opens Accessibility settings on your phone; turn Tether Screen on there. If the switch is greyed out, open App info for Tether Screen, tap the three dots and Allow restricted settings first.')),
-    sc.paired ? (sc.error
-      ? h('p', { class: 'note error', role: 'alert', 'data-key': 'screen-error' }, icon('alert', 'sm'), sc.error)
-      : h('div', { class: 'row' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), h('span', { class: 'hint', text: waiting ? 'Waiting for Tether Screen on your phone' : '' }))) : null,
-    st.adbUnavailable
-      ? h('p', { class: 'hint', 'data-key': 'screen-no-adb', text: "Wireless debugging, the other way to use phone apps, needs helper programs this copy of Tether doesn't include." })
-      : h('div', { class: 'row' },
-        h('button', { class: 'btn ghost link-btn', 'data-key': 'screen-use-adb', onclick: () => { apps.preferAdb = true; pollApps(); } }, 'Use wireless debugging instead')));
+      h('li', {}, h('b', { text: 'Follow the steps in the app. ' }), 'It walks you through turning Tether on in Accessibility, once. If the switch is greyed out (Android 13 and later), open App info for Tether, tap the three dots at the top right and choose Allow restricted settings first.')),
+    status,
+    useAdb);
 }
 
 function appsHelper(st) {
@@ -1812,7 +1828,7 @@ function appsGrid(st) {
           oninput: (e) => { apps.filter = e.target.value; renderApps(); },
           onkeydown: (e) => { if (e.key === 'Enter' && shown[0]) openApp(shown[0]); } })),
       appsVia(st) === 'screen' ? h('p', { class: 'note', 'data-key': 'apps-screen-note' }, icon('phone', 'sm'),
-        'Through Tether Screen, apps open on your phone and show in the Phone screen window, one at a time.') : null,
+        'Through the Tether app, apps open on your phone and show in the Phone screen window, one at a time.') : null,
       appsVia(st) === 'adb' && st.ownWindows === false ? h('p', { class: 'note', 'data-key': 'apps-shared-note' }, icon('alert', 'sm'),
         `Your phone runs Android ${st.device.android || '9 or older'}, so apps open on its own screen, shown in the Phone screen window. With Android 10 or newer each app gets a window of its own.`) : null,
       openWindows(st)),

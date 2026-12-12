@@ -85,12 +85,12 @@ try:
         if not box.is_selected():
             box.click()
         wait.until(lambda _: d.execute_script("return settings.data.screen_companion === true"))
-    check("Settings switch turns Tether Screen on", switch_on)
+    check("Settings switch for the Tether app is on by default", switch_on)
 
     def setup_steps():
         d.execute_script("showView('apps')")
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=screen-setup]")))
-        text_shown("Install Tether Screen on your phone")
+        text_shown("Install Tether on your phone")
         text_shown("Allow restricted settings")
         # Not the wireless-debugging steps.
         assert not d.find_elements(By.XPATH, "//*[contains(text(), 'Build number')]")

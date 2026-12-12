@@ -1278,7 +1278,7 @@ fn friendly_open_error(out: &str) -> String {
 /// Downloads scrcpy's static build (with adb) into Tether's data folder, checking its checksum.
 pub fn download(_svc: &Service) -> Result<Value> {
     if crate::flatpak::active() {
-        bail!("This copy of Tether can't add helpers. Use Tether Screen for phone apps.");
+        bail!("This copy of Tether can't add helpers. Use the Tether app on your phone for phone apps.");
     }
     if !can_download() {
         bail!("There's no ready-made helper for this processor. Install scrcpy 3.0 or newer.");

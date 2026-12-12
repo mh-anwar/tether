@@ -195,6 +195,8 @@ fn state() -> Value {
         "name": link.as_ref().map(|l| l.hello.name.clone()),
         "width": link.as_ref().map(|l| l.hello.width),
         "height": link.as_ref().map(|l| l.hello.height),
+        // The window names the button of Android's sharing question, which differs by version.
+        "android": link.as_ref().map(|l| l.hello.sdk),
         "error": if link.is_some() { None } else { super::last_error() },
     })
 }

@@ -26,7 +26,9 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
   computer's speakers and microphone, mute, a keypad for phone menus, switch between two calls, and
   Answer or Decline right on the desktop pop-up.
 - Ring the phone to find it. See its battery and signal.
-- Open phone apps in their own windows with scrcpy (Android 10 or newer, Wireless debugging).
+- Open phone apps on the computer and use them with the mouse and keyboard, through the Tether app for
+  Android (`tether-android.apk` on the Releases page; Android 10 or newer). Advanced: scrcpy over
+  Wireless debugging, each app in its own window.
 - Search contacts and start a text from them.
 - Tray icon with the number of unread conversations.
 - Tray menu to ring your phone, send files, pause notification pop-ups or quit; the unread count also shows on the dock icon.
@@ -99,6 +101,10 @@ discovery, add the phone's IP address in Settings > Finding your phone.
 
 If a feature does nothing, check the Devices page. Its switch or permission is probably off in the KDE
 Connect app. On Samsung phones, also set Settings > Apps > KDE Connect > Battery > Unrestricted.
+
+If phone apps show "isn't answering", open the Tether app on the phone: it lists what to turn on. Its
+accessibility switch greyed out ("Restricted setting")? In the phone's App info for Tether, tap the three
+dots, then Allow restricted settings.
 
 Remote input from the phone works on X11 without extra tools. On Wayland, install `ydotool`, `wtype` or
 `dotool`. Volume control from the phone needs `pactl` (PulseAudio or PipeWire) or `wpctl`.

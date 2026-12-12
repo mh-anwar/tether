@@ -34,7 +34,8 @@ rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/ic
 # Tether Screen: a stand-in app inside the fake phone, never paired at the start, switch off. Link
 # previews at their default.
 export FAKE_SCREEN_PORT=${FAKE_SCREEN_PORT:-17651} FAKE_SCREEN_LOG=$W/screen-input.jsonl
-export TETHER_SCREEN_ADDR=127.0.0.1:$FAKE_SCREEN_PORT
+# test_screen_emulator.py points this at the real app on an emulator instead.
+export TETHER_SCREEN_ADDR=${TETHER_SCREEN_ADDR:-127.0.0.1:$FAKE_SCREEN_PORT}
 rm -f "$W/data/tether/screen.json" "$FAKE_SCREEN_LOG"
 python3 - "$W/cfg/tether/config.json" <<'PY'
 import json, sys
@@ -73,7 +74,7 @@ rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
 Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then
-  "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-2300}" > "$W/sftp.out" & pids+=($!)
+  "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-${SFTP_PORT:-2300}}" > "$W/sftp.out" & pids+=($!)
   sleep 1; export FAKE_SFTP=$(head -1 "$W/sftp.out")
 fi
 if [ "${TETHER_SKIP_PHONE:-0}" != 1 ]; then

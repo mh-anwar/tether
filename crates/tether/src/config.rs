@@ -39,8 +39,9 @@ pub struct Config {
     pub update_url: Option<String>,
     /// The window's note about GNOME having no tray was read and closed.
     pub tray_note_dismissed: bool,
-    /// Phone apps through the Tether Screen companion app instead of wireless debugging
-    /// (experimental until checked on real phones; docs/companion-app.md).
+    /// Phone apps through the Tether app on the phone (Tether Screen, docs/companion-app.md) when
+    /// the phone has it; off: wireless debugging only. On by default since the end-to-end checks
+    /// on the emulator (decisions.md).
     pub screen_companion: bool,
     /// AI agents (MCP clients) may use the phone through `tether mcp`; the switches below narrow
     /// what they may do. All off by default; see agents.rs and docs/agents.md.
@@ -81,7 +82,7 @@ impl Default for Config {
             auto_update: true,
             update_url: None,
             tray_note_dismissed: false,
-            screen_companion: false,
+            screen_companion: true,
             agents_enabled: false,
             agents_read: false,
             agents_send: false,
