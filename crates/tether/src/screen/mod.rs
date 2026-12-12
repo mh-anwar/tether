@@ -60,8 +60,10 @@ fn save(svc: &Service, p: &Pairing) -> Result<()> {
     crate::config::write_atomic(&pairing_file(svc), &serde_json::to_vec_pretty(p)?)
 }
 
+/// Switched on in Settings, or the only way there is (a Flatpak without adb and scrcpy).
 pub fn enabled() -> bool {
     crate::config::Config::load().is_ok_and(|c| c.screen_companion)
+        || crate::apps::adb_unavailable()
 }
 
 /// One connection to the phone app.

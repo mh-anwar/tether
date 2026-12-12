@@ -35,10 +35,19 @@ fn origin_from(info: &str) -> Option<String> {
     None
 }
 
-/// Whether a store updates this copy. A `.flatpak` bundle from the releases page has no remote to
-/// update from, so it is treated like any other download.
+/// The remote name our own Flatpak repository suggests (`SuggestRemoteName` in
+/// `packaging/flatpak/tether.flatpakref` and the `.flatpakrepo`).
+const OWN_REMOTE: &str = "tether";
+
+/// Whether a store updates this copy: one installed from Flathub or from our own Flatpak repository.
+/// A `.flatpak` bundle from the releases page has no remote to update from, so it is treated like
+/// any other download.
 pub fn store_updates() -> bool {
-    origin().is_some_and(|o| o == "flathub")
+    origin().is_some_and(|o| updated_by_store(&o))
+}
+
+fn updated_by_store(origin: &str) -> bool {
+    origin == "flathub" || origin == OWN_REMOTE
 }
 
 /// Request object path the portal will answer on, predictable from our unique name and a token, so
@@ -280,7 +289,7 @@ pub fn block_on<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::{origin_from, replace_name, request_path};
+    use super::{origin_from, replace_name, request_path, updated_by_store};
 
     #[test]
     fn launcher_entry_takes_the_chosen_name() {
@@ -296,6 +305,13 @@ mod tests {
         let info = "[Application]\nname=io.github.mh_anwar.Tether\n\n[Instance]\nbranch=master\norigin=tether-origin\n";
         assert_eq!(origin_from(info).as_deref(), Some("tether-origin"));
         assert_eq!(origin_from("[Application]\norigin=x\n"), None);
+    }
+
+    #[test]
+    fn store_remotes_update_bundles_do_not() {
+        assert!(updated_by_store("flathub"));
+        assert!(updated_by_store("tether"));
+        assert!(!updated_by_store("tether-origin"));
     }
 
     #[test]

@@ -1218,8 +1218,11 @@ function settingsPanel(s, d, flatpak) {
         settingSwitch('allow_ring', 'Ring this computer')),
       commandsEditor(s.commands || [], flatpak),
       group('Phone apps', 'How phone apps reach this computer.',
-        settingSwitch('screen_companion', 'Use Tether Screen (experimental)',
-          'A small app on the phone shares its screen, with no developer settings. Apps open in one Phone screen window. Off: wireless debugging, one window per app.'),
+        // A Flatpak without adb and scrcpy (Flathub's) has no other way, so there's nothing to switch.
+        s.screen_only ? h('div', { class: 'setting', 'data-key': 'set-screen-only' }, h('b', { text: 'Tether Screen' }),
+          h('small', { text: "A small app on the phone shares its screen. Apps open in one Phone screen window. Wireless debugging isn't available in this copy of Tether." }))
+          : settingSwitch('screen_companion', 'Use Tether Screen (experimental)',
+            'A small app on the phone shares its screen, with no developer settings. Apps open in one Phone screen window. Off: wireless debugging, one window per app.'),
         s.screen_paired ? h('div', { class: 'setting' }, h('b', { text: 'Tether Screen is paired' }),
           h('small', { text: 'Forget it to stop this computer from connecting. Remove the computer in Tether Screen on the phone as well.' }),
           h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget Tether Screen'))) : null)];
@@ -1626,8 +1629,10 @@ function screenSetup(st) {
     sc.paired ? (sc.error
       ? h('p', { class: 'note error', role: 'alert', 'data-key': 'screen-error' }, icon('alert', 'sm'), sc.error)
       : h('div', { class: 'row' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), h('span', { class: 'hint', text: waiting ? 'Waiting for Tether Screen on your phone' : '' }))) : null,
-    h('div', { class: 'row' },
-      h('button', { class: 'btn ghost link-btn', 'data-key': 'screen-use-adb', onclick: () => { apps.preferAdb = true; pollApps(); } }, 'Use wireless debugging instead')));
+    st.adbUnavailable
+      ? h('p', { class: 'hint', 'data-key': 'screen-no-adb', text: "Wireless debugging, the other way to use phone apps, needs helper programs this copy of Tether doesn't include." })
+      : h('div', { class: 'row' },
+        h('button', { class: 'btn ghost link-btn', 'data-key': 'screen-use-adb', onclick: () => { apps.preferAdb = true; pollApps(); } }, 'Use wireless debugging instead')));
 }
 
 function appsHelper(st) {

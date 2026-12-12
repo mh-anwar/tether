@@ -208,7 +208,8 @@ pub fn settings() -> Result<Value> {
         "autostart": crate::autostart::is_enabled(),
         "tray_missing": crate::tray::missing(),
         "tray_note_dismissed": cfg.tray_note_dismissed,
-        "screen_companion": cfg.screen_companion,
+        "screen_companion": cfg.screen_companion || crate::apps::adb_unavailable(),
+        "screen_only": crate::apps::adb_unavailable(),
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
         "version": env!("CARGO_PKG_VERSION"),
     }))

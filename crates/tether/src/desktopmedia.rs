@@ -117,10 +117,12 @@ async fn scan(c: &Connection) -> BTreeMap<String, (String, Value)> {
     let Ok(dbus) = zbus::fdo::DBusProxy::new(c).await else {
         return players;
     };
+    let own = crate::mprisd::bus_name();
     for bus in dbus.list_names().await.unwrap_or_default() {
         let bus = bus.as_str();
         if !bus.starts_with("org.mpris.MediaPlayer2.")
             || bus == "org.mpris.MediaPlayer2.tether"
+            || bus == own
             || bus.starts_with("org.mpris.MediaPlayer2.kdeconnect")
         {
             continue;
