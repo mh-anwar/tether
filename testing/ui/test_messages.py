@@ -234,7 +234,12 @@ try:
         # A text that only the service knows about (never drawn in this window) is found too.
         d.execute_script("state.threads.get(1)?.delete(880001)")
         hit.click()
-        wait.until(lambda _: css(".bubble-row.found[data-id='880001']"))
+        # The text is brought into view (and marked for a moment).
+        wait.until(lambda _: d.execute_script("""
+          const row = document.querySelector('.bubble-row[data-id="880001"]'), box = document.querySelector('.messages');
+          if (!row || thread.jump !== null) return false;
+          const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+          return r.top >= b.top && r.bottom <= b.bottom;"""))
         box = d.find_element(By.ID, "filter")
         box.clear()
         box.send_keys("zzzz nothing")

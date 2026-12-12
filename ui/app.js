@@ -92,6 +92,10 @@ function swap(container, build) {
   // Nodes that are already in place stay untouched (lists reuse their rows), so the browser only
   // lays out what changed.
   const nodes = [build()].flat().filter(Boolean).map((n) => (n instanceof Node ? n : document.createTextNode(String(n))));
+  // Nodes that left go first: otherwise one gone from the top made every later node move one by
+  // one (a long conversation's window sliding by one text cost 60 ms).
+  const keep = new Set(nodes);
+  for (const c of [...container.childNodes]) if (!keep.has(c)) c.remove();
   nodes.forEach((n, i) => {
     const cur = container.childNodes[i];
     if (cur !== n) container.insertBefore(n, cur || null);
@@ -1211,7 +1215,6 @@ function settingsPanel(s, d, flatpak) {
       group('This computer', '',
         settingText('device_name', 'Name', 'What your phone calls this computer.'),
         settingSwitch('autostart', 'Start Tether when I log in', 'Texts, notifications and the clipboard keep working with the window closed.')),
-      messagesSettings(s),
       group('Updates', '',
         flatpak ? null : settingSwitch('auto_update', 'Install new versions by themselves', 'Off: Tether still tells you when there is one.'),
         state.update?.kind === 'store' ? h('p', { class: 'sub', text: 'Your software store keeps Tether up to date.' })
@@ -1221,7 +1224,8 @@ function settingsPanel(s, d, flatpak) {
         h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Column widths' }), h('small', { text: 'Drag the edge of a column to resize it.' })),
           h('button', { class: 'btn', 'data-key': 'reset-widths', onclick: () => { resetWidths(); toast('Column widths reset'); } }, 'Reset')),
         h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: "Stops texts, notifications and the clipboard until you open Tether again. The tray icon's menu has this too." })),
-          h('button', { class: 'btn', 'data-key': 'quit-tether', onclick: quitTether }, 'Quit')))];
+          h('button', { class: 'btn', 'data-key': 'quit-tether', onclick: quitTether }, 'Quit'))),
+      messagesSettings(s)];
   }
 }
 

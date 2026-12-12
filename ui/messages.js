@@ -258,7 +258,10 @@ function refreshPreviews() {
 }
 
 async function setPreviewMode(mode) {
+  // In force at once, before the save comes back; a failed save reloads the real value.
   linkPrefs.mode = mode;
+  if (settings.data) settings.data.link_previews = mode;
+  refreshPreviews();
   if (await saveSettings({ link_previews: mode })) refreshPreviews();
 }
 
@@ -372,7 +375,7 @@ function showCard(slot, p, live) {
 function changeHeight(el, change) {
   const box = el.closest('.messages');
   if (!box) return change();
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const atBottom = thread.atBottom;
   const before = el.offsetHeight;
   const above = el.getBoundingClientRect().bottom <= box.getBoundingClientRect().top;
   change();
@@ -381,19 +384,24 @@ function changeHeight(el, change) {
 }
 
 // ---------- drawing a conversation ----------
-// Only the newest THREAD_STEP texts are drawn at first; scrolling up draws more, then asks the
-// phone for older ones. Rows are kept and reused while they look the same, so a new text adds
-// one row instead of rebuilding hundreds.
+// Only the newest THREAD_FIRST texts are drawn at first (a screenful several times over);
+// scrolling up draws THREAD_STEP more each time, then asks the phone for older ones. Rows are
+// kept and reused while they look the same, so a new text adds one row instead of rebuilding
+// hundreds.
+const THREAD_FIRST = 60;
 const THREAD_STEP = 120;
-const thread = { id: null, limit: THREAD_STEP, rows: new Map(), days: new Map(), asked: new Map(), older: null, jump: null, stop: null };
+const thread = { id: null, limit: THREAD_FIRST, rows: new Map(), days: new Map(), asked: new Map(), older: null, jump: null, stop: null, box: null, atBottom: true };
 
 function drawThread(box, id, msgs, rebuild) {
   if (rebuild) closeMenu(false);
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  const anchor = rebuild || atBottom ? null : firstVisible(box);
+  // Whether the view is at the bottom comes from the last scroll, not from measuring now: the
+  // list was just redrawn, and measuring here would lay the whole window out an extra time.
+  const atBottom = rebuild || thread.box !== box || thread.atBottom;
+  const anchor = atBottom ? null : firstVisible(box);
   swap(box, () => messageNodes(id, msgs));
   if (anchor?.el.isConnected) box.scrollTop += anchor.el.offsetTop - anchor.top;
-  else if (rebuild || atBottom) box.scrollTop = box.scrollHeight;
+  else if (atBottom) box.scrollTop = box.scrollHeight;
+  if (atBottom) Object.assign(thread, { box, atBottom: true });
   observeSlots(box);
   if (thread.jump) jumpTo(box);
 }
@@ -410,7 +418,7 @@ function firstVisible(box) {
 }
 
 function messageNodes(id, msgs) {
-  if (thread.id !== id) Object.assign(thread, { id, limit: THREAD_STEP, rows: new Map(), days: new Map(), older: null, stop: null });
+  if (thread.id !== id) Object.assign(thread, { id, limit: THREAD_FIRST, rows: new Map(), days: new Map(), older: null, stop: null });
   const group = (msgs[0]?.addresses || []).length > 1;
   const all = [...msgs, ...state.pending.filter((p) => p.thread === id && p.device === state.deviceId).map((p) => ({ ...p, type: 2, _pending: true }))];
   if (thread.jump) {
@@ -490,6 +498,8 @@ function bubbleRow(m, { out, first, last, group, name }) {
 function threadScroll(e) {
   closeMenu(false);
   const box = e.currentTarget;
+  thread.box = box;
+  thread.atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const id = state.selected;
   if (box.scrollTop > 300 || typeof id !== 'number' || thread.id !== id) return;
   const t = state.threads.get(id);

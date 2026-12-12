@@ -190,7 +190,7 @@ over every view; the rail's KDE Connect ringing banner hides while Bluetooth rep
 - Page: `ui/app.js` holds all state in `state`, renders regions with `swap()` (keeps focus and typed text).
   Phone text is only set via `textContent`. Icons are inline SVG in `ui/icons.js`.
 - Messages are cached in memory per thread; the phone is the source of truth and resends on connect.
-  `ui/messages.js` draws a conversation: the newest 120 texts first (more on scrolling up, then
+  `ui/messages.js` draws a conversation: the newest 60 texts first (more on scrolling up, then
   `request_thread {before}` asks the phone for older ones), rows reused while unchanged, the reading
   position kept when rows above change. Opening a conversation also loads what the service holds
   (`thread`), so it isn't empty while the phone is away. Links, emails and phone numbers in texts are
