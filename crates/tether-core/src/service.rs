@@ -361,6 +361,19 @@ impl Service {
         Ok(sms::thread(&d.data, thread_id))
     }
 
+    pub fn search_messages(
+        &self,
+        id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<sms::Message>> {
+        let devs = self.inner.lock();
+        let d = devs
+            .get(id)
+            .ok_or_else(|| Error::UnknownDevice(id.into()))?;
+        Ok(sms::search(&d.data, query, limit))
+    }
+
     pub fn contacts(&self, id: &str) -> Result<Vec<(String, String)>> {
         let devs = self.inner.lock();
         let d = devs

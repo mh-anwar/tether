@@ -88,6 +88,8 @@ struct Popup {
     actions: Vec<String>,
     icon: Option<String>,
     screenshot: bool,
+    /// A sign-in code in the text, offered as a Copy button (as Phone Link does).
+    code: Option<String>,
 }
 
 /// What a click on a pop-up asks for.
@@ -98,6 +100,7 @@ enum Click {
     /// Open the window's notifications, where the full reply box is.
     OpenWindow,
     Screenshot(&'static str),
+    CopyCode(String),
     Nothing,
 }
 
@@ -115,8 +118,12 @@ fn popup_actions(p: &Popup, caps: &[String]) -> Vec<String> {
         }
         return v;
     }
-    // GNOME shows three buttons at most; the reply counts as one.
-    let room = if p.reply_id.is_some() { 2 } else { 3 };
+    // GNOME shows three buttons at most; the reply and the code count as one each.
+    let mut room = if p.reply_id.is_some() { 2 } else { 3 };
+    if let Some(code) = &p.code {
+        v.extend(["code".to_string(), format!("Copy {code}")]);
+        room -= 1;
+    }
     for (i, a) in p.actions.iter().take(room).enumerate() {
         v.extend([format!("a{i}"), a.clone()]);
     }
@@ -141,6 +148,7 @@ fn click(p: &Popup, key: &str, reply: Option<&str>) -> Click {
         "default" | "inline-reply" => Click::OpenWindow,
         "copy" if p.screenshot => Click::Screenshot("copy"),
         "save" if p.screenshot => Click::Screenshot("save"),
+        "code" => p.code.clone().map_or(Click::Nothing, Click::CopyCode),
         k => k
             .strip_prefix('a')
             .and_then(|i| i.parse::<usize>().ok())
@@ -319,6 +327,13 @@ pub async fn mirror(service: Service) {
                     Click::Screenshot(action) => {
                         tokio::spawn(screenshot_action(service.clone(), p.device.clone(), action));
                     }
+                    Click::CopyCode(code) => {
+                        tokio::task::spawn_blocking(move || {
+                            if let Err(e) = crate::phonefiles::set_clipboard_text(&code) {
+                                debug!("code not copied: {e:#}");
+                            }
+                        });
+                    }
                     Click::Nothing => {}
                 }
                 continue;
@@ -365,6 +380,7 @@ pub async fn mirror(service: Service) {
                     actions: n.actions.clone(),
                     icon: n.icon_path.clone(),
                     screenshot: crate::phonefiles::is_screenshot(&n.app, &n.title, &n.text),
+                    code: find_code(&format!("{} {}", n.title, n.text)),
                 };
                 if refresh_only {
                     // Nothing new to show: don't make the server pop it up again.
@@ -562,8 +578,13 @@ pub fn summary_text(apps: &[String]) -> String {
 }
 
 /// A text with a sign-in code: shown at once even in quiet mode, codes expire within minutes.
-/// Same idea as the window's `findCode`: a code word and a 4-8 digit number standing alone.
 pub fn has_code(text: &str) -> bool {
+    find_code(text).is_some()
+}
+
+/// The sign-in code in a text: a code word and a 4-8 digit number standing alone. Same idea as the
+/// window's `findCode`.
+pub fn find_code(text: &str) -> Option<String> {
     const WORDS: [&str; 10] = [
         "code",
         "otp",
@@ -578,11 +599,14 @@ pub fn has_code(text: &str) -> bool {
     ];
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
-    let has_word = words.iter().any(|w| WORDS.contains(w));
-    let has_number = words
+    let at = words.iter().position(|w| WORDS.contains(w))?;
+    let is_code = |w: &&&str| (4..=8).contains(&w.len()) && w.chars().all(|c| c.is_ascii_digit());
+    // The number after the code word ("code is 482913"), else the one before ("482913 is your code").
+    words[at..]
         .iter()
-        .any(|w| (4..=8).contains(&w.len()) && w.chars().all(|c| c.is_ascii_digit()));
-    has_word && has_number
+        .find(is_code)
+        .or_else(|| words[..at].iter().rev().find(is_code))
+        .map(|w| w.to_string())
 }
 
 /// One pop-up for everything quiet mode held back; a click opens the window's notifications.
@@ -768,6 +792,7 @@ mod tests {
             actions: actions.iter().map(|a| a.to_string()).collect(),
             icon: None,
             screenshot: false,
+            code: None,
         }
     }
 
@@ -817,6 +842,27 @@ mod tests {
             ["copy", "Copy", "save", "Save"]
         );
         assert_eq!(click(&shot, "save", None), Click::Screenshot("save"));
+        // A text with a sign-in code gets a Copy button first; the phone's actions make room.
+        let mut texted = popup(true, &["Mark as read", "Mute"]);
+        texted.code = Some("482913".into());
+        assert_eq!(
+            popup_actions(&texted, &caps),
+            [
+                "code",
+                "Copy 482913",
+                "a0",
+                "Mark as read",
+                "inline-reply",
+                "Reply",
+                "default",
+                "Open Tether"
+            ]
+        );
+        assert_eq!(
+            click(&texted, "code", None),
+            Click::CopyCode("482913".into())
+        );
+        assert_eq!(click(&popup(false, &[]), "code", None), Click::Nothing);
     }
 
     #[test]
@@ -827,6 +873,17 @@ mod tests {
         assert!(!has_code("Lunch at 1230?"));
         assert!(!has_code("Your code review is ready"));
         assert!(!has_code("Call me at 5551234567 about the code"));
+        assert_eq!(
+            find_code(
+                "Northside Bank: your verification code is 482913. It expires in 10 minutes."
+            ),
+            Some("482913".into())
+        );
+        assert_eq!(
+            find_code("G-123456 is your Google code"),
+            Some("123456".into())
+        );
+        assert_eq!(find_code("In 2026 your code is 4829"), Some("4829".into()));
     }
 
     #[test]

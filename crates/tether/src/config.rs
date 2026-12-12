@@ -50,6 +50,9 @@ pub struct Config {
     pub agents_files: bool,
     /// A desktop pop-up with Allow and Deny before each text an agent sends.
     pub agents_confirm_send: bool,
+    /// Link previews under texts: "contacts" (from saved contacts and your own texts), "all" or
+    /// "off". Fetching a preview tells the link's server it was opened (docs/decisions.md).
+    pub link_previews: String,
     #[serde(skip)]
     pub data_dir: PathBuf,
 }
@@ -84,6 +87,7 @@ impl Default for Config {
             agents_send: false,
             agents_files: false,
             agents_confirm_send: true,
+            link_previews: "contacts".into(),
             data_dir: PathBuf::new(),
         }
     }
@@ -187,6 +191,8 @@ fn parse(bytes: &[u8], path: &std::path::Path) -> (Config, Vec<String>) {
 
 /// The summary intervals Settings offers, in minutes.
 pub const QUIET_INTERVALS: [u64; 4] = [30, 60, 120, 240];
+/// When link previews are fetched: from contacts (and your own texts), from everyone, or never.
+pub const LINK_PREVIEWS: [&str; 3] = ["contacts", "all", "off"];
 
 fn config_path() -> Result<PathBuf> {
     Ok(dirs::config_dir()
@@ -223,6 +229,7 @@ pub fn settings() -> Result<Value> {
         "tray_note_dismissed": cfg.tray_note_dismissed,
         "screen_companion": cfg.screen_companion || crate::apps::adb_unavailable(),
         "screen_only": crate::apps::adb_unavailable(),
+        "link_previews": cfg.link_previews,
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
         "agents_enabled": cfg.agents_enabled,
         "agents_read": cfg.agents_read,
@@ -321,6 +328,13 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                     .context("pause_media must be ringing, talking or off")?;
                 if !["ringing", "talking", "off"].contains(&mode) {
                     bail!("Invalid call media setting");
+                }
+                json!(mode)
+            }
+            "link_previews" => {
+                let mode = value.as_str().unwrap_or("");
+                if !LINK_PREVIEWS.contains(&mode) {
+                    bail!("Pick when link previews show from the list.");
                 }
                 json!(mode)
             }

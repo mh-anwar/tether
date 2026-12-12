@@ -540,12 +540,9 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The clipboard keeps the image only while its owner lives (X11), so the daemon holds one
-/// clipboard for its whole life.
-fn set_clipboard_image(path: &Path) -> Result<()> {
-    let img = open_upright(path).context("The picture couldn't be read.")?;
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
+/// The clipboard keeps what was put on it only while its owner lives (X11), so the daemon holds
+/// one clipboard for its whole life.
+fn with_clipboard(put: impl FnOnce(&mut arboard::Clipboard) -> Result<()>) -> Result<()> {
     static CLIP: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
     let mut guard = CLIP
         .get_or_init(|| Mutex::new(None))
@@ -554,13 +551,29 @@ fn set_clipboard_image(path: &Path) -> Result<()> {
     if guard.is_none() {
         *guard = Some(arboard::Clipboard::new().context("No clipboard on this desktop.")?);
     }
-    let clip = guard.as_mut().context("No clipboard on this desktop.")?;
-    clip.set_image(arboard::ImageData {
-        width: w as usize,
-        height: h as usize,
-        bytes: rgba.into_raw().into(),
+    put(guard.as_mut().context("No clipboard on this desktop.")?)
+}
+
+fn set_clipboard_image(path: &Path) -> Result<()> {
+    let img = open_upright(path).context("The picture couldn't be read.")?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    with_clipboard(|clip| {
+        clip.set_image(arboard::ImageData {
+            width: w as usize,
+            height: h as usize,
+            bytes: rgba.into_raw().into(),
+        })
+        .context("Couldn't put the picture on the clipboard.")
     })
-    .context("Couldn't put the picture on the clipboard.")
+}
+
+/// Text onto the clipboard from the service (a sign-in code from a pop-up's Copy button).
+pub(crate) fn set_clipboard_text(text: &str) -> Result<()> {
+    with_clipboard(|clip| {
+        clip.set_text(text)
+            .context("Couldn't put the text on the clipboard.")
+    })
 }
 
 #[cfg(test)]

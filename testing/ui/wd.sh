@@ -29,15 +29,20 @@ fi
 # The service keeps the phone's conversations between runs; a thread an earlier run's checks added (the
 # fake phone doesn't know it) would be picked by later checks that send to the first thread. Start clean.
 # Icons too: the service downloads one only when it isn't on disk, and CI always starts without them.
-rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/icons"
-# Tether Screen: a stand-in app inside the fake phone, never paired at the start, switch off.
+# Link previews likewise: test_messages.py counts the fetches.
+rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/icons" "$W/data/tether/link-previews"
+# Tether Screen: a stand-in app inside the fake phone, never paired at the start, switch off. Link
+# previews at their default.
 export FAKE_SCREEN_PORT=${FAKE_SCREEN_PORT:-17651} FAKE_SCREEN_LOG=$W/screen-input.jsonl
 export TETHER_SCREEN_ADDR=127.0.0.1:$FAKE_SCREEN_PORT
 rm -f "$W/data/tether/screen.json" "$FAKE_SCREEN_LOG"
 python3 - "$W/cfg/tether/config.json" <<'PY'
 import json, sys
-p = sys.argv[1]; c = json.load(open(p)); c.pop("screen_companion", None); json.dump(c, open(p, "w"))
+p = sys.argv[1]; c = json.load(open(p)); c.pop("screen_companion", None); c.pop("link_previews", None); json.dump(c, open(p, "w"))
 PY
+# Link previews: test_messages.py serves the linked pages on 127.0.0.1. Only with this may the service
+# fetch a preview from loopback; real use refuses every local and private address.
+export TETHER_PREVIEW_ALLOW_LOOPBACK=1
 # Call mute goes through a stand-in wpctl; the microphone starts unmuted.
 export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
 rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"
