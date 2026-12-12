@@ -1,35 +1,69 @@
 # Tether Screen: phone apps without wireless debugging
 
-Tether Screen is a small optional Android app. With it, phone apps show in a window on the computer and
-answer the mouse and keyboard, without Developer options, Wireless debugging or a cable. KDE Connect stays
-on the phone for everything else; Tether Screen only shares the screen and takes input. The adb + scrcpy
-path stays as the advanced choice for people who already use it (see decisions.md).
+Tether Screen is the screen-sharing part of **Tether for Android**, Tether's own optional phone app
+(display name "Tether"; package `app.tether.screen` and link scheme `tetherscreen://` kept from the
+first release, because changing the package would make Android treat it as another app). With it,
+phone apps show in a window on the computer and answer the mouse and keyboard, without Developer
+options, Wireless debugging or a cable. KDE Connect stays on the phone for everything else.
 
-Status: experimental, behind a switch in Settings, until it has been tried on a real phone.
+Status: the default way to open phone apps when the phone has the app (Settings > Phone access > "Use
+the Tether app on your phone", on unless turned off). The adb + scrcpy path is the advanced choice:
+"Use wireless debugging instead (advanced)" on the Apps page, or the switch off. A phone already set up
+for wireless debugging keeps using it until the Tether app is paired. Checked end to end on an Android
+16 emulator (decisions.md); still to try on a real phone.
+
+Desktop copy calls it "the Tether app on your phone" (short: "Tether on your phone"); the window is
+"Phone screen". The code and protocol keep the name Tether Screen.
 
 ## What Android makes the user do
 
-Honest list, because these are the steps the onboarding screens walk through:
+Honest list, because these are the steps the onboarding screens walk through. On the phone, the app
+opens on the first step not done yet (`Setup.kt`), read fresh from the phone every time it comes to the
+front, so a trip to Settings and back moves on by itself:
 
-1. **Install the app.** From the release page (an APK) or, later, F-Droid. Not the Play Store at first:
-   Google reviews accessibility use and expects a stated disability purpose.
+1. **Install the app.** From the release page (the Apps page sends a direct link to the newest
+   `tether-android.apk`) or, later, F-Droid. Not the Play Store at first: Google reviews accessibility
+   use and expects a stated disability purpose.
 2. **Pair it with the computer.** On the Apps page, "Send pairing link" sends a `tetherscreen://` link over
-   the existing KDE Connect connection. The stock KDE Connect app opens links it receives; on Android 10+
-   it can't open them from the background, so it posts a notification "Tap to open" (upstream
-   `IntentHelper.startActivityFromBackgroundOrCreateNotification`, kdeconnect-android `2fcd15e`). The tap
-   opens Tether Screen, which asks "Let <computer> show and control this phone's screen?".
-3. **Turn on the accessibility service, once.** Settings > Accessibility > Installed apps > Tether Screen.
-   It is what taps and types for the computer, and it keeps Tether Screen running after a reboot.
+   the existing KDE Connect connection. The stock KDE Connect app opens links it receives with a plain
+   VIEW intent; on Android 10+ it can't open them from the background, so it posts a notification "Tap to
+   open" (upstream `SharePlugin.receiveUrl` and `IntentHelper.startActivityFromBackgroundOrCreateNotification`,
+   kdeconnect-android `8050a94`). The tap opens Tether, which asks "Pair with <computer>?". The phone's
+   screen "Step 1 of 4" says what to do on the computer.
+3. **Turn on the accessibility service, once** ("Step 2 of 4"). It is what taps and types for the
+   computer, and it keeps Tether running after a reboot. "Open Accessibility" opens Android's list with
+   Tether's row highlighted where the Settings app supports it; the screen names the list: "Installed
+   apps" on Samsung One UI, "Downloaded apps" on Pixel and most others.
    **Android 13+ blocks this switch for apps installed from a browser or file manager** ("Restricted
-   setting"). The user first opens App info > the three-dot menu > "Allow restricted settings". Samsung
-   One UI 5+ has the same block. Apps installed by F-Droid (a session installer) are not blocked.
-4. **Tap "Start now" when sharing starts.** Every screen-sharing session needs the phone's consent: a system
-   dialog, no way around it for a normal app. Phone Link avoids it only because Samsung ships it with
-   system rights. Before Android 14 one consent could be reused within the app's process; from Android 14
-   each consent is good for one session. Tether Screen keeps a session alive while the computer's window is
-   open and for two minutes after it closes, so opening several apps in a row asks once. Android 14+
-   offers sharing "a single app"; Tether Screen asks for the whole screen
+   setting"). On the Android 16 emulator the row reads "Controlled by Restricted Setting" and tapping it
+   says "App was denied access". The app detects the case by its package source (installed from a local
+   or downloaded file, which is what Android decides by; the app op itself can't be read by the app) and
+   shows its own screen first: App info > the three dots at the top right > "Allow restricted settings",
+   confirmed with the PIN or fingerprint. Samsung One UI 5+ has the same block and wording. On some
+   versions the menu item only appears after trying the switch once, which the screen says. After the
+   person went to App info from that screen, the normal accessibility step shows, with the same advice. Apps installed by F-Droid (a
+   session installer) are not blocked. If the switch is on but the service isn't running (seen after
+   an update), the screen says to turn it off and on.
+4. **Notifications** ("Step 3 of 4", skippable). Android 13+ asks; without them the fallback "Tap to
+   share" notification can't show. After two refusals Android stops asking, so the button opens the
+   app's notification settings instead.
+5. **Background use** ("Step 4 of 4", skippable). Without it, Doze cuts the app off from Wi-Fi while the
+   phone is idle, and the computer can't connect. One tap shows Android's own "Let app always run in
+   background?" (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). On Samsung the screen also points to Battery >
+   Background usage limits, where "Sleeping apps" and "Deep sleeping apps" must not list Tether.
+6. **Allow sharing when it starts.** Every screen-sharing session needs the phone's consent: a system
+   dialog, no way around it for a normal app. Its button says "Start now" up to Android 13, "Start" on
+   Android 14 and "Share screen" from Android 15 ("Share your screen with Tether?", seen on the Android
+   16 emulator); the phone and the computer's window use the word that phone shows. Phone Link avoids
+   it only because Samsung ships it with system rights. Before Android 14 one consent could be reused
+   within the app's process; from Android 14 each consent is good for one session. Tether keeps a session
+   alive while the computer's window is open and for two minutes after it closes, so opening several apps
+   in a row asks once. Android 14+ offers sharing "a single app"; Tether asks for the whole screen
    (`MediaProjectionConfig.createConfigForDefaultDisplay`, API 34) so apps opened from the computer show.
+   Turned down: the phone's overview and the window both say how to share again.
+
+Then the phone shows "Tether is ready": sharing state (with Stop sharing), paired computers (Remove),
+and any skipped step as a one-tap fix.
 
 What the user never does: Developer options, Wireless debugging, pairing codes, cables, or anything again
 after a reboot or a network change.
@@ -168,9 +202,77 @@ phones with Tether Screen.
 
 ## Choosing between Tether Screen and adb
 
-When Tether Screen is switched on in Settings and the phone's Tether Screen answers, the Apps page uses
-it: its app list, and apps open in the "Phone screen" window. Otherwise the Apps page works exactly as
-before (adb + scrcpy, one window per app). Nothing changes for people who don't turn it on.
+The switch (`screen_companion`) is on by default. When the phone's Tether app answers, the Apps page
+uses it: its app list, and apps open in the "Phone screen" window. When it is paired but not answering
+and adb works, the page falls back to adb. A computer with nothing set up shows the Tether app's setup
+first, with "Use wireless debugging instead (advanced)" under it; a computer already paired over
+wireless debugging (`apps-paired` marker) keeps the adb page until the Tether app is paired. Switch off:
+adb only, as before.
+
+## Lifecycle: what happens when
+
+| Event | Phone | Computer |
+| --- | --- | --- |
+| Network change, phone or computer | The server listens on every address, so it is reachable on the new one; a newer connection from the same computer replaces the old, so a dead one never counts as watching; sharing goes on for two minutes | Pings every 5 s; 15 s of silence (or a reset) ends the link and the window says it is connecting; the Apps page says "Reconnecting to the Tether app on your phone" (the full setup guide only before the app first answered, or behind "Show the setup steps"). The Apps page and the window reconnect to the phone's KDE Connect address within seconds of the network coming back, and the picture returns without asking again |
+| Android ends the app's process (memory, Samsung's battery manager) | Android restarts the accessibility service, which starts the server again; sharing ends with the process | The window shows "Asking your phone to share" and the phone shows the consent question again |
+| App force-stopped (Settings > Force stop) | Android turns the accessibility service off | "The Tether app on your phone isn't answering. Open it on the phone: it shows what to turn on." The app's step 2 shows again |
+| Port 1765 busy | The app says so and retries every 5 s | "isn't answering" until it gets the port |
+| "Stop sharing" on the phone, or the status bar's stop | State `stopped` | "Your phone stopped sharing..." with Share again |
+| Consent turned down, or the question covered by another app | State `denied` (the computer opening an app asks again by itself) | "Sharing was turned down..." with Share again |
+| Turned down or stopped, then the network drops and returns | The reconnected window asks to watch again; the app remembers that this computer's window was open when the person said no and only repeats the state | Still "turned down" or "stopped" with Share again; the question doesn't pop up by itself |
+| Phone locked | The picture shows the lock screen; on some versions Android ends sharing (`stopped`) | Share again after unlocking |
+| Rotation | Same session, new size (DisplayListener, and `onCapturedContentResize` on 14+) | The picture changes shape; taps map to the new size |
+| Last window closed | Sharing stays two minutes, then ends quietly (state `off`) | Nothing to show |
+| More than four connections in the handshake at once | Extra ones are closed at once | Not affected (it is one connection) |
+
+## Security notes
+
+- The pairing link only opens from apps that send a plain VIEW intent (KDE Connect does); the filter
+  isn't BROWSABLE, so a web page can't bring up the pairing question.
+- The Allow button ignores taps while another app draws over it (`filterTouchesWhenObscured`).
+- KDE Connect shows the link, secret included, as the notification's title. The secret is only good
+  together with the computer's private key (the phone pins the computer's certificate), so a person
+  reading it off the lock screen can't pair.
+- Input works without screen sharing (the accessibility service taps on its own), so pairing is the
+  real permission; that is why the pairing question names the computer and asks for a link just sent.
+
+## Release and F-Droid
+
+- One version for the computer and the phone: `versionName` is the release tag (`TETHER_VERSION`, set by
+  android.yml on tags) or, without it, the workspace `Cargo.toml`, which carries the same number at every
+  tag. `versionCode` = major * 10000 + minor * 100 + patch (1.3.0 is 10300). android.yml fails a tag
+  that disagrees with Cargo.toml.
+- android.yml signs the release APK with the project key (secrets `TETHER_SCREEN_*`), checks it with
+  `apksigner`, and attaches it to the tag's release as `tether-android.apk`, so
+  `/releases/latest/download/tether-android.apk` is always the newest. Only that last job may write.
+- Reproducible: no dependency block or VCS info in the APK, a pinned Gradle with checksum, no
+  libraries beyond the Kotlin standard library. Two clean release builds here gave byte-identical
+  unsigned APKs.
+- F-Droid metadata (title, descriptions, changelog per versionCode, icon, screenshots) is in
+  `android/tether-screen/fastlane/metadata/android/en-US/`. Submitting means a merge request to
+  fdroiddata with a recipe like:
+
+  ```yaml
+  Categories: [Connectivity, System]
+  License: GPL-3.0-or-later
+  SourceCode: https://github.com/mh-anwar/tether
+  IssueTracker: https://github.com/mh-anwar/tether/issues
+  AutoName: Tether
+  RepoType: git
+  Repo: https://github.com/mh-anwar/tether.git
+  Builds:
+    - versionName: 1.3.0
+      versionCode: 10300
+      commit: v1.3.0
+      subdir: android/tether-screen/app
+      gradle: [yes]
+  AllowedAPKSigningKeys: <SHA-256 of the project's signing certificate>
+  AutoUpdateMode: Version
+  UpdateCheckMode: Tags ^v[0-9.]+$
+  ```
+
+  With `AllowedAPKSigningKeys` and a reproducible build, F-Droid ships the APK signed with the project's
+  own key, so people can switch between F-Droid and the release page without reinstalling.
 
 ## Audio
 
