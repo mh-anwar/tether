@@ -44,6 +44,17 @@ jobs:
       - run: cargo install tauri-driver --locked
       - run: cargo build -p tether -p tether-app
       - run: cargo build -p tether-core --example fake_phone
+      # Daemon-level scripts against the stand-in phone: about half a minute together and they reuse the
+      # builds above. Each has its own folder, display and port, apart from the window test below.
+      - name: Stand-in scripts (media, computer controls, calls, tray)
+        env:
+          TETHER_UI_DIR: /tmp/tether-standin
+        run: |
+          python3 testing/media/e2e.py
+          TETHER_UI_DIR=/tmp/tether-standin/computer python3 testing/computer/test_computer.py
+          TETHER_UI_DIR=/tmp/tether-standin/cli python3 testing/calls/cli_e2e.py
+          TETHER_UI_DIR=/tmp/tether-standin/missed python3 testing/calls/missed_e2e.py
+          testing/ui/tray_e2e.sh
       - name: Pair stand-in phone, then test window
         run: |
           mkdir -p "$TETHER_UI_DIR"/{cfg/tether,data,run}
@@ -67,4 +78,7 @@ jobs:
         if: always()
         with:
           name: window-diagnostics
-          path: /tmp/tether-wd/*.log
+          path: |
+            /tmp/tether-wd/*.log
+            /tmp/tether-standin/**/*.log
+            /tmp/tm-media-*/*.log
