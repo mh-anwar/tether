@@ -394,8 +394,8 @@ mod tests {
             rules,
             [
                 "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
-                "type='signal',path='/org/mpris/MediaPlayer2',member='PropertiesChanged',arg0='org.mpris.MediaPlayer2.Player'",
-                "type='signal',path='/org/mpris/MediaPlayer2',interface='org.mpris.MediaPlayer2.Player',member='Seeked'",
+                "type='signal',member='PropertiesChanged',path='/org/mpris/MediaPlayer2',arg0='org.mpris.MediaPlayer2.Player'",
+                "type='signal',interface='org.mpris.MediaPlayer2.Player',member='Seeked',path='/org/mpris/MediaPlayer2'",
             ]
         );
     }

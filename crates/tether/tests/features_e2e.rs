@@ -217,6 +217,15 @@ async fn quit_stops_the_service_cleanly() -> Result<()> {
     wr.write_all(b"{\"id\":1,\"method\":\"identity\",\"params\":{}}\n")
         .await?;
     let mut lines = tokio::io::BufReader::new(rd).lines();
+    // Its first answer means the service is serving it, events included, as a real window waits.
+    tokio::time::timeout(WAIT, async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["id"] == 1) {
+                break;
+            }
+        }
+    })
+    .await?;
     api.call("quit", json!({})).await?;
     let told = tokio::time::timeout(WAIT, async {
         while let Ok(Some(line)) = lines.next_line().await {
