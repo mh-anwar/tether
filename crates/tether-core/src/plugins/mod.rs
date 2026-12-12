@@ -20,7 +20,7 @@ pub mod telephony;
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Packet;
@@ -105,6 +105,99 @@ pub fn outgoing_capabilities() -> Vec<String> {
     ]
     .map(String::from)
     .to_vec()
+}
+
+/// Whole features a person can turn off in Settings > Features. Off, a feature's packet types leave
+/// our identity's capabilities, so the phone doesn't load the matching plugin at all (it loads one
+/// only when our capabilities overlap its packet types, and sends nothing we don't list:
+/// docs/protocol.md section 6), and the service neither sends nor accepts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    Messages,
+    Notifications,
+    Clipboard,
+    Media,
+    Files,
+    Calls,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 6] = [
+        Feature::Messages,
+        Feature::Notifications,
+        Feature::Clipboard,
+        Feature::Media,
+        Feature::Files,
+        Feature::Calls,
+    ];
+
+    /// What the person calls it, for messages like "Messages is turned off".
+    pub fn label(self) -> &'static str {
+        match self {
+            Feature::Messages => "Messages",
+            Feature::Notifications => "Notifications",
+            Feature::Clipboard => "Clipboard sync",
+            Feature::Media => "Media control",
+            Feature::Files => "Photos and files",
+            Feature::Calls => "Calls",
+        }
+    }
+
+    /// Packet types we receive for it. Contacts stay on with everything off: calls, notifications
+    /// and the Contacts page all use the names.
+    pub fn incoming(self) -> &'static [&'static str] {
+        match self {
+            Feature::Messages => &[sms::MESSAGES, sms::ATTACHMENT_FILE],
+            // Only the phone's notifications coming here. `notification.request` from the phone
+            // belongs to sending this computer's notifications, a setting of its own.
+            Feature::Notifications => &[notification::NOTIFICATION],
+            Feature::Clipboard => &[CLIPBOARD, CLIPBOARD_CONNECT],
+            Feature::Media => &[mpris::MPRIS, mpris::REQUEST],
+            Feature::Files => &[sftp::SFTP, photo::PHOTO],
+            Feature::Calls => &[telephony::TELEPHONY],
+        }
+    }
+
+    /// Packet types we send for it.
+    pub fn outgoing(self) -> &'static [&'static str] {
+        match self {
+            Feature::Messages => &[
+                sms::REQUEST,
+                sms::REQUEST_CONVERSATIONS,
+                sms::REQUEST_CONVERSATION,
+                sms::REQUEST_ATTACHMENT,
+            ],
+            Feature::Notifications => &[
+                notification::REQUEST,
+                notification::REPLY,
+                notification::ACTION,
+            ],
+            Feature::Clipboard => &[CLIPBOARD, CLIPBOARD_CONNECT],
+            Feature::Media => &[mpris::REQUEST, mpris::MPRIS],
+            Feature::Files => &[sftp::REQUEST, photo::REQUEST],
+            Feature::Calls => &[telephony::REQUEST_MUTE],
+        }
+    }
+}
+
+/// The turned-off feature a packet type we'd receive belongs to, if any.
+pub fn off_incoming(off: &[Feature], kind: &str) -> Option<Feature> {
+    off.iter().copied().find(|f| f.incoming().contains(&kind))
+}
+
+/// The turned-off feature a packet type we'd send belongs to, if any.
+pub fn off_outgoing(off: &[Feature], kind: &str) -> Option<Feature> {
+    off.iter().copied().find(|f| f.outgoing().contains(&kind))
+}
+
+/// Our capabilities with the turned-off features left out: (incoming, outgoing).
+pub fn capabilities_without(off: &[Feature]) -> (Vec<String>, Vec<String>) {
+    let mut incoming = incoming_capabilities();
+    incoming.retain(|k| off_incoming(off, k).is_none());
+    let mut outgoing = outgoing_capabilities();
+    outgoing.retain(|k| off_outgoing(off, k).is_none());
+    (incoming, outgoing)
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -423,6 +516,79 @@ mod media_share_tests {
             assert!(outgoing_capabilities().iter().any(|k| k == kind));
         }
     }
+    /// The phone loads a plugin when our outgoing capabilities overlap its incoming packet types or
+    /// our incoming overlap its outgoing (A:plugins/PluginFactory.kt `pluginsForCapabilities`). The
+    /// tables are the Android plugins' `supportedPacketTypes` / `outgoingPacketTypes`.
+    #[test]
+    fn a_feature_turned_off_unloads_its_phone_plugins() {
+        let phone_plugins: [(Feature, &[&str], &[&str]); 8] = [
+            (
+                Feature::Messages,
+                &[
+                    sms::REQUEST,
+                    "kdeconnect.telephony.request",
+                    sms::REQUEST_CONVERSATIONS,
+                    sms::REQUEST_CONVERSATION,
+                    sms::REQUEST_ATTACHMENT,
+                ],
+                &[sms::MESSAGES, sms::ATTACHMENT_FILE],
+            ),
+            (
+                Feature::Notifications,
+                &[
+                    notification::REQUEST,
+                    notification::REPLY,
+                    notification::ACTION,
+                ],
+                &[notification::NOTIFICATION],
+            ),
+            (
+                Feature::Clipboard,
+                &[CLIPBOARD, CLIPBOARD_CONNECT],
+                &[CLIPBOARD, CLIPBOARD_CONNECT],
+            ),
+            (Feature::Media, &[mpris::MPRIS], &[mpris::REQUEST]),
+            (Feature::Media, &[mpris::REQUEST], &[mpris::MPRIS]),
+            (Feature::Files, &[sftp::REQUEST], &[sftp::SFTP]),
+            (Feature::Files, &[photo::REQUEST], &[photo::PHOTO]),
+            (
+                Feature::Calls,
+                &["kdeconnect.telephony.request", telephony::REQUEST_MUTE],
+                &[telephony::TELEPHONY],
+            ),
+        ];
+        let loads = |ours: &(Vec<String>, Vec<String>), theirs_in: &[&str], theirs_out: &[&str]| {
+            ours.1.iter().any(|k| theirs_in.contains(&k.as_str()))
+                || ours.0.iter().any(|k| theirs_out.contains(&k.as_str()))
+        };
+        let all_on = capabilities_without(&[]);
+        for (feature, theirs_in, theirs_out) in phone_plugins {
+            assert!(loads(&all_on, theirs_in, theirs_out), "{feature:?} on");
+            let off = capabilities_without(&[feature]);
+            assert!(!loads(&off, theirs_in, theirs_out), "{feature:?} off");
+        }
+        // Turning one feature off leaves the others' plugins alone.
+        let off = capabilities_without(&[Feature::Messages]);
+        assert!(off.0.iter().any(|k| k == notification::NOTIFICATION));
+        assert!(off.0.iter().any(|k| k == contacts::RESPONSE_VCARDS));
+        // Sending this computer's notifications is a setting of its own and stays advertised.
+        let off = capabilities_without(&[Feature::Notifications]);
+        assert!(off.0.iter().any(|k| k == notification::REQUEST));
+        assert!(off.1.iter().any(|k| k == notification::NOTIFICATION));
+    }
+
+    #[test]
+    fn every_feature_packet_is_one_we_advertise() {
+        for f in Feature::ALL {
+            for k in f.incoming() {
+                assert!(incoming_capabilities().iter().any(|c| c == k), "{k}");
+            }
+            for k in f.outgoing() {
+                assert!(outgoing_capabilities().iter().any(|c| c == k), "{k}");
+            }
+        }
+    }
+
     #[test]
     fn batch_packets_carry_count_and_total() {
         let batch = share_batch(3, 9000);
