@@ -1,0 +1,4 @@
+First release as Tether for Android.
+- Use your phone's apps on your Linux computer, through Tether's Phone screen window.
+- Step-by-step setup: pairing, Accessibility (with the restricted-setting unlock on Android 13 and later), notifications and background use.
+- Reconnects by itself after a network change or when Android restarts the app.

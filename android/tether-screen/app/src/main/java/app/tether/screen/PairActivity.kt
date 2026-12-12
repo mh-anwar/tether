@@ -33,14 +33,15 @@ class PairActivity : Activity() {
         }
         body.addView(Ui.title(this, getString(R.string.pair_title, desktop.name)))
         body.addView(Ui.text(this, getString(R.string.pair_body, desktop.name)))
-        body.addView(Ui.row(this,
-            Ui.button(this, getString(R.string.pair_allow)) {
-                Store.add(this, desktop)
-                Toast.makeText(this, getString(R.string.pair_done, desktop.name), Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                finish()
-            },
-            Ui.button(this, getString(R.string.pair_cancel)) { finish() },
-        ))
+        val allow = Ui.primary(this, getString(R.string.pair_allow)) {
+            Store.add(this, desktop)
+            Toast.makeText(this, getString(R.string.pair_done, desktop.name), Toast.LENGTH_SHORT).show()
+            // On to the next setup step (usually Accessibility).
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+        }
+        // An app drawing over this screen must not be able to steer a tap onto Allow.
+        allow.filterTouchesWhenObscured = true
+        body.addView(Ui.row(this, allow, Ui.secondary(this, getString(R.string.pair_cancel)) { finish() }))
     }
 }

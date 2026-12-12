@@ -4,6 +4,9 @@
     <style name="Theme.TetherScreen" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <!-- Dark status and navigation bar icons on the light background (values-night: light). -->
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
     </style>
     <style name="Theme.TetherScreen.Invisible" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowNoTitle">true</item>

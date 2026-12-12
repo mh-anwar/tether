@@ -13,6 +13,7 @@ import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.security.cert.X509Certificate
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -22,14 +23,18 @@ private const val TAG = "TetherScreen"
 /** The TLS server on port 1765, run by the accessibility service while it is on. */
 class Server(private val service: ScreenService) {
     @Volatile private var socket: SSLServerSocket? = null
+    @Volatile private var stopped = false
     @Volatile var error: String? = null
         private set
+    /** Connections still in the handshake: strangers on the network can't tie up every thread. */
+    private val handshakes = AtomicInteger(0)
 
     fun start() {
         Thread({ run() }, "tether-screen-server").start()
     }
 
     fun stop() {
+        stopped = true
         val ss = socket
         Thread {
             try { ss?.close() } catch (_: IOException) {}
@@ -38,25 +43,49 @@ class Server(private val service: ScreenService) {
     }
 
     private fun run() {
-        val ss = try {
-            (Tls.context().serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
-                reuseAddress = true
-                bind(InetSocketAddress(Protocol.PORT))
-                needClientAuth = true
+        // The port can be busy for a moment (the previous process's socket after Android restarted
+        // the app) or for good (another app): keep trying rather than stay off until a restart.
+        while (!stopped) {
+            val ss = try {
+                (Tls.context().serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(Protocol.PORT))
+                    needClientAuth = true
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "can't listen on ${Protocol.PORT}", e)
+                if (error == null) {
+                    error = service.getString(R.string.port_busy)
+                    Hub.changed()
+                }
+                try { Thread.sleep(5_000) } catch (_: InterruptedException) { return }
+                continue
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "can't listen on ${Protocol.PORT}", e)
-            error = service.getString(R.string.port_busy)
-            Hub.changed()
-            return
+            socket = ss
+            if (stopped) {
+                try { ss.close() } catch (_: IOException) {}
+                return
+            }
+            if (error != null) {
+                error = null
+                Hub.changed()
+            }
+            val phoneFp = Protocol.fingerprint(Tls.certificate().encoded)
+            while (!ss.isClosed) {
+                val s = try { ss.accept() as SSLSocket } catch (e: IOException) { break }
+                if (handshakes.incrementAndGet() > MAX_HANDSHAKES) {
+                    handshakes.decrementAndGet()
+                    try { s.close() } catch (_: IOException) {}
+                    continue
+                }
+                Thread({ Session.serve(service, s, phoneFp) { handshakes.decrementAndGet() } }, "tether-screen-session").start()
+            }
+            try { ss.close() } catch (_: IOException) {}
         }
-        socket = ss
-        error = null
-        val phoneFp = Protocol.fingerprint(Tls.certificate().encoded)
-        while (!ss.isClosed) {
-            val s = try { ss.accept() as SSLSocket } catch (e: IOException) { break }
-            Thread({ Session.serve(service, s, phoneFp) }, "tether-screen-session").start()
-        }
+    }
+
+    private companion object {
+        const val MAX_HANDSHAKES = 4
     }
 }
 
@@ -148,10 +177,10 @@ class Session private constructor(
                         Hub.watch(service, this)
                     } else if (!on && watching) {
                         watching = false
-                        Hub.unwatch()
+                        Hub.unwatch(this)
                     } else if (on) {
                         // "Share again" after a refusal or a stop.
-                        Hub.watch(service, this)
+                        Hub.watch(service, this, again = true)
                     }
                 }
                 "tap", "longpress", "swipe", "key", "text" -> service.input(msg)
@@ -161,7 +190,12 @@ class Session private constructor(
     }
 
     companion object {
-        fun serve(service: ScreenService, socket: SSLSocket, phoneFp: String) {
+        fun serve(service: ScreenService, socket: SSLSocket, phoneFp: String, handshakeDone: () -> Unit) {
+            var counted = true
+            fun endHandshake() {
+                if (counted) handshakeDone()
+                counted = false
+            }
             try {
                 socket.tcpNoDelay = true
                 socket.soTimeout = 10_000
@@ -190,9 +224,16 @@ class Session private constructor(
                     .put("height", size.y)
                     .put("proof", Protocol.proof(desktop.secret, "phone", phoneFp, desktopFp))
                 Protocol.writeFrame(socket.outputStream, Protocol.KIND_JSON, reply.toString().toByteArray())
-                // The computer pings every 15 s; 45 s of silence means it's gone.
+                endHandshake()
+                // The computer pings every 5 s (15 s in older versions); 45 s of silence means it's gone.
                 socket.soTimeout = 45_000
                 val session = Session(service, socket, desktop)
+                // The same computer again (after a network change or sleep): its old connection is
+                // dead but may not know yet, and would keep counting as a window watching.
+                Hub.sessions.filter { it.desktop.fp == desktop.fp }.forEach {
+                    Hub.sessions.remove(it)
+                    it.close()
+                }
                 Hub.sessions.add(session)
                 Hub.changed()
                 Thread({ session.writeLoop() }, "tether-screen-writer").start()
@@ -209,6 +250,7 @@ class Session private constructor(
             } catch (e: Exception) {
                 Log.d(TAG, "connection ended: $e")
             } finally {
+                endHandshake()
                 try { socket.close() } catch (_: IOException) {}
             }
         }

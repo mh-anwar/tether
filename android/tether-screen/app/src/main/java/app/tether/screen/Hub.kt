@@ -29,8 +29,20 @@ object Hub {
 
     fun connectedNames(): List<String> = sessions.map { it.desktop.name }.distinct()
 
+    /**
+     * Computers whose window was open when sharing was turned down or stopped. A window that
+     * reconnects after a network change asks to watch again; that must not bring the question back
+     * up. Only Share again, or the window closing, clears it.
+     */
+    private val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     fun setSharing(state: String) {
         sharing = state
+        if (state == "denied" || state == "stopped") {
+            sessions.filter { it.watching }.forEach { refused.add(it.desktop.fp) }
+        } else if (state == "on" || state == "asking") {
+            refused.clear()
+        }
         sessions.forEach { it.sendState(state) }
         changed()
     }
@@ -39,15 +51,24 @@ object Hub {
         main.post { onChange?.invoke() }
     }
 
-    /** A connection asked for the picture. Asks for "Start now" when nothing is being shared. */
-    fun watch(ctx: Context, s: Session) {
+    /**
+     * A connection asked for the picture. Asks for "Start now" when nothing is being shared, unless
+     * this computer's window is only back after a reconnect and the person had said no.
+     * [again] is Share again: an explicit request that always asks.
+     */
+    fun watch(ctx: Context, s: Session, again: Boolean = false) {
         main.removeCallbacks(stopLater)
+        if (again) refused.remove(s.desktop.fp)
         if (CaptureService.running) {
             s.sendState("on")
             CaptureService.resendLast()
             return
         }
-        if (sharing == "asking") {
+        if ((sharing == "denied" || sharing == "stopped") && s.desktop.fp in refused) {
+            s.sendState(sharing)
+            return
+        }
+        if (sharing == "asking" || CaptureService.starting) {
             s.sendState("asking")
             return
         }
@@ -82,13 +103,15 @@ object Hub {
         if (sharing != "asking") return
         currentDialog = 0 // the covered dialog closing is not a "no"
         main.postDelayed({
-            if (sharing == "asking" && !CaptureService.running && watchers() > 0) {
+            if (sharing == "asking" && !CaptureService.running && !CaptureService.starting && watchers() > 0) {
                 ConsentActivity.ask(ctx.applicationContext)
             }
         }, 800)
     }
 
-    fun unwatch() {
+    /** A window closed on purpose ([s] said so); a later one may ask again. */
+    fun unwatch(s: Session? = null) {
+        s?.let { refused.remove(it.desktop.fp) }
         if (watchers() == 0) {
             main.removeCallbacks(stopLater)
             main.postDelayed(stopLater, LINGER_MS)
