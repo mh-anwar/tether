@@ -145,6 +145,11 @@ Traps that already cost time. Add new ones here with the symptom first.
   polls `identity` every 1.5 s until connected.
 
 ## Window tests
+- **A link preview never appears in a window test**: the service refuses loopback addresses. `wd.sh` sets
+  `TETHER_PREVIEW_ALLOW_LOOPBACK=1` for its own service; a daemon started another way (run.sh) needs it too.
+- **A new `const` in `ui/messages.js` breaks the whole window**: the page's scripts share one global scope, so
+  a name declared in two of them is a SyntaxError and the later script never runs. Check with
+  `grep -ohE "^(const|let|function) \w+" ui/*.js | sort | uniq -d`.
 - **WebDriver package not found**: on Debian/Ubuntu it's `webkitgtk-webdriver`, not `webkit2gtk-driver`.
 - **Apps page shows "Reconnecting" in a test**: an earlier run left `$XDG_DATA_HOME/tether/apps-paired`;
   `wd.sh` removes it, `run.sh` doesn't.

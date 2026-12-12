@@ -38,6 +38,9 @@ python3 - "$W/cfg/tether/config.json" <<'PY'
 import json, sys
 p = sys.argv[1]; c = json.load(open(p)); c.pop("screen_companion", None); json.dump(c, open(p, "w"))
 PY
+# Link previews: test_messages.py serves the linked pages on 127.0.0.1. Only with this may the service
+# fetch a preview from loopback; real use refuses every local and private address.
+export TETHER_PREVIEW_ALLOW_LOOPBACK=1
 # Call mute goes through a stand-in wpctl; the microphone starts unmuted.
 export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
 rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"

@@ -162,6 +162,26 @@ pub fn thread(data: &DeviceData, thread_id: i64) -> Vec<Message> {
     v
 }
 
+/// Texts on this computer (every conversation) whose body contains `query`, ignoring case;
+/// newest first, at most `limit`. Only what the phone has sent so far: KDE Connect has no search
+/// on the phone.
+pub fn search(data: &DeviceData, query: &str, limit: usize) -> Vec<Message> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut v: Vec<Message> = data
+        .threads
+        .values()
+        .flat_map(|t| t.values())
+        .filter(|m| m.body.to_lowercase().contains(&q))
+        .cloned()
+        .collect();
+    v.sort_by_key(|m| std::cmp::Reverse(m.date));
+    v.truncate(limit);
+    v
+}
+
 /// Sends a text. Protocol version 2 of the request uses an address list (group messages).
 pub fn send(addresses: &[String], body: &str, sub_id: Option<i64>) -> Packet {
     let addrs: Vec<Value> = addresses.iter().map(|a| json!({"address": a})).collect();
@@ -218,6 +238,12 @@ mod tests {
         assert_eq!(heads.len(), 1);
         assert_eq!(heads[0].body, "later");
         assert_eq!(thread(&d, 2).len(), 2);
+        let found = search(&d, "  HEL ", 10);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].body, "hello");
+        assert_eq!(search(&d, "l", 10)[0].body, "later", "newest first");
+        assert_eq!(search(&d, "l", 1).len(), 1);
+        assert!(search(&d, " ", 10).is_empty());
     }
 
     #[test]

@@ -95,6 +95,18 @@ shows the "no tray" note, which `test_window.py` checks.
 `testing/ui/wd.sh testing/ui/perf_window.py` fills the window with 500 conversations and 1500 contacts and
 times each kind of update, layout included; it fails if one incoming text takes over 50 ms. Run it after
 changing how lists render (`swap`, `renderList`, `invalidate` in `ui/app.js`).
+`testing/ui/wd.sh testing/ui/perf_messages.py` does the same for one conversation of 600 texts (a third
+with links): opening it, an incoming text and scrolling up. Budgets: 120 ms to open, 50 ms per text.
+
+## Messages: links and previews
+`node --test testing/ui/links.test.js` checks link, email and phone-number detection (`linkify` in
+`ui/messages.js`), no window needed. `box heavy -- cargo test -p tether linkpreview` checks the preview
+fetcher against a stand-in web server on 127.0.0.1: private addresses refused before any request, redirects
+checked and capped, reading stopped at the size cap, the cache. `testing/ui/wd.sh testing/ui/test_messages.py`
+runs its own web server for the linked pages and checks the window: links shown as links, the number menu,
+preview cards from a contact, "Show preview" for an unknown number, the setting, search, a text's menu
+(mouse and keyboard), older texts asked for on scrolling up; it saves `messages-previews.png` and
+`messages-previews-dark.png`.
 
 ## Stand-in phone + the window (UI)
 `crates/tether-core/examples/fake_phone.rs` speaks the real protocol with made-up texts, contacts and

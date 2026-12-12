@@ -248,6 +248,11 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             Ok(v)
         }
         "received_list" => Ok(json!(crate::received::history())),
+        "link_preview" => crate::linkpreview::preview(svc.data_dir(), s(p, "url")?).await,
+        "open_url" => {
+            crate::linkpreview::open(s(p, "url")?)?;
+            ok()
+        }
         // The window may only load files from its own folders, so a camera photo saved in
         // Downloads is shown from a copy next to the other full-size phone pictures.
         "photo_preview" => {
@@ -432,6 +437,18 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                     "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
                     "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
                     "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
+                    "sms_search" => {
+                        let limit = p
+                            .get("limit")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(60)
+                            .min(200);
+                        Ok(serde_json::to_value(svc.search_messages(
+                            dev,
+                            s(p, "query")?,
+                            limit as usize,
+                        )?)?)
+                    }
                     "contacts" => Ok(json!(svc
                         .contacts(dev)?
                         .into_iter()

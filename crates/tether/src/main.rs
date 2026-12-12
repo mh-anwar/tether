@@ -13,6 +13,7 @@ mod daemon;
 mod desktopmedia;
 mod exec;
 mod flatpak;
+mod linkpreview;
 mod mcp;
 mod mdns_probe;
 mod mms;

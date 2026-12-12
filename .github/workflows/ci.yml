@@ -24,6 +24,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Link detection in texts (ui/messages.js); plain Node, no window.
+      - run: node --test testing/ui/links.test.js
   window:
     # Required since 2026-12-05: 36 of 40 runs passed over three weeks, the one failure fixed the same day.
     runs-on: ubuntu-22.04
@@ -76,6 +78,7 @@ jobs:
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_screen.py
           WD_FLATPAK=1 dbus-run-session -- testing/ui/wd.sh testing/ui/test_flatpak.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_agents.py
+          dbus-run-session -- testing/ui/wd.sh testing/ui/test_messages.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

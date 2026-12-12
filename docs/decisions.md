@@ -143,3 +143,18 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   Losing the secret means asking people to install the `.flatpakref` again.
 - A Flatpak without adb and scrcpy (Flathub's build, aarch64) offers only Tether Screen and never
   downloads helpers: a sandboxed app that downloads and runs programs is what Flathub reviewers reject.
+## Link previews: fetched by the computer, from contacts by default (2026-12)
+- **Who fetches**: the computer, when the text is on screen. KDE Connect carries only the text, so there is
+  no sender-side preview to use (Signal's way). The window's page has no network (CSP), so the service
+  fetches with curl, like updates, rather than linking an HTTP and TLS stack into the daemon (reqwest is in
+  the tree only for Tauri, without TLS or root certificates; adding them was more than the feature needs).
+- **Default `link_previews: contacts`**: opening a link tells its server this computer's address and that the
+  text was read, and links from strangers are where phishing and tracking links come from. So links you sent
+  and links from saved contacts get a preview by themselves; others show a "Show preview" button (and the
+  text's menu has it). "From everyone" and "Never" are in Settings > General. Google Messages and iMessage
+  also limit automatic previews; Signal only previews what the sender attached.
+- **The card shows the link's own host, not the page's `og:site_name`**, so a page can't claim to be a bank.
+- **Safety lives in the service** (`linkpreview.rs`): only public addresses, pinned against DNS rebinding,
+  every redirect checked, size and time caps, pictures re-encoded. The window only decides which links to ask
+  for; `open_url` refuses everything but http, https and mailto, so a text can't open a file or a handler.
+

@@ -226,7 +226,6 @@ function findCode(text) {
   }
   return null;
 }
-const findLinks = (text) => (text || '').match(/https?:\/\/[^\s<>"]+/g) || [];
 
 // ---------- data ----------
 function device() { return state.devices.find((d) => d.id === state.deviceId) || null; }
@@ -362,7 +361,7 @@ function buildLayout(app) {
           h('h1', { text: 'Messages' }),
           h('button', { class: 'btn ghost icon-only', title: 'New message (Ctrl+N)', 'aria-label': 'New message', onclick: () => openNew() }, icon('plus'))),
         h('label', { class: 'search' }, icon('search', 'sm'),
-          h('input', { id: 'filter', type: 'search', placeholder: 'Search conversations', 'aria-label': 'Search conversations',
+          h('input', { id: 'filter', type: 'search', placeholder: 'Search conversations and texts', 'aria-label': 'Search conversations and texts',
             oninput: (e) => { state.filter = e.target.value; listLimit = LIST_STEP; renderList(); },
             onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); $('.thread-item')?.focus(); } } }))),
       h('div', { class: 'threads', role: 'listbox', 'aria-label': 'Conversations', onkeydown: listKeys, onscroll: listScroll })),
@@ -585,7 +584,7 @@ function renderList() {
         } }, icon('refresh', 'sm'), 'Ask again') : null);
     }
     clearTimeout(textsWait.timer); textsWait.since = 0;
-    if (!items.length) return h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` }));
+    if (!items.length) return textSearch(q, h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` })));
     // The selected conversation is always drawn, however far down it is.
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
     listMore = shown.length < items.length;
@@ -604,7 +603,7 @@ function renderList() {
       return row.el;
     });
     listRows = rows;
-    return nodes;
+    return q ? [...nodes, ...textSearch(q)] : nodes;
   });
 }
 
@@ -646,6 +645,7 @@ function selectThread(id) {
   if (msgs.length) state.seen[id] = msgs[msgs.length - 1].date;
   saveSeen();
   state.loadingThread = id;
+  loadThreadFromService(id);
   api('request_thread', { device: state.deviceId, thread_id: id, count: 60 }).catch((e) => {
     // Out of reach is already on screen as a banner; anything else is worth saying.
     if (device()?.connected) toast(String(e), 'error');
@@ -667,7 +667,7 @@ function renderThreadPane(rebuild) {
     const draft = old?.value || '', hadFocus = old && document.activeElement === old;
     pane.dataset.thread = String(id);
     const composer = id !== null ? buildComposer() : '';
-    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off' }), composer);
+    pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off', onscroll: threadScroll, onkeydown: threadKeys, oncontextmenu: threadContextMenu }), composer);
     const ta = composer && $('textarea', composer);
     if (ta && draft) { ta.value = draft; ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; }
     if (ta && hadFocus && !ta.disabled) ta.focus();
@@ -694,53 +694,13 @@ function renderThreadPane(rebuild) {
       addrs.length === 1 ? callButton(addrs[0].address, title) : null,
       h('button', { class: 'btn ghost icon-only feed-toggle', title: 'Notifications', 'aria-label': 'Notifications', onclick: toggleFeed }, icon('bell'))),
   ]);
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  swap(box, () => messageNodes(id, msgs));
-  if (rebuild || atBottom) box.scrollTop = box.scrollHeight;
+  drawThread(box, id, msgs, rebuild);
 }
 
 function subtitle(title, addrs) {
   const text = addrs.length > 1 ? addrs.map((a) => nameFor(a.address)).join(', ') : prettyNumber(addrs[0]?.address || '');
   // Short codes and unknown numbers already are the title; don't say it twice.
   return text && text !== title ? h('span', { text }) : null;
-}
-
-function messageNodes(id, msgs) {
-  const nodes = [];
-  if (state.loadingThread === id && msgs.length < 3) nodes.push(h('div', { class: 'day' }, 'Loading earlier messages'));
-  let prev = null;
-  const group = (msgs[0]?.addresses || []).length > 1;
-  const all = [...msgs, ...state.pending.filter((p) => p.thread === id && p.device === state.deviceId).map((p) => ({ ...p, type: 2, _pending: true }))];
-  all.forEach((m, i) => {
-    if (!prev || !sameDay(new Date(prev.date), new Date(m.date))) nodes.push(h('div', { class: 'day', text: dayLabel(m.date) }));
-    const out = m.type === 2;
-    const first = !prev || prev.type !== m.type || m.date - prev.date > 10 * 60e3 || (group && prev.addresses?.[0]?.address !== m.addresses?.[0]?.address);
-    const next = all[i + 1];
-    const last = !next || next.type !== m.type || next.date - m.date > 10 * 60e3;
-    const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${m._pending ? m.state : ''}` });
-    if (group && !out && first) row.append(h('div', { class: 'sender', dir: 'auto', text: nameFor(m.addresses?.[0]?.address) }));
-    if (m.body || !(m.attachments?.length || m.files?.length)) row.append(h('div', { class: 'bubble', dir: 'auto', text: m.body || '' }));
-    if (m.attachments?.length) row.append(h('div', { class: 'attachments' }, m.attachments.map(attachmentThumb)));
-    if (m.files?.length) row.append(h('div', { class: 'attachments' }, m.files.map(sendingThumb)));
-    const chips = [];
-    const code = !out && findCode(m.body);
-    if (code) chips.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
-    for (const link of findLinks(m.body).slice(0, 2)) chips.push(h('button', { class: 'chip', onclick: () => copy(link, 'Link copied') }, icon('link', 'sm'), 'Copy link'));
-    if (chips.length) row.append(h('div', { class: 'chips' }, chips));
-    if (m._pending) {
-      row.append(h('div', { class: 'stamp' }, m.state === 'failed'
-        ? ['Not sent. ', h('button', { class: 'link-retry', onclick: () => retry(m) }, 'Try again')]
-        : m.state === 'unconfirmed'
-          ? ['Your phone hasn\'t confirmed this yet. ', h('button', { class: 'link-retry', onclick: () => retry(m) }, 'Send again')]
-          : 'Sending'));
-    } else if (last) {
-      row.append(h('div', { class: 'stamp', text: new Date(m.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }));
-    }
-    nodes.push(row);
-    prev = m;
-  });
-  nodes.push(...scheduledNodes(id, msgs));
-  return nodes;
 }
 
 // Files chosen for the message being written, for one conversation at a time.
@@ -1053,7 +1013,7 @@ function openAttachment(a) {
     try { const r = await api('sms_attachment_save', { device: state.deviceId, unique_identifier: a.unique_identifier }); toast(savedTo(r.path)); } catch (e) { toast(String(e), 'error'); }
   } }, icon('download', 'sm'), 'Save to Downloads');
   const kind = (a.mime_type || '').startsWith('video/') ? 'Video' : (a.mime_type || '').startsWith('image/') ? 'Picture' : 'Attachment';
-  openViewer(`${kind} from the conversation`, [save], async () => {
+  openViewer(`${kind} from the conversation`, [kind === 'Picture' ? zoomButton() : null, save].filter(Boolean), async () => {
     const src = T.core.convertFileSrc(await fetchAttachment(a));
     const kind = a.mime_type || '';
     return kind.startsWith('video/') ? h('video', { src, controls: true, autoplay: true })
@@ -1251,6 +1211,7 @@ function settingsPanel(s, d, flatpak) {
       group('This computer', '',
         settingText('device_name', 'Name', 'What your phone calls this computer.'),
         settingSwitch('autostart', 'Start Tether when I log in', 'Texts, notifications and the clipboard keep working with the window closed.')),
+      messagesSettings(s),
       group('Updates', '',
         flatpak ? null : settingSwitch('auto_update', 'Install new versions by themselves', 'Off: Tether still tells you when there is one.'),
         state.update?.kind === 'store' ? h('p', { class: 'sub', text: 'Your software store keeps Tether up to date.' })
@@ -2642,7 +2603,7 @@ function keyboardKey(e) {
 }
 async function switchDevice(id) {
   if (id === state.deviceId) return;
-  state.deviceId = id; state.threads.clear(); state.selected = null; state.pending = [];
+  state.deviceId = id; state.threads.clear(); state.selected = null; state.pending = []; resetSearch();
   state.battery = null; state.contacts = []; state.notifications = {}; state.keyboardActive = null;
   photos.status = 'idle'; photos.folders = []; photos.thumbs.clear(); photos.tiles.clear();
   files.generation++; files.device = null; files.entries = []; files.path = '';

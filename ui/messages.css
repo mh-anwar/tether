@@ -1,0 +1,70 @@
+/* Messages: links, link previews, a text's actions menu, search results, group senders. Uses the
+   colours and sizes from style.css, so a restyle there carries over. */
+
+.messages { position: relative; }
+.bubble-row { position: relative; }
+.bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Links inside a bubble: underlined so they don't rely on colour alone. */
+.msg-link { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.bubble-row.in .msg-link { color: var(--accent); }
+.msg-link:hover { text-decoration-thickness: 2px; }
+
+/* Group conversations: who wrote it, with their initials next to the last text of a run. */
+.bubble-row.grouped { padding-left: 32px; }
+.bubble-row.grouped .sender { margin-left: 4px; }
+.sender-avatar { position: absolute; left: 0; bottom: 0; }
+.bubble-row.grouped:has(.stamp) .sender-avatar { bottom: 18px; }
+.avatar.xs { width: 24px; height: 24px; font-size: 10px; }
+
+/* Link preview card under the bubble. */
+/* Empty until it comes into view; still laid out (no display: none) so the observer can see it. */
+.link-preview:empty { margin: 0; }
+.link-preview { margin-top: 4px; max-width: 340px; }
+.link-preview .chip .spinner { width: 12px; height: 12px; border-width: 2px; }
+.link-card {
+  display: flex; gap: 10px; align-items: center; text-decoration: none; color: var(--text);
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+  max-width: 340px; padding: 8px; cursor: pointer;
+}
+.link-card:hover { background: var(--bg-hover); }
+.link-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.link-card img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); flex: none; background: var(--bg-sunken); }
+.link-card.big { flex-direction: column; align-items: stretch; padding: 0; gap: 0; width: 340px; }
+.link-card.big img { width: 100%; height: auto; max-height: 220px; border-radius: 0; }
+.link-card.big .lc-text { padding: 8px 10px 10px; }
+.lc-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lc-host { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-title, .lc-desc { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.lc-title { font-weight: 600; font-size: 13.5px; line-height: 1.3; -webkit-line-clamp: 2; }
+.lc-desc { font-size: 12.5px; color: var(--text-2); line-height: 1.35; -webkit-line-clamp: 2; }
+.bubble-row.out .link-preview { align-self: flex-end; }
+
+/* A text's actions (right click, Enter or the menu key on a text), and the phone number menu. */
+.msg-menu {
+  position: fixed; z-index: 60; min-width: 180px; max-width: 320px; padding: 4px;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
+}
+.msg-menu [role="menuitem"] {
+  display: flex; align-items: center; gap: 8px; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.msg-menu [role="menuitem"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-menu [role="menuitem"]:hover, .msg-menu [role="menuitem"]:focus { background: var(--bg-hover); outline: none; }
+.msg-menu [role="menuitem"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* Search: texts that match, under the conversations that do. */
+.list-section { font-size: 12px; font-weight: 600; color: var(--text-3); padding: 12px 12px 4px; }
+.search-hit .preview { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.search-hit .preview mark { background: var(--accent-soft); color: var(--text); border-radius: 3px; padding: 0 1px; font-weight: 600; }
+.bubble-row.found .bubble { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .3s; }
+
+/* The picture viewer at the picture's own size. */
+.viewer.full { max-width: 96vw; max-height: 94vh; }
+.viewer.full .viewer-body { place-items: start; }
+.viewer.full .viewer-body img { max-width: none; max-height: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble-row.found .bubble { transition: none; }
+}
