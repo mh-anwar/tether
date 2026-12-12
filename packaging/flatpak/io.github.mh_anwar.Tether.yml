@@ -22,9 +22,8 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   # Tray icon: registering with the desktop's tray. The item's own name is under the app id (tray.rs).
   - --talk-name=org.kde.StatusNotifierWatcher
-  # The phone's media on the keyboard's media keys (mprisd.rs) and the phone's remote for desktop
-  # players (desktopmedia.rs).
-  - --own-name=org.mpris.MediaPlayer2.tether
+  # The phone's remote for desktop players (desktopmedia.rs). The phone's own player is published as
+  # org.mpris.MediaPlayer2.<app id> (mprisd.rs), which every Flatpak may own without a permission.
   - --talk-name=org.mpris.MediaPlayer2.*
   # "Lock the screen" and the lock state the phone shows (computer.rs).
   - --talk-name=org.freedesktop.ScreenSaver
@@ -33,6 +32,7 @@ finish-args:
   - --talk-name=org.pipewire.Telephony
   - --system-talk-name=org.bluez
   # Phone apps use the adb and scrcpy bundled below instead of downloading them (apps.rs `tool`).
+  # Where they aren't bundled (aarch64), phone apps go through Tether Screen instead.
   - --env=TETHER_ADB=/app/bin/adb
   - --env=TETHER_SCRCPY=/app/bin/scrcpy
 
@@ -56,8 +56,11 @@ modules:
   # SDL3 and FFmpeg; the server half runs on the phone and is a prebuilt Android file, which
   # scrcpy's build takes as is (prebuilt_server), so no Android SDK is needed. USB (OTG) and V4L2
   # are off: Tether connects over the network and never uses them. Its icons stay: the client loads
-  # them at run time. H.264 decoding comes from the runtime's codecs-extra extension.
+  # them at run time. H.264 decoding comes from the runtime's codecs-extra extension. x86_64 only,
+  # like adb, which it can't work without.
   - name: scrcpy
+    only-arches:
+      - x86_64
     buildsystem: meson
     config-opts:
       - -Dprebuilt_server=/run/build/scrcpy/scrcpy-server

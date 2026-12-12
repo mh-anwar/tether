@@ -67,7 +67,17 @@ jobs:
           path: dist/*
 
   flatpak:
-    runs-on: ubuntu-24.04
+    # aarch64 builds natively on GitHub's Arm runners. Its bundle has no adb or scrcpy (the manifest
+    # builds them for x86_64 only), so phone apps there go through Tether Screen.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     # Flathub's builder image: flatpak-builder plus the GNOME runtime and SDK the manifest names.
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
@@ -108,9 +118,10 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/io.github.mh_anwar.Tether.yml
-          bundle: Tether-x86_64.flatpak
+          arch: ${{ matrix.arch }}
+          bundle: Tether-${{ matrix.arch }}.flatpak
           repo-dir: repo
-          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           upload-artifact: false
 
       # Tether runs these programs; inside the sandbox only the runtime's copies exist. The log says
@@ -133,19 +144,22 @@ jobs:
           lint manifest packaging/flatpak/io.github.mh_anwar.Tether.yml
           lint repo repo
 
-      # The bundled phone-app helpers start inside the sandbox.
+      # The bundled phone-app helpers start inside the sandbox (x86_64; aarch64 has none).
       - name: Bundled helpers
         run: |
-          flatpak install --user -y --noninteractive ./Tether-x86_64.flatpak
-          flatpak run --command=adb io.github.mh_anwar.Tether version
-          flatpak run --command=scrcpy io.github.mh_anwar.Tether --version
-          flatpak run --command=sh io.github.mh_anwar.Tether -c 'ls -l /app/share/scrcpy/scrcpy-server; echo "TETHER_ADB=$TETHER_ADB TETHER_SCRCPY=$TETHER_SCRCPY"'
+          flatpak install --user -y --noninteractive ./Tether-${{ matrix.arch }}.flatpak
+          flatpak run --command=tether io.github.mh_anwar.Tether --version
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            flatpak run --command=adb io.github.mh_anwar.Tether version
+            flatpak run --command=scrcpy io.github.mh_anwar.Tether --version
+            flatpak run --command=sh io.github.mh_anwar.Tether -c 'ls -l /app/share/scrcpy/scrcpy-server; echo "TETHER_ADB=$TETHER_ADB TETHER_SCRCPY=$TETHER_SCRCPY"'
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tether-flatpak
+          name: tether-flatpak-${{ matrix.arch }}
           if-no-files-found: error
-          path: Tether-x86_64.flatpak
+          path: Tether-${{ matrix.arch }}.flatpak
 
   publish:
     needs: [linux, flatpak]

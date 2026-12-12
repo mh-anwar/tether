@@ -34,18 +34,25 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 
 ## Install
 
-Download a package from the [Releases page](../../releases/latest) (x86_64):
+The easiest way, with updates through GNOME Software or KDE Discover: open
+[tether.flatpakref](https://mh-anwar.github.io/tether/tether.flatpakref) from Tether's own Flatpak
+repository, or run `flatpak install --user https://mh-anwar.github.io/tether/tether.flatpakref`.
+The repository is built and signed by the release workflow ([details](docs/flatpak-repo.md)).
+
+Or download a package from the [Releases page](../../releases/latest) (x86_64):
 
 - Ubuntu, Debian, Mint, Pop!_OS: `sudo apt install ./Tether_*.deb`
 - Fedora, openSUSE: `sudo dnf install ./Tether-*.rpm`
 - Other distributions: `chmod +x Tether_*.AppImage` and run it.
-- Flatpak: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime).
+- Flatpak file: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime; it
+  doesn't update by itself, so the repository above is the better choice).
 - Without admin rights: unpack the `.tar.gz` and run `./install.sh` (installs into `~/.local`;
   `./install.sh --remove` uninstalls). This needs WebKitGTK 4.1 from your distribution.
 
 Open Tether from the app menu. It starts at login from then on; you can turn that off in Settings.
 Tether checks for updates once a day. The AppImage and the `.tar.gz` install update themselves; for
-`.deb` and `.rpm` the window offers to download the new package.
+`.deb` and `.rpm` the window offers to download the new package. The Flatpak from the repository
+updates through your software store or `flatpak update`.
 
 ## Pairing
 
