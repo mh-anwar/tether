@@ -466,15 +466,7 @@ async fn missed_call_actions(
     number: String,
     name: Option<String>,
 ) {
-    let clicked = tokio::task::spawn_blocking(move || {
-        let handle = desk.show().ok()?;
-        let mut clicked = None;
-        handle.wait_for_action(|a| clicked = Some(a.to_string()));
-        clicked
-    })
-    .await
-    .ok()
-    .flatten();
+    let clicked = show_and_wait(desk, std::future::pending(), Until::Leave, |_| {}).await;
     match clicked.as_deref() {
         Some("callback") => {
             if let Err(e) = crate::calls::dial(&number).await {
@@ -597,32 +589,103 @@ pub fn has_code(text: &str) -> bool {
 fn show_summary(text: String) {
     let gen = SUMMARY_GEN.fetch_add(1, Ordering::Relaxed) + 1;
     tokio::spawn(async move {
-        let clicked = tokio::task::spawn_blocking(move || {
-            let mut desk = notify_rust::Notification::new();
-            // The summary is plain text in the spec; only the body takes markup.
-            desk.appname("Tether")
-                .summary(&text)
-                .body("Open Tether to read them.")
-                .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
-                .action("default", "Open Tether");
-            let prev = SUMMARY_ID.load(Ordering::Relaxed);
-            if prev != 0 {
-                desk.id(prev);
+        let mut desk = notify_rust::Notification::new();
+        // The summary is plain text in the spec; only the body takes markup.
+        desk.appname("Tether")
+            .summary(&text)
+            .body("Open Tether to read them.")
+            .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
+            .action("default", "Open Tether");
+        let prev = SUMMARY_ID.load(Ordering::Relaxed);
+        if prev != 0 {
+            desk.id(prev);
+        }
+        // A newer summary replaces this one (same id) and waits for its click itself.
+        let replaced = async {
+            while SUMMARY_GEN.load(Ordering::Relaxed) == gen {
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            let handle = desk.show().ok()?;
-            SUMMARY_ID.store(handle.id(), Ordering::Relaxed);
-            let mut clicked = false;
-            handle.wait_for_action(|a| clicked = a == "default");
-            Some(clicked)
+        };
+        let clicked = show_and_wait(desk, replaced, Until::Leave, |id| {
+            SUMMARY_ID.store(id, Ordering::Relaxed);
         })
         .await
-        .ok()
-        .flatten()
-        .unwrap_or(false);
+        .as_deref()
+            == Some("default");
         if clicked && SUMMARY_GEN.load(Ordering::Relaxed) == gen {
             crate::tray::open_window_with(serde_json::json!({"event": "show_notifications"})).await;
         }
     });
+}
+
+/// Pop-ups waiting for a click at most at once; each holds a D-Bus connection.
+const MAX_WAITING: usize = 16;
+static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct WaitSlot;
+
+impl WaitSlot {
+    fn take() -> Option<WaitSlot> {
+        // Counted before the check, so a slot exists from here on and its drop gives it back.
+        let slot = WaitSlot;
+        (WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING).then_some(slot)
+    }
+}
+
+impl Drop for WaitSlot {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Shows a pop-up with buttons and returns the one clicked ("default" for the pop-up itself), or
+/// None once it closes or `until` finishes first (`Until::Close` then takes the pop-up away).
+/// The wait is async, on the pop-up's own connection (KDE sends a click only to the connection
+/// that showed it): `wait_for_action` in `spawn_blocking` held a thread per pop-up for as long as
+/// it sat in a notification list, over days enough to use up the blocking pool that every other
+/// `spawn_blocking` needs. Past `MAX_WAITING` a pop-up shows without its buttons rather than with
+/// buttons that do nothing.
+pub async fn show_and_wait(
+    mut n: notify_rust::Notification,
+    until: impl std::future::Future<Output = ()>,
+    then: Until,
+    on_shown: impl FnOnce(u32),
+) -> Option<String> {
+    let slot = WaitSlot::take();
+    if slot.is_none() {
+        n.actions.clear();
+    }
+    let handle = n
+        .show_async()
+        .await
+        .map_err(|e| debug!("desktop notification failed: {e}"))
+        .ok()?;
+    on_shown(handle.id());
+    let _slot = slot?;
+    let mut clicked = None;
+    let ended = tokio::select! {
+        _ = handle.wait_for_action_async(|r| {
+            clicked = match r {
+                notify_rust::NotificationResponse::Default => Some("default".to_string()),
+                notify_rust::NotificationResponse::Action(a) => Some(a.clone()),
+                _ => None,
+            }
+        }) => false,
+        _ = until => true,
+    };
+    if ended && then == Until::Close {
+        handle.close_async().await;
+    }
+    clicked
+}
+
+/// What `show_and_wait` does with the pop-up when its `until` finishes first.
+#[derive(PartialEq)]
+pub enum Until {
+    /// Leave it: it was replaced, or stays useful without its buttons.
+    Leave,
+    /// Close it: what it offered is over.
+    Close,
 }
 
 async fn show(n: notify_rust::Notification) -> Option<notify_rust::NotificationHandle> {
@@ -642,6 +705,16 @@ fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_pop_ups_are_capped_and_slots_come_back() {
+        let slots: Vec<_> = (0..MAX_WAITING).filter_map(|_| WaitSlot::take()).collect();
+        assert_eq!(slots.len(), MAX_WAITING);
+        assert!(WaitSlot::take().is_none());
+        drop(slots);
+        assert!(WaitSlot::take().is_some());
+        assert_eq!(WAITING.load(Ordering::SeqCst), 0);
+    }
 
     fn apps(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

@@ -58,6 +58,9 @@ pub async fn run(service: Service) {
         _=>{},
         },
         _=tick.tick()=> {
+        // Reading the state runs pactl twice and opens a D-Bus connection; nobody to tell, no work.
+        // A phone that connects gets the state from the Device event above.
+        if !any_phone_listening(&service.devices()) { previous.clear(); continue; }
         let mut packets=state_packets().await;
         for packet in &mut packets { packet.id = 0; }
         let signature=serde_json::to_string(&packets).unwrap_or_default();
@@ -65,6 +68,11 @@ pub async fn run(service: Service) {
         }
         }
     }
+}
+fn any_phone_listening(devices: &[tether_core::DeviceSummary]) -> bool {
+    devices
+        .iter()
+        .any(|d| d.connected && d.pair == PairState::Paired)
 }
 fn broadcast(service: &Service, packets: Vec<Packet>, only: Option<&str>) {
     for d in service
@@ -183,9 +191,11 @@ async fn handle(
                     }
                 }
             }
-            if let Some(lock::Request::Set(false)) = lock::parse(p) {
-                let _ = output("loginctl", &["unlock-session"]).await;
-            }
+            // `setLocked: false` only gets the state back. The setting promises locking, and
+            // whoever holds the phone must not get past this computer's password: `loginctl
+            // unlock-session` really unlocks GNOME and KDE. kdeconnect-kde
+            // plugins/lockdevice/lockdeviceplugin-linux.cpp passes it to ScreenSaver.SetActive,
+            // which those lockers ignore.
             if lock::parse(p).is_some() {
                 service.send(id, lock::state(locked().await.unwrap_or(false)))?;
             }
@@ -345,20 +355,24 @@ pub fn toggle_ring() {
     }
     crate::api::ui_event(json!({"event":"computer_ring","ringing":true}));
     let generation = RING_ID.fetch_add(1, Ordering::SeqCst) + 1;
-    tokio::task::spawn_blocking(move || {
-        if let Ok(n) = notify_rust::Notification::new()
-            .appname("Tether")
+    tokio::spawn(async move {
+        let mut desk = notify_rust::Notification::new();
+        desk.appname("Tether")
             .summary("Find this computer")
             .body("Your phone is looking for this computer.")
             .action("stop", "Found it")
-            .timeout(0)
-            .show()
-        {
-            n.wait_for_action(|a| {
-                if a == "stop" && RING_ID.load(Ordering::SeqCst) == generation {
-                    stop_ring();
-                }
-            });
+            .timeout(0);
+        // Stopped from the phone or the window: a pop-up that never expires (timeout 0) would
+        // otherwise stay, its "Found it" doing nothing, one more for every ring.
+        let stopped = async {
+            while RING_ID.load(Ordering::SeqCst) == generation {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        };
+        let clicked =
+            crate::notify::show_and_wait(desk, stopped, crate::notify::Until::Close, |_| {}).await;
+        if clicked.as_deref() == Some("stop") && RING_ID.load(Ordering::SeqCst) == generation {
+            stop_ring();
         }
     });
     tokio::spawn(async move {
@@ -404,6 +418,32 @@ pub fn toggle_ring() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn state_is_only_polled_for_a_connected_paired_phone() {
+        let dev = |connected, pair| tether_core::DeviceSummary {
+            incoming_capabilities: vec![],
+            outgoing_capabilities: vec![],
+            readiness: vec![],
+            last_seen: None,
+            id: "a".into(),
+            name: "Phone".into(),
+            kind: "phone".into(),
+            pair,
+            connected,
+            address: None,
+            verification_key: None,
+        };
+        assert!(!any_phone_listening(&[]));
+        assert!(!any_phone_listening(&[
+            dev(false, PairState::Paired),
+            dev(true, PairState::Unpaired),
+            dev(true, PairState::RequestedByPeer),
+        ]));
+        assert!(any_phone_listening(&[
+            dev(false, PairState::Paired),
+            dev(true, PairState::Paired),
+        ]));
+    }
     #[test]
     fn battery_presence_and_state() -> Result<()> {
         let root = std::env::temp_dir().join(format!("tether-battery-{}", std::process::id()));

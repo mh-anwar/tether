@@ -82,10 +82,24 @@ fn check_body(body: &str) -> Result<()> {
 pub fn load(path: &Path) -> Vec<Scheduled> {
     let mut list: Vec<Scheduled> = match std::fs::read(path) {
         Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
-            warn!("scheduled texts: can't read {} ({e})", path.display());
+            // Moved aside, not overwritten by the next save with every text lost. The error is
+            // only a position: serde's message can quote a text.
+            let aside = path.with_extension("json.broken");
+            warn!(
+                "scheduled texts: {} is damaged (line {}, column {}); kept as {}",
+                path.display(),
+                e.line(),
+                e.column(),
+                aside.display()
+            );
+            let _ = std::fs::rename(path, aside);
             vec![]
         }),
-        Err(_) => vec![],
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => {
+            warn!("scheduled texts: can't read {} ({e})", path.display());
+            vec![]
+        }
     };
     for s in &mut list {
         if s.state == State::Sending {
@@ -95,14 +109,10 @@ pub fn load(path: &Path) -> Vec<Scheduled> {
     list
 }
 
+/// Synced to disk: "sending" must be on disk before the text goes out, or a power cut could
+/// bring it back as "scheduled" and send it twice.
 pub fn save(path: &Path, list: &[Scheduled]) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    crate::phonefiles::write_private(&tmp, &serde_json::to_vec_pretty(list)?)?;
-    std::fs::rename(&tmp, path).with_context(|| format!("saving {}", path.display()))?;
-    Ok(())
+    crate::config::write_atomic(path, &serde_json::to_vec_pretty(list)?)
 }
 
 /// Sends what is due on phones that are connected. Each text is saved as "sending" before it is
@@ -430,6 +440,10 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"not json").unwrap();
         assert!(load(&path).is_empty());
+        // The damaged file is kept aside, so the next save can't erase what it held.
+        save(&path, &[]).unwrap();
+        let kept = std::fs::read(path.with_extension("json.broken")).unwrap();
+        assert_eq!(kept, b"not json");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

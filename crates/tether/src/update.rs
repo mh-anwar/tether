@@ -179,6 +179,8 @@ struct State {
     no_releases: bool,
     /// Where a package installer was saved.
     installer: Option<PathBuf>,
+    /// The version whose files are in place, waiting for a restart.
+    installed: Option<String>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -189,6 +191,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     latest: None,
     no_releases: false,
     installer: None,
+    installed: None,
 });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -229,6 +232,11 @@ fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
         parts.next().flatten().unwrap_or(0),
         parts.next().flatten().unwrap_or(0),
     ))
+}
+
+/// Whether `latest` still has to be installed, given the version already put in place.
+fn needs_install(latest: &str, installed: Option<&str>) -> bool {
+    installed.is_none_or(|v| is_newer(latest, v))
 }
 
 fn is_newer(latest: &str, current: &str) -> bool {
@@ -363,6 +371,12 @@ pub async fn install() -> Result<Value> {
         let Some(r) = s.latest.clone().filter(|r| is_newer(r.version(), CURRENT)) else {
             bail!("Tether is up to date.");
         };
+        // Already in place and waiting for a restart: the daily check used to download and swap
+        // the same release again every day until then.
+        if !needs_install(r.version(), s.installed.as_deref()) {
+            drop(s);
+            return Ok(status());
+        }
         s.phase = Phase::Downloading;
         s.error = None;
         r
@@ -380,6 +394,7 @@ pub async fn install() -> Result<Value> {
                 release.version()
             );
             s.phase = Phase::Ready;
+            s.installed = Some(release.version().to_string());
         }
         Err(e) => {
             warn!("update: {e:#}");
@@ -569,6 +584,13 @@ mod tests {
         assert!(!is_newer("v0.1.9", "0.2.0"));
         assert!(!is_newer("nightly", "0.2.0"));
         assert_eq!(parse_version("v1.2.3-beta.1"), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn a_release_already_in_place_is_not_installed_again() {
+        assert!(needs_install("1.3.0", None));
+        assert!(!needs_install("1.3.0", Some("1.3.0")));
+        assert!(needs_install("1.4.0", Some("1.3.0")));
     }
 
     #[test]

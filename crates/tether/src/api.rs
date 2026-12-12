@@ -31,44 +31,50 @@ pub async fn serve(service: Service, path: &Path) -> Result<()> {
     // the folder is shared (the Flatpak app folder).
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     loop {
-        let (stream, _) = listener.accept().await?;
-        tokio::spawn(handle_conn(service.clone(), stream));
+        // An error here (out of file descriptors, a client that hung up mid-accept) is about one
+        // connection; returning would stop the whole service.
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(handle_conn(service.clone(), stream));
+            }
+            Err(e) => {
+                warn!("control socket: accept failed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+    }
+}
+
+/// Copies a broadcast to one client's queue until either end closes. A client that fell behind
+/// misses what was dropped and keeps getting the rest.
+async fn forward_broadcast<T: Clone>(
+    mut from: tokio::sync::broadcast::Receiver<T>,
+    to: mpsc::Sender<Value>,
+    convert: impl Fn(T) -> Value,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match from.recv().await {
+            Ok(v) => {
+                if to.send(convert(v)).await.is_err() {
+                    return;
+                }
+            }
+            Err(RecvError::Lagged(n)) => warn!("client missed {n} events"),
+            Err(RecvError::Closed) => return,
+        }
     }
 }
 
 async fn handle_conn(service: Service, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let (tx, mut rx) = mpsc::channel::<Value>(512);
-    let mut events = service.subscribe();
-    let ev_tx = tx.clone();
-    let forward = tokio::spawn(async move {
-        loop {
-            match events.recv().await {
-                Ok(e) => {
-                    if ev_tx
-                        .send(serde_json::to_value(e).unwrap_or(Value::Null))
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    warn!("client missed {n} events")
-                }
-                Err(_) => break,
-            }
-        }
-    });
-    let ui_tx = tx.clone();
-    let mut ui = UI_EVENTS.subscribe();
-    let forward_ui = tokio::spawn(async move {
-        while let Ok(v) = ui.recv().await {
-            if ui_tx.send(v).await.is_err() {
-                break;
-            }
-        }
-    });
+    let forward = tokio::spawn(forward_broadcast(service.subscribe(), tx.clone(), |e| {
+        serde_json::to_value(e).unwrap_or(Value::Null)
+    }));
+    // Lagging here used to end the forwarding: the window then never heard `show_window`,
+    // `quit` or `calls` again until it reconnected.
+    let forward_ui = tokio::spawn(forward_broadcast(UI_EVENTS.subscribe(), tx.clone(), |v| v));
     let writer = tokio::spawn(async move {
         while let Some(v) = rx.recv().await {
             let mut line = serde_json::to_vec(&v).unwrap_or_default();
@@ -636,6 +642,22 @@ async fn request_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Resul
 #[cfg(test)]
 mod limit_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_client_that_fell_behind_keeps_getting_events() {
+        let (bus, rx) = tokio::sync::broadcast::channel::<Value>(1);
+        let (tx, mut client) = mpsc::channel(8);
+        // Two events into a one-slot channel before anyone reads: the first is lost (Lagged).
+        bus.send(json!(1)).ok();
+        bus.send(json!(2)).ok();
+        let task = tokio::spawn(forward_broadcast(rx, tx, |v| v));
+        assert_eq!(client.recv().await, Some(json!(2)));
+        bus.send(json!(3)).ok();
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), client.recv()).await;
+        assert_eq!(next.ok().flatten(), Some(json!(3)));
+        drop(bus);
+        assert!(task.await.is_ok());
+    }
 
     #[test]
     fn bad_requests_get_a_reason_and_their_id() {

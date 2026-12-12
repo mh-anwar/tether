@@ -376,6 +376,15 @@ try:
             " body: 'Waiting look', at: Date.now() - 60e3, state: 'scheduled', waiting: true }]; invalidate('thread')")
         text_shown("Waiting for your phone")
         d.save_screenshot(str(shots_dir() / "schedule-waiting.png"))
+        # Changing a text whose time has passed offers "Now", and the time field doesn't start
+        # before its own minimum (Save could never succeed then).
+        d.find_element(By.XPATH, "//div[contains(@class,'scheduled')]//button[text()='Edit']").click()
+        wait.until(EC.visibility_of_element_located(
+            (By.XPATH, "//form[contains(@class,'schedule-dialog')]//button[.//b[text()='Now']]")))
+        assert d.execute_script("return document.getElementById('later-at').checkValidity()"), \
+            "the time field starts in the past"
+        d.find_element(By.XPATH, "//form[contains(@class,'schedule-dialog')]//button[normalize-space(.)='Cancel']").click()
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".schedule-dialog"))
         d.execute_script("scheduled.items = []; invalidate('thread')")
     check("schedule a text, see it in the thread, cancel it", schedule_text)
 

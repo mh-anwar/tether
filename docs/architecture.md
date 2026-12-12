@@ -66,8 +66,9 @@
   `DCIM/Screenshots` or `Pictures/Screenshots`; Copy puts it on the clipboard as image/png.
   The Photos page lists the newest 60 pictures of `DCIM/Camera` and of the screenshot folders (`ls -1t`,
   images only), gets previews six at a time in one sftp session (full file downloaded, 360 px JPEG kept in
-  `phone-files/thumbs/<hash of the phone path>.jpg`, turned upright from EXIF), and keeps the last 20
-  full-size pictures in `phone-files/full`. The sftp login is reused for five minutes.
+  `phone-files/thumbs/<hash of the phone path>.jpg`, turned upright from EXIF, newest 1000 kept), and
+  keeps the last 20 full-size pictures in `phone-files/full` and the last 20 files opened from the Files
+  page in `phone-files/files`. The sftp login is reused for five minutes.
 - `tray` (`tray/`): the tray icon, owned by the service. `sni.rs`: StatusNotifierItem over D-Bus (zbus) when
   `org.kde.StatusNotifierWatcher` is on the bus (KDE, GNOME's AppIndicator extension, waybar, Hyprland);
   works the same on Wayland. `xembed.rs`: otherwise an XEmbed icon (x11rb) docked into

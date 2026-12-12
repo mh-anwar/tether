@@ -2967,8 +2967,11 @@ function openSchedule({ body = '', composer = null, item = null }) {
   const text = h('textarea', { 'aria-label': 'Message', rows: 3, required: true });
   text.value = item ? item.body : body;
   const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  // A text whose time has passed (waiting for the phone, or "Send again") would start the field
+  // before `min`, and Save could never succeed: start it a minute from now and offer "Now".
+  const overdue = !!item && item.at <= Date.now();
   const custom = h('input', { type: 'datetime-local', id: 'later-at', required: true, min: localInputValue(Date.now()),
-    value: localInputValue(item ? item.at : Date.now() + 3600e3) });
+    value: localInputValue(item ? Math.max(item.at, Date.now() + 60e3) : Date.now() + 3600e3) });
   const buttons = [];
   const pick = async (at) => {
     const value = text.value.trim();
@@ -2993,6 +2996,10 @@ function openSchedule({ body = '', composer = null, item = null }) {
       buttons.forEach((b) => { b.disabled = false; });
     }
   };
+  if (overdue) {
+    buttons.push(h('button', { class: 'later-choice', type: 'button', onclick: () => pick(Date.now()) },
+      h('b', { text: 'Now' }), h('span', { text: 'As soon as your phone is connected' })));
+  }
   for (const c of laterChoices()) {
     buttons.push(h('button', { class: 'later-choice', type: 'button', onclick: () => pick(c.at) },
       h('b', { text: c.label }), h('span', { text: whenLabel(c.at).replace(/^./, (x) => x.toUpperCase()) })));
