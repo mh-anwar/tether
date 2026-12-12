@@ -1,13 +1,26 @@
-"""Real TLS/paired-phone integration. uv run --with python-xlib python testing/computer/test_computer.py"""
-import json, os, re, socket, subprocess, time
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["python-xlib"]
+# ///
+"""Phone controls the computer, over real TLS with a paired stand-in phone.
+Run: uv run testing/computer/test_computer.py   (or python3 ..., which re-runs itself through uv)
+Needs tether and the fake_phone example built (CARGO_TARGET_DIR, default ./target), Xvfb and dbus-run-session.
+Env: TETHER_UI_DIR (default /tmp/tw-computer), WD_DISPLAY (default :71)."""
+import json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from Xlib import display
+try:
+ from Xlib import display
+except ImportError:
+ # Plain python3 lacks python-xlib; uv reads it from this file's header.
+ if shutil.which('uv'):os.execvp('uv',['uv','run','-q','--script',__file__,*sys.argv[1:]])
+ sys.exit('Missing python-xlib: run with `uv run testing/computer/test_computer.py` or pip install python-xlib')
+DISP=os.environ.get('WD_DISPLAY',':71');NUM=DISP.lstrip(':')
 ROOT=Path(__file__).resolve().parents[2]
 BIN=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target'))/'debug'
 W=Path(os.environ.get('TETHER_UI_DIR','/tmp/tw-computer'))/'protocol'
 W.mkdir(parents=True, exist_ok=True)
 env=os.environ.copy()
-env.update(TETHER_BIND='127.0.0.1',XDG_CONFIG_HOME=str(W/'cfg'),XDG_DATA_HOME=str(W/'data'),XDG_RUNTIME_DIR=str(W/'run'),DISPLAY=':71',FAKE_COMPUTER_DIR=str(W),PATH=f'{ROOT}/testing/computer:'+env['PATH'],RUST_LOG='info')
+env.update(TETHER_BIND='127.0.0.1',XDG_CONFIG_HOME=str(W/'cfg'),XDG_DATA_HOME=str(W/'data'),XDG_RUNTIME_DIR=str(W/'run'),DISPLAY=DISP,FAKE_COMPUTER_DIR=str(W),PATH=f'{ROOT}/testing/computer:'+env['PATH'],RUST_LOG='info')
 env.pop('WAYLAND_DISPLAY',None)
 for p in [W/'cfg/tether',W/'run']: p.mkdir(parents=True,exist_ok=True)
 (W/'run').chmod(0o700)
@@ -41,9 +54,9 @@ def packets(kind):
 def calls():return (W/'calls.log').read_text()
 try:
  # This test owns only the processes it starts; existing displays are left alone.
- if not Path('/tmp/.X11-unix/X71').exists():
-  procs.append(subprocess.Popen(['Xvfb',':71','-screen','0','1400x900x24','-nolisten','tcp'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
- wait(lambda:Path('/tmp/.X11-unix/X71').exists())
+ if not Path(f'/tmp/.X11-unix/X{NUM}').exists():
+  procs.append(subprocess.Popen(['Xvfb',DISP,'-screen','0','1400x900x24','-nolisten','tcp'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
+ wait(lambda:Path(f'/tmp/.X11-unix/X{NUM}').exists())
  log=(W/'daemon.log').open('w')
  procs.append(subprocess.Popen(['dbus-run-session','--',str(BIN/'tether'),'daemon'],env=env,stdout=log,stderr=log))
  wait(lambda:(W/'run/tether/tether.sock').exists())
@@ -58,9 +71,12 @@ try:
  wait(lambda:json.loads(packets('runcommand')[-1]['body']['commandList']).get('touch'))
  send('runcommand.request',{'key':'touch'});wait(lambda:(W/'touched').exists())
  print('ok command list and detached execution')
- x=display.Display(':71');root=x.screen().root;root.warp_pointer(300,300);x.sync()
+ x=display.Display(DISP);root=x.screen().root;root.warp_pointer(300,300);x.sync()
  send('mousepad.request',{'dx':30,'dy':20});wait(lambda:(root.query_pointer().root_x,root.query_pointer().root_y)==(330,320))
- send('presenter',{'dx':10,'dy':5});wait(lambda:(root.query_pointer().root_x,root.query_pointer().root_y)==(340,325))
+ # Presenter deltas are fractions of the screen width, as Android's PresenterActivity sends them
+ # (crates/tether-core/src/plugins/presenter.rs); powers of two keep the expected pixel exact.
+ w=x.screen().width_in_pixels
+ send('presenter',{'dx':0.0625,'dy':0.03125});wait(lambda:(root.query_pointer().root_x,root.query_pointer().root_y)==(int(330+w*0.0625),int(320+w*0.03125)))
  send('presenter',{'stop':True})
  for body in [{'singleclick':True},{'doubleclick':True},{'middleclick':True},{'rightclick':True},{'singlehold':True},{'singlerelease':True},{'scroll':True,'dy':10},{'key':'é🦀','sendAck':True},{'specialKey':8,'ctrl':True,'sendAck':True}]:send('mousepad.request',body)
  wait(lambda:len(packets('mousepad.echo'))>=2)
