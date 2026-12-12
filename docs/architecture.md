@@ -183,12 +183,34 @@ Connect contacts. API: `call_status`, `call_answer {id?}` (a waiting call is ans
 limit of PipeWire's ATD parser), `call_audio_here`. The window's banner (`#call-root`) floats bottom right
 over every view; the rail's KDE Connect ringing banner hides while Bluetooth reports calls.
 
+Call history (`tether-core/src/plugins/telephony.rs`): the phone's telephony events (ringing, talking,
+the idle `isCancel`, missedCall) and every Bluetooth call that ends (`calls.rs` `History`, recorded with
+`Service::record_call` into every connected phone) become `CallRecord {kind: incoming|outgoing|missed|declined,
+number, name, at, duration, via: phone|computer|both}`, newest first, at most 200, in `DeviceData.call_log`
+and the per-phone cache file (0600). A phone report and a computer report of one call (within two minutes)
+merge into one entry; two reports from the same side never do. The window gets it in `device_data` and as
+`update` kind `call_log {calls}`. The Calls page is `ui/calls.js` (history, dialer with contact search).
+
+Call window: `call_window {open}` (tether-app) opens `ui/call.html`, a small always-on-top window that
+listens to the same `calls` events and closes itself a moment after the last call ends. The main window
+opens it when a call under way starts while it isn't focused, or from the card's pop-out button, and hides
+its own `#call-root` card while `call-window {open}` says it is up.
+
+Contact pictures: `PHOTO` in the phone's vCards (inline base64 JPEG/PNG, at most 512 KB) is saved by
+content hash under `data/tether/contact-photos/<device id>/` (0700/0600, pruned to what the cards still
+use, removed on unpair); `contacts` returns `{name, number, photo}` with the file path, shown through the
+asset protocol.
+
 ## Window (crates/tether-app, ui/)
 - Rust side: keeps one socket connection, forwards `call(method, params)`, emits `tether` (daemon events) and
   `daemon` (`{connected}`) to the page, starts the daemon if missing (retries every 10 s). `copy_text` holds
   one clipboard handle for the app's life (X11 needs an owner).
 - Page: `ui/app.js` holds all state in `state`, renders regions with `swap()` (keeps focus and typed text).
   Phone text is only set via `textContent`. Icons are inline SVG in `ui/icons.js`.
+- Look: design tokens at the top of `ui/style.css` (canvas, surface, sunken fills, text levels, one accent,
+  radii 6/8/12, two shadows, type sizes), each defined for light and dark (`prefers-color-scheme`, or
+  `data-theme` on `<html>` for screenshots). Panes are cards on the canvas: the conversation list and
+  thread are one card, full pages are one card, notifications sit on the canvas as their own cards.
 - Messages are cached in memory per thread; the phone is the source of truth and resends on connect.
   `ui/messages.js` draws a conversation: the newest 60 texts first (more on scrolling up, then
   `request_thread {before}` asks the phone for older ones), rows reused while unchanged, the reading

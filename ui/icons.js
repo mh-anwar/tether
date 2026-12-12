@@ -47,6 +47,13 @@ const ICONS = {
   dialpad: '<circle cx="6" cy="3.5" r="1.3"/><circle cx="12" cy="3.5" r="1.3"/><circle cx="18" cy="3.5" r="1.3"/><circle cx="6" cy="9" r="1.3"/><circle cx="12" cy="9" r="1.3"/><circle cx="18" cy="9" r="1.3"/><circle cx="6" cy="14.5" r="1.3"/><circle cx="12" cy="14.5" r="1.3"/><circle cx="18" cy="14.5" r="1.3"/><circle cx="12" cy="20" r="1.3"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
   'mic-off': '<path d="M15 9.5V6a3 3 0 0 0-5.6-1.5M9 9v2a3 3 0 0 0 5 2.2"/><path d="M5.5 11a6.5 6.5 0 0 0 10.8 4.9M18.5 11a6.5 6.5 0 0 1-.5 2.4M12 17.5V21M3 3l18 18"/>',
+  'call-in': '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"/><path d="M20.5 3.5 15 9M15 5v4h4"/>',
+  'call-out': '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"/><path d="M15 9l5.5-5.5M16.5 3.5h4v4"/>',
+  'call-missed': '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"/><path d="m14 3.5 3.5 3.5 3.5-3.5"/>',
+  'call-declined': '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"/><path d="m15.5 3.5 5 5m0-5-5 5"/>',
+  backspace: '<path d="M8 5h11a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 19 19H8l-5.5-7L8 5Z"/><path d="m11 9.5 5 5m0-5-5 5"/>',
+  popout: '<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  speaker: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
 };
 
 function icon(name, cls = '') {

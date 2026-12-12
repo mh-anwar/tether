@@ -954,3 +954,61 @@ async fn drives_a_fake_phone_over_dbus() {
     task.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn live(id: &str, number: &str, state: &str, incoming: bool, since: Option<i64>) -> Call {
+    Call {
+        id: id.into(),
+        number: number.into(),
+        name: None,
+        state: state.into(),
+        incoming,
+        since,
+    }
+}
+
+#[test]
+fn ended_calls_become_history() {
+    let mut h = History::default();
+    let none = HashSet::new();
+    assert!(h
+        .ended(
+            &[live("/c1", "5550001", "incoming", true, None)],
+            &none,
+            1_000
+        )
+        .is_empty());
+    assert!(h
+        .ended(
+            &[live("/c1", "5550001", "active", true, Some(3_000))],
+            &none,
+            3_000
+        )
+        .is_empty());
+    let done = h.ended(&[], &none, 63_000);
+    assert_eq!(done.len(), 1);
+    assert_eq!(
+        (done[0].kind, done[0].at, done[0].duration),
+        (CallKind::Incoming, 1_000, 60)
+    );
+    // Rang and stopped: missed, unless it was turned down from here.
+    h.ended(
+        &[live("/c2", "5550002", "incoming", true, None)],
+        &none,
+        70_000,
+    );
+    assert_eq!(h.ended(&[], &none, 80_000)[0].kind, CallKind::Missed);
+    h.ended(
+        &[live("/c3", "5550003", "incoming", true, None)],
+        &none,
+        90_000,
+    );
+    let declined = HashSet::from(["/c3".to_string()]);
+    assert_eq!(h.ended(&[], &declined, 95_000)[0].kind, CallKind::Declined);
+    // Dialed from here and never answered is still an outgoing call.
+    h.ended(&[live("/c4", "", "dialing", false, None)], &none, 100_000);
+    let done = h.ended(&[], &none, 110_000);
+    assert_eq!(
+        (done[0].kind, done[0].number.clone(), done[0].duration),
+        (CallKind::Outgoing, None, 0)
+    );
+}

@@ -34,6 +34,12 @@ struct Card {
     stamp: i64,
     name: String,
     numbers: Vec<String>,
+    /// File name of the contact's picture in the phone's contact-photo folder (see `photo_file`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    photo: Option<String>,
+    /// The picture itself, from the vCard; handed to the service to save, never kept.
+    #[serde(skip)]
+    photo_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -65,15 +71,32 @@ impl Contacts {
         })
     }
 
-    /// (name, number) pairs sorted by name, for pickers.
-    pub fn all(&self) -> Vec<(String, String)> {
+    /// (name, number, photo file) sorted by name, for pickers.
+    pub fn all(&self) -> Vec<(String, String, Option<String>)> {
+        let photos: HashMap<&str, &str> = self
+            .cards
+            .values()
+            .filter_map(|c| c.photo.as_deref().map(|p| (c, p)))
+            .flat_map(|(c, p)| c.numbers.iter().map(move |n| (n.as_str(), p)))
+            .collect();
         let mut v: Vec<_> = self
             .by_number
             .iter()
-            .map(|(n, name)| (name.clone(), n.clone()))
+            .map(|(n, name)| {
+                let photo = photos.get(n.as_str()).map(|p| p.to_string());
+                (name.clone(), n.clone(), photo)
+            })
             .collect();
         v.sort();
         v
+    }
+
+    /// Every picture file the cards still use, so the service can delete the others.
+    pub fn photo_files(&self) -> HashSet<String> {
+        self.cards
+            .values()
+            .filter_map(|c| c.photo.clone())
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -123,7 +146,14 @@ impl Contacts {
             let stamp = self.pending.remove(&uid).unwrap_or(0);
             match card {
                 Some(card) if self.cards.len() < MAX_CONTACTS || self.cards.contains_key(&uid) => {
-                    self.cards.insert(uid, Card { stamp, ..card });
+                    self.cards.insert(
+                        uid,
+                        Card {
+                            stamp,
+                            photo_bytes: None,
+                            ..card
+                        },
+                    );
                 }
                 // No usable name or number: drop any older version of it.
                 None => {
@@ -136,11 +166,11 @@ impl Contacts {
     }
 }
 
-fn normalize(n: &str) -> String {
+pub(super) fn normalize(n: &str) -> String {
     n.chars().filter(|c| c.is_ascii_digit()).collect()
 }
 
-fn tail(n: &str) -> &str {
+pub(super) fn tail(n: &str) -> &str {
     let len = n.len();
     &n[len.saturating_sub(9)..]
 }
@@ -197,6 +227,11 @@ pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
             Some((uid, card))
         })
         .collect();
+    for card in cards.iter().filter_map(|(_, c)| c.as_ref()) {
+        if let (Some(file), Some(bytes)) = (&card.photo, &card.photo_bytes) {
+            out.contact_photos.push((file.clone(), bytes.clone()));
+        }
+    }
     data.contacts.add_cards(cards);
     out.updates.push(Update::Contacts {
         count: data.contacts.len(),
@@ -208,6 +243,7 @@ fn parse_vcard(card: &str) -> Option<Card> {
     let mut name = None;
     let mut structured = None;
     let mut numbers: Vec<String> = vec![];
+    let mut photo: Option<Vec<u8>> = None;
     for line in logical_lines(card) {
         let Some((key, raw)) = line.split_once(':') else {
             continue;
@@ -216,6 +252,10 @@ fn parse_vcard(card: &str) -> Option<Card> {
         let prop = params.next().unwrap_or("");
         // "item1.TEL" groups are allowed by the spec.
         let prop = prop.rsplit('.').next().unwrap_or("").to_ascii_uppercase();
+        if prop == "PHOTO" {
+            photo = photo.or_else(|| photo_from(params, raw));
+            continue;
+        }
         if !matches!(prop.as_str(), "FN" | "N" | "TEL") {
             continue;
         }
@@ -244,7 +284,68 @@ fn parse_vcard(card: &str) -> Option<Card> {
         stamp: 0,
         name: name.chars().take(MAX_NAME_CHARS).collect(),
         numbers,
+        photo: photo.as_deref().map(photo_file),
+        photo_bytes: photo,
     })
+}
+
+/// A picture bigger than this isn't a contact photo (Android exports small thumbnails).
+const MAX_PHOTO: usize = 512 * 1024;
+
+/// The picture of a `PHOTO` property: inline base64 JPEG or PNG only (vCard 2.1 `ENCODING=BASE64`
+/// or bare `BASE64`, 3.0 `ENCODING=b`, 4.0 `data:` URIs). Links to elsewhere are ignored.
+fn photo_from<'a>(params: impl Iterator<Item = &'a str>, raw: &str) -> Option<Vec<u8>> {
+    let inline = params
+        .map(|p| p.trim().to_ascii_uppercase())
+        .any(|p| matches!(p.as_str(), "BASE64" | "ENCODING=BASE64" | "ENCODING=B"));
+    let data = match raw.split_once(";base64,") {
+        Some((head, data)) if head.starts_with("data:image/") => data,
+        _ if inline => raw,
+        _ => return None,
+    };
+    let bytes = base64_decode(data)?;
+    let image = bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    (image && bytes.len() <= MAX_PHOTO).then_some(bytes)
+}
+
+/// Named by content, so an unchanged picture is written once and a changed one gets a new name.
+fn photo_file(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let ext = if bytes.starts_with(b"\x89PNG") {
+        "png"
+    } else {
+        "jpg"
+    };
+    format!("{}.{ext}", &hex::encode(sha2::Sha256::digest(bytes))[..32])
+}
+
+/// Standard base64, ignoring the line breaks and spaces vCards fold it with.
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\t' | b'\r' | b'\n' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+        if out.len() > MAX_PHOTO {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 /// Joins folded lines (RFC 6350 3.2: CRLF followed by a space or tab) and vCard 2.1
@@ -482,5 +583,36 @@ mod tests {
         c.add_cards([("1".to_string(), parse_vcard("FN:New\nTEL:777"))]);
         assert_eq!(c.name_for("555"), None);
         assert_eq!(c.name_for("777").as_deref(), Some("New"));
+    }
+
+    #[test]
+    fn photos_come_from_inline_pictures_only() {
+        // A tiny JPEG header in base64 ("/9j/4AAQ"), folded across lines as Android's vCard 2.1 does.
+        let card = "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Ann\r\nTEL:+1 555 0100\r\nPHOTO;ENCODING=BASE64;JPEG:/9j/\r\n 4AAQ\r\n\r\nEND:VCARD";
+        let c = parse_vcard(card).unwrap_or_default();
+        assert_eq!(
+            c.photo_bytes.as_deref(),
+            Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10][..])
+        );
+        let file = c.photo.clone().unwrap_or_default();
+        assert!(file.ends_with(".jpg") && file.len() == 36, "{file}");
+        let mut all = Contacts::default();
+        all.add_cards([("1".to_string(), Some(c))]);
+        assert_eq!(
+            all.all(),
+            vec![("Ann".into(), "15550100".into(), Some(file.clone()))]
+        );
+        assert!(all.photo_files().contains(&file));
+        // vCard 4.0 data URIs work too; links and anything that isn't a picture don't.
+        let v4 = "BEGIN:VCARD\nVERSION:4.0\nFN:Bo\nTEL:5550101\nPHOTO:data:image/jpeg;base64,/9j/4AAQ\nEND:VCARD";
+        assert!(parse_vcard(v4).and_then(|c| c.photo).is_some());
+        for bad in [
+            "PHOTO;VALUE=URI:http://example.com/a.jpg",
+            "PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8=",
+            "PHOTO;ENCODING=b:!!!",
+        ] {
+            let card = format!("BEGIN:VCARD\nFN:Cy\nTEL:5550102\n{bad}\nEND:VCARD");
+            assert_eq!(parse_vcard(&card).and_then(|c| c.photo), None, "{bad}");
+        }
     }
 }

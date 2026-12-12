@@ -1,4 +1,4 @@
-//! Recent texts and contacts of each paired phone, kept on disk so the window opens with them
+//! Recent texts, contacts and calls of each paired phone, kept on disk so the window opens with them
 //! after a restart instead of waiting for the phone to connect and resend everything.
 //!
 //! Message contents are private: files are readable only by the user and removed on unpair.
@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     identity::is_valid_device_id,
-    plugins::{contacts::Contacts, DeviceData, Message},
+    plugins::{
+        contacts::Contacts,
+        telephony::{CallRecord, MAX_LOG},
+        DeviceData, Message,
+    },
     Result,
 };
 
@@ -23,6 +27,9 @@ pub struct Snapshot {
     messages: Vec<Message>,
     #[serde(default)]
     contacts: Contacts,
+    /// The Calls page's history, newest first.
+    #[serde(default)]
+    calls: Vec<CallRecord>,
 }
 
 impl Snapshot {
@@ -35,6 +42,7 @@ impl Snapshot {
         Snapshot {
             messages,
             contacts: data.contacts.clone(),
+            calls: data.call_log.clone(),
         }
     }
 
@@ -44,6 +52,8 @@ impl Snapshot {
             data.threads.entry(m.thread_id).or_default().insert(m.id, m);
         }
         data.contacts = self.contacts;
+        data.call_log = self.calls;
+        data.call_log.truncate(MAX_LOG);
     }
 }
 

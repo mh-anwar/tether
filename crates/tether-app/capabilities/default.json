@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window may use core APIs (events, window) and the app's own commands.",
-  "windows": ["main"],
+  "description": "The main window and the call window may use core APIs (events, window) and the app's own commands.",
+  "windows": ["main", "call"],
   "permissions": ["core:default"]
 }

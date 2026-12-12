@@ -178,6 +178,11 @@ Traps that already cost time. Add new ones here with the symptom first.
   `renderThreadPane`) or give the field a `data-key` so `swap` carries it over.
 - **Phone text shows the wrong way round or runs out of its card**: give elements holding names,
   texts or notifications from the phone `dir: 'auto'`, and wrap or ellipsize them in CSS.
+- **The window scrolls sideways and the call card's right edge is cut off at about 1200 px wide**: the
+  four columns' minimums (232 + 300 + 360 + 320 = 1212 px) were wider than the breakpoint where the
+  notification panel starts floating (1180 px). The conversation column's minimum is now 320 px with the
+  panel open (1172 px in all). Keep that sum under the breakpoint when a column's default grows; moving
+  the breakpoint instead makes the panel float over the 1200 px test window and block its clicks.
 
 ## Tray
 - **No tray icon on GNOME**: GNOME has no tray without the "AppIndicator and KStatusNotifierItem Support"

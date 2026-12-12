@@ -471,7 +471,7 @@ function loadingNote() {
 }
 
 function bubbleRow(m, { out, first, last, group, name }) {
-  const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${m._pending ? m.state : ''} ${group && !out ? 'grouped' : ''}`, 'data-id': m._pending ? null : m._id });
+  const row = h('div', { class: `bubble-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${last ? 'last' : ''} ${m._pending ? m.state : ''} ${group && !out ? 'grouped' : ''}`, 'data-id': m._pending ? null : m._id });
   if (group && !out && first) row.append(h('div', { class: 'sender', dir: 'auto', text: name }));
   if (group && !out && last) row.append(h('div', { class: 'sender-avatar', 'aria-hidden': 'true' }, avatar(name, false, 'xs')));
   const parts = textParts(m.body);

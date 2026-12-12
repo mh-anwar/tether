@@ -434,7 +434,7 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         }
         "find_contact" => {
             let q = text(a, "query")?;
-            Ok(json!({"contacts": find_contacts(&svc.contacts(&dev)?, q)}))
+            Ok(json!({"contacts": find_contacts(&name_numbers(svc.contacts(&dev)?), q)}))
         }
         "send_text" => {
             let body = text(a, "message")?;
@@ -697,6 +697,13 @@ fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
 
+/// Agents get names and numbers only; contact pictures stay with the window.
+fn name_numbers(all: Vec<(String, String, Option<String>)>) -> Vec<(String, String)> {
+    all.into_iter()
+        .map(|(name, number, _)| (name, number))
+        .collect()
+}
+
 fn find_contacts(all: &[(String, String)], q: &str) -> Vec<Value> {
     let ql = q.trim().to_lowercase();
     let qd = digits(q);
@@ -721,7 +728,7 @@ fn recipients(svc: &Service, dev: &str, a: &Value) -> Result<Vec<(String, Option
     if given.is_empty() || given.len() > MAX_RECIPIENTS {
         bail!("Give between 1 and {MAX_RECIPIENTS} recipients.");
     }
-    let contacts = svc.contacts(dev)?;
+    let contacts = name_numbers(svc.contacts(dev)?);
     given
         .iter()
         .map(|g| {

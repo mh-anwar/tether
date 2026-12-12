@@ -73,7 +73,7 @@ rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
 Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then
-  "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" 2300 > "$W/sftp.out" & pids+=($!)
+  "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-2300}" > "$W/sftp.out" & pids+=($!)
   sleep 1; export FAKE_SFTP=$(head -1 "$W/sftp.out")
 fi
 if [ "${TETHER_SKIP_PHONE:-0}" != 1 ]; then

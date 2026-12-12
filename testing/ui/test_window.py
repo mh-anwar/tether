@@ -232,7 +232,7 @@ try:
         output.mkdir(parents=True, exist_ok=True)
         d.execute_script("contactsQuery = ''; state.selected = 1; document.querySelectorAll('.toast').forEach((t) => t.remove())")
         d.set_window_size(1280, 800)
-        views = [("messages", "messages"), ("files", "files-page"), ("contacts", "contacts-page"), ("keyboard", "keyboard"),
+        views = [("messages", "messages"), ("calls", "calls-page"), ("files", "files-page"), ("contacts", "contacts-page"), ("keyboard", "keyboard"),
                  ("devices", "device-card"), ("photos", "photos-page"), ("settings", "settings-page")]
         for theme in ["light", "dark"]:
             d.execute_script("document.documentElement.dataset.theme = arguments[0]", theme)
@@ -307,6 +307,45 @@ try:
         wait.until(click_key)
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "[data-key=apps-open-windows]"))
     check("an app opens once in its own window and closes from the Apps page", app_window_open_and_close)
+
+    def store_screenshots():
+        # The pictures in the store listing (docs/screenshots/store/, the metainfo): light theme, 1280x800,
+        # the stand-in phone only. Only when $STORE_SHOTS names the folder to write them to.
+        out = os.environ.get("STORE_SHOTS")
+        if not out:
+            return
+        out = Path(out)
+        before = d.execute_script("return state.view")
+        d.set_window_size(1280, 800)
+        d.execute_script("document.documentElement.dataset.theme = 'light'; document.querySelectorAll('.toast').forEach((t) => t.remove())")
+        try:
+            d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed();"
+                             "const m = heads().find((m) => threadTitle(m.addresses) === 'Maya Chen') || heads()[0]; selectThread(m.thread_id);"
+                             "document.activeElement.blur()")
+            time.sleep(2)  # pictures in the conversation arrive from the phone
+            d.save_screenshot(str(out / "messages.png"))
+            d.execute_script("showView('apps'); document.activeElement.blur()")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".app-tile")))
+            time.sleep(1)
+            d.save_screenshot(str(out / "apps.png"))
+            d.execute_script("showView('devices')")
+            text_shown("Phone features")
+            d.save_screenshot(str(out / "devices.png"))
+            # A week of calls with the stand-in phone's contacts; real ones come from the phone and Bluetooth.
+            d.execute_script("""
+              const c = state.contacts, day = 864e5, now = Date.now();
+              const at = (daysAgo, h, m) => { const t = new Date(now - daysAgo * day); t.setHours(h, m, 0, 0); return Math.min(t.getTime(), now - 60e3); };
+              const rec = (i, kind, a, duration) => ({ kind, number: c[i % c.length].number, name: c[i % c.length].name, at: a, duration });
+              onCallLog([rec(0, 'missed', at(0, 17, 2), 0), rec(1, 'outgoing', at(0, 12, 15), 754), rec(2, 'incoming', at(0, 9, 41), 92),
+                { kind: 'missed', number: '18005550199', name: null, at: at(1, 19, 5), duration: 0 }, rec(3, 'outgoing', at(2, 14, 30), 1820),
+                rec(4, 'incoming', at(3, 10, 2), 301), rec(5, 'declined', at(4, 16, 44), 0), rec(1, 'incoming', at(6, 19, 20), 2410)]);
+              showView('calls'); callPage.seen = now; setDial(''); document.activeElement.blur();""")
+            d.save_screenshot(str(out / "calls.png"))
+        finally:
+            # Back where the next check expects to be (the Apps page polls the stand-in adb).
+            d.execute_script("delete document.documentElement.dataset.theme; state.callLog = []; showView(arguments[0])", before)
+            d.set_window_size(1200, 780)
+    check("store screenshots", store_screenshots)
 
     def old_android_note():
         fake = Path(os.environ["FAKE_APPS_DIR"])
@@ -690,6 +729,38 @@ try:
         assert d.find_element(By.CSS_SELECTOR, ".composer textarea").get_attribute("value") == "Not finished yet"
         d.execute_script("const t = document.querySelector('.composer textarea'); t.value = '';")
     check("a half-typed text survives the phone reconnecting", draft_survives_reconnect)
+
+    def calls_page():
+        # The phone reports a call that rang out: the Calls page lists it as missed, with a count
+        # beside Calls until the page is opened.
+        d.execute_script("showView('messages')")
+        number = "+15550134"
+        phone_sends("15-ring", {"type": "kdeconnect.telephony", "body": {"event": "ringing", "phoneNumber": number}})
+        phone_sends("16-ring-end", {"type": "kdeconnect.telephony", "body": {"event": "ringing", "phoneNumber": number, "isCancel": True}})
+        phone_sends("17-missed", {"type": "kdeconnect.telephony", "body": {"event": "missedCall", "phoneNumber": number}})
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, "nav button[aria-label^='Calls,'][aria-label$='missed']"))
+        click("Calls")
+        row = (By.XPATH, f"//li[contains(@class,'call-row')][.//b[normalize-space(.)='{number}']][.//*[normalize-space(.)='Missed']]")
+        wait.until(EC.visibility_of_element_located(row))
+        assert len(d.find_elements(*row)) == 1, "one call, listed once"
+        assert not d.find_elements(By.CSS_SELECTOR, "nav button[aria-label^='Calls,']"), "the count stays after opening Calls"
+        # The dialer finds contacts by name and dials through the computer's Bluetooth; with no
+        # Bluetooth calling here, it explains what to set up instead.
+        name = d.execute_script("return state.contacts[0].name")
+        field = d.find_element(By.ID, "dial-input")
+        assert d.switch_to.active_element == field, "the dialer takes focus"
+        field.send_keys(name)
+        wait.until(EC.element_to_be_clickable((By.XPATH, f"//ul[contains(@class,'dial-matches')]//button[.//b[normalize-space(.)='{name}']]"))).click()
+        text_shown("isn't set up yet")
+        d.find_element(By.ID, "dial-call").click()
+        text_shown("Calls through this computer")
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".call-dialog"))
+        # Call back and Text sit on each row of the history, shown on hover and keyboard focus.
+        ActionChains(d).move_to_element(d.find_element(*row)).perform()
+        wait.until(EC.element_to_be_clickable((By.XPATH, f"//button[@aria-label='Text {number}']"))).click()
+        wait.until(lambda _: d.execute_script("return state.selected === 'new' && state.newTo[0] === '15550134'"))
+    check("Calls page: a missed call, the count, dialing a contact", calls_page)
 
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.

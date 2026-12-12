@@ -9,7 +9,7 @@
 //! bus says whether the phone is paired at all, so the window can explain what is missing.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -18,7 +18,10 @@ use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tether_core::{PairState, Service};
+use tether_core::{
+    plugins::telephony::{CallKind, CallRecord, Via},
+    PairState, Service,
+};
 use tokio::sync::Notify;
 use tracing::{debug, info};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant};
@@ -258,6 +261,52 @@ impl Tracker {
     }
 }
 
+/// Notes when each call started, so a finished one can go into the phone's call history.
+#[derive(Default)]
+struct History {
+    live: HashMap<String, (Call, i64)>,
+}
+
+impl History {
+    /// The calls that ended since the last status, as history records.
+    fn ended(&mut self, calls: &[Call], declined: &HashSet<String>, now: i64) -> Vec<CallRecord> {
+        for c in calls {
+            self.live
+                .entry(c.id.clone())
+                .and_modify(|e| e.0 = c.clone())
+                .or_insert_with(|| (c.clone(), now));
+        }
+        let gone: Vec<String> = self
+            .live
+            .keys()
+            .filter(|id| !calls.iter().any(|c| &c.id == *id))
+            .cloned()
+            .collect();
+        gone.into_iter()
+            .filter_map(|id| self.live.remove(&id))
+            .map(|(c, at)| {
+                let kind = match (c.since, c.incoming) {
+                    (Some(_), true) => CallKind::Incoming,
+                    (_, false) => CallKind::Outgoing,
+                    (None, true) if declined.contains(&c.id) => CallKind::Declined,
+                    (None, true) => CallKind::Missed,
+                };
+                CallRecord {
+                    kind,
+                    number: Some(c.number).filter(|n| !n.is_empty()),
+                    name: c.name,
+                    at,
+                    duration: c
+                        .since
+                        .map(|s| u64::try_from((now - s) / 1000).unwrap_or(0))
+                        .unwrap_or(0),
+                    via: Via::Computer,
+                }
+            })
+            .collect()
+    }
+}
+
 /// Keeps the dial string to what HFP's ATD accepts, so a pasted "(555) 123-4567" works and nothing
 /// else rides along into the AT command.
 pub fn clean_number(input: &str) -> Result<String> {
@@ -331,6 +380,8 @@ pub struct Watcher {
     /// mid-call still gives it back afterwards. In the state folder, not the runtime one: WirePlumber
     /// keeps the mute across reboots, so the marker has to as well.
     mute_marker: Option<std::path::PathBuf>,
+    /// Ringing calls turned down from here, so the history says "Declined" rather than "Missed".
+    declined: Mutex<HashSet<String>>,
 }
 
 static WATCHER: OnceLock<Arc<Watcher>> = OnceLock::new();
@@ -346,7 +397,7 @@ async fn connect(builder: zbus::conn::Builder<'static>) -> Option<Connection> {
 pub async fn run(svc: Service) {
     let session = connect(zbus::conn::Builder::session()).await;
     let system = connect(zbus::conn::Builder::system()).await;
-    let (a, b) = (svc.clone(), svc);
+    let (a, b, history_svc) = (svc.clone(), svc.clone(), svc);
     let lookup: Lookup = Box::new(move |number| {
         a.devices()
             .iter()
@@ -370,9 +421,21 @@ pub async fn run(svc: Service) {
     ));
     let _ = WATCHER.set(w.clone());
     let mut changes = w.subscribe();
+    let hw = w.clone();
     tokio::spawn(async move {
+        let mut history = History::default();
         while changes.changed().await.is_ok() {
-            let mut v = serde_json::to_value(&*changes.borrow_and_update()).unwrap_or(Value::Null);
+            let status = changes.borrow_and_update().clone();
+            let declined = hw.declined.lock().map(|d| d.clone()).unwrap_or_default();
+            for rec in history.ended(&status.calls, &declined, now_ms()) {
+                history_svc.record_call(rec);
+            }
+            if status.calls.is_empty() {
+                if let Ok(mut d) = hw.declined.lock() {
+                    d.clear();
+                }
+            }
+            let mut v = serde_json::to_value(&status).unwrap_or(Value::Null);
             v["event"] = json!("calls");
             crate::api::ui_event(v);
         }
@@ -478,6 +541,7 @@ impl Watcher {
             changed: tokio::sync::watch::channel(Status::default()).0,
             round: tokio::sync::Mutex::new(()),
             mute_marker,
+            declined: Mutex::default(),
         }
     }
 
@@ -685,7 +749,20 @@ impl Watcher {
             return Ok(());
         }
         let call = self.find(id, |_| true)?;
-        self.call_method(&call.id, CALL, "Hangup").await
+        // Noted before asking: the call can be gone from the next status before Hangup replies.
+        let declining = popup::ringing(&call);
+        if declining {
+            if let Ok(mut d) = self.declined.lock() {
+                d.insert(call.id.clone());
+            }
+        }
+        let done = self.call_method(&call.id, CALL, "Hangup").await;
+        if done.is_err() && declining {
+            if let Ok(mut d) = self.declined.lock() {
+                d.remove(&call.id);
+            }
+        }
+        done
     }
 
     pub async fn dial(&self, number: &str) -> Result<()> {

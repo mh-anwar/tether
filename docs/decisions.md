@@ -81,6 +81,12 @@
   installer opened, never a silent `sudo`.
 - **Several adb devices and none at the phone's address: refuse**, never guess, so apps can't open on an
   emulator or another phone while the window names yours.
+- **Look (2026-12)**: calm layered surfaces (cards on a soft canvas) with the logo's blue as the only
+  accent; no web fonts, blur or gradients (they cost frames and downloads); soft initials avatars over loud
+  solid colours; a sidebar rather than Phone Link's top tabs because Tether has eight pages, not two.
+- **Call window opens by itself only when Tether isn't in front**, and not for ringing calls (they already
+  pop up with Answer and Decline); otherwise the card's pop-out button opens it. Two call UIs on one
+  screen read as a glitch.
 - **Positioning**: Tether's reason to exist is what other KDE Connect desktops can't do (phone apps, calls),
   not a nicer copy of what they do. See positioning.md.
 
