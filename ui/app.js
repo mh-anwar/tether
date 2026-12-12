@@ -1133,7 +1133,7 @@ function commandsEditor(commands, flatpak) {
 }
 
 const SETTINGS_TABS = [['general', 'General'], ['notifications', 'Notifications'], ['calls', 'Calls'],
-  ['access', 'Phone access'], ['files', 'Sharing'], ['connection', 'Connection']];
+  ['access', 'Phone access'], ['files', 'Sharing'], ['connection', 'Connection'], ['agents', 'Agents']];
 function settingsTabs() {
   const pick = (id, focus) => {
     settings.tab = id; savePref('tether.settingsTab', id); renderSettings();
@@ -1226,6 +1226,7 @@ function settingsPanel(s, d, flatpak) {
         s.screen_paired ? h('div', { class: 'setting' }, h('b', { text: 'Tether Screen is paired' }),
           h('small', { text: 'Forget it to stop this computer from connecting. Remove the computer in Tether Screen on the phone as well.' }),
           h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget Tether Screen'))) : null)];
+    case 'agents': return agentsPanel(s);
     case 'files': return [
       group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
       group('Files', '', settingText('downloads_dir', 'Save files from the phone in', flatpak ? 'The whole path of a folder inside Downloads.' : 'The whole path of a folder.'))];
@@ -2323,6 +2324,7 @@ function onEvent(ev) {
   // "Send a text" on a missed-call pop-up: a new message to that number.
   if (ev.event === 'compose') { if (ev.number) openNew({ number: ev.number, name: ev.name || '' }); return; }
   if (ev.event === 'settings') { loadSettings(); return; }
+  if (ev.event === 'agent_activity') { loadAgents(); return; }
   if (ev.event === 'computer_ring') { state.computerRinging = ev.ringing; renderRail(); return; }
   if (ev.event === 'calls') { onCalls(ev); return; }
   if (ev.event === 'device') {

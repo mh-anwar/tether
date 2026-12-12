@@ -1,0 +1,75 @@
+// Settings > Agents: what AI agents (Claude Code, Codex, other MCP apps) may do with the phone
+// through `tether mcp`, how to connect one, and what they asked for lately. The service enforces
+// the switches (crates/tether/src/agents.rs); this page only shows and sets them.
+const agents = { status: null, error: '', loading: false };
+
+async function loadAgents() {
+  agents.loading = true;
+  try { agents.status = await api('agents_status'); agents.error = ''; } catch (e) { agents.error = e.message || String(e); }
+  agents.loading = false;
+  if (state.view === 'settings' && settings.tab === 'agents') renderSettings();
+}
+
+// A switch that waits on another one: shown but not usable until that one is on.
+function dependentSwitch(key, label, hint, off) {
+  const row = settingSwitch(key, label, hint);
+  if (off) { row.querySelector('input').disabled = true; row.classList.add('disabled'); }
+  return row;
+}
+
+function agentsPanel(s) {
+  if (!agents.status && !agents.loading && !agents.error) loadAgents();
+  const on = !!s.agents_enabled;
+  return [
+    group('', 'AI agents on this computer, like Claude Code or Codex, can use your phone through Tether. You choose what they may do.',
+      settingSwitch('agents_enabled', 'Let agents use my phone',
+        on ? 'They can see its battery and signal, ring it, control what it plays and open its apps.' : "Off: agents can't reach your phone.")),
+    group('What agents can do', on ? '' : 'Turn on "Let agents use my phone" first.',
+      dependentSwitch('agents_read', 'Read messages and notifications', 'Texts, notifications and contacts.', !on),
+      dependentSwitch('agents_send', 'Send texts', 'From your phone, to any number.', !on),
+      dependentSwitch('agents_confirm_send', 'Ask me before an agent sends a text',
+        'A pop-up on this computer shows the text with Allow and Deny. No answer within a minute counts as Deny.', !on || !s.agents_send),
+      dependentSwitch('agents_files', 'Files and clipboard', "Send files and links to your phone, read and set its clipboard.", !on)),
+    agentSetup(),
+    agentActivity()];
+}
+
+function agentsRetry() {
+  return h('div', { class: 'setting' }, h('b', { text: "Couldn't load this part" }), h('small', { text: agents.error }),
+    h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'agents-retry', onclick: () => { agents.error = ''; loadAgents(); renderSettings(); } }, icon('refresh', 'sm'), 'Try again')));
+}
+
+const agentsLoading = () => h('div', { class: 'setting row-setting' }, h('small', { text: 'Loading' }), h('div', { class: 'spinner', 'aria-hidden': 'true' }));
+
+function agentSetup() {
+  const st = agents.status;
+  const row = (key, name, hint, text) => h('div', { class: 'setting agent-setup' },
+    h('span', {}, h('b', { text: name }), h('small', { text: hint })),
+    h('pre', { class: 'agent-cmd', 'data-key': `agent-cmd-${key}`, text }),
+    h('button', { class: 'btn', 'data-key': `agent-copy-${key}`, 'aria-label': `Copy the ${name} setup`, onclick: () => copy(text, 'Copied') }, icon('copy', 'sm'), 'Copy'));
+  const rows = st ? [
+    row('claude', 'Claude Code', 'Run this once in a terminal.', st.setup.claude),
+    row('codex', 'Codex', 'Run this once in a terminal.', st.setup.codex),
+    row('json', 'Other apps', "Claude Desktop, Cursor and other apps that use MCP: add this to the app's MCP settings.", st.setup.json)]
+    : [agents.error ? agentsRetry() : agentsLoading()];
+  return group('Connect an agent', st?.setup.flatpak ? 'These start Tether through Flatpak, the way it is installed here.' : '', ...rows);
+}
+
+const OUTCOMES = { allowed: 'Allowed', denied: 'Denied', failed: "Didn't work" };
+
+function agentActivity() {
+  const st = agents.status;
+  const list = st?.activity || [];
+  const when = (ms) => {
+    const d = new Date(ms);
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return sameDay(d, new Date()) ? time : `${shortTime(ms)} ${time}`;
+  };
+  const body = !st ? (agents.error ? agentsRetry() : agentsLoading())
+    : list.length ? h('ul', { class: 'agent-activity', 'aria-label': 'Recent agent activity' }, list.map((e) =>
+      h('li', {}, h('span', { class: 'when', text: when(e.at) }),
+        h('span', { class: 'what' }, h('b', { text: e.title }), h('small', { text: e.note ? `${e.client}. ${e.note}` : e.client })),
+        h('span', { class: `outcome ${e.outcome}` }, icon(e.outcome === 'allowed' ? 'check' : 'alert', 'sm'), OUTCOMES[e.outcome] || e.outcome))))
+      : h('p', { class: 'sub', text: 'Nothing yet. When an agent uses Tether, it shows here.' });
+  return group('Recent activity', "What agents asked for, newest first. What they read or sent isn't kept.", body);
+}

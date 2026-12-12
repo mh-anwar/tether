@@ -34,6 +34,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     tokio::spawn(crate::received::run(service.clone()));
     tokio::spawn(crate::computer::run(service.clone()));
     tokio::spawn(crate::calls::run(service.clone()));
+    tokio::spawn(crate::agents::watch(service.clone()));
     if cfg.clipboard_sync {
         crate::clipsync::start(service.clone());
     }

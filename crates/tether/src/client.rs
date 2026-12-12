@@ -11,7 +11,7 @@ use tokio::{
 
 use crate::Cmd;
 
-struct Client {
+pub(crate) struct Client {
     lines: Lines<BufReader<OwnedReadHalf>>,
     wr: tokio::net::unix::OwnedWriteHalf,
     next: u64,
@@ -32,7 +32,7 @@ enum Want {
 }
 
 impl Client {
-    async fn connect() -> Result<Self> {
+    pub(crate) async fn connect() -> Result<Self> {
         let path = crate::socket_path();
         // The cause (no such file, connection refused) adds nothing a person can act on.
         let stream = UnixStream::connect(&path)
@@ -57,7 +57,7 @@ impl Client {
             })?
     }
 
-    async fn call_slow(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) async fn call_slow(&mut self, method: &str, params: Value) -> Result<Value> {
         let id = self.next;
         self.next += 1;
         let mut line = serde_json::to_vec(&json!({"id": id, "method": method, "params": params}))?;
@@ -117,7 +117,7 @@ impl Client {
 }
 
 /// A phone by exact id, exact name, or the start of either; refuses a guess between several.
-fn pick<'a>(list: &'a [Value], wanted: &str) -> Result<&'a Value> {
+pub(crate) fn pick<'a>(list: &'a [Value], wanted: &str) -> Result<&'a Value> {
     let lw = wanted.to_lowercase();
     let tiers: [&dyn Fn(&Value) -> bool; 3] = [
         &|d| str_of(d, "id") == wanted,
@@ -155,7 +155,9 @@ fn print_json(v: &Value) -> Result<()> {
 pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
     let mut c = Client::connect().await?;
     match cmd {
-        Cmd::Daemon | Cmd::Autostart { .. } | Cmd::Log => unreachable!("handled in main"),
+        Cmd::Daemon | Cmd::Autostart { .. } | Cmd::Log | Cmd::Mcp => {
+            unreachable!("handled in main")
+        }
         Cmd::Update => {
             let st = c.call("update_check", json!({})).await?;
             if let Some(e) = st.get("error").and_then(Value::as_str) {

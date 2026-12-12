@@ -1,0 +1,81 @@
+# Agents
+
+AI agents on this computer (Claude Code, Codex, Claude Desktop, Cursor, anything that speaks the Model
+Context Protocol) can use the phone through `tether mcp`. Off until turned on in Settings > Agents.
+Why it's built this way: [decisions.md](decisions.md), "Agents".
+
+## What agents can do
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `phone_status` | Paired phones: name, connected, battery, signal, what is playing | Main switch |
+| `ring_phone` | Rings the phone to find it | Main switch |
+| `media_control` | Play, pause, next, previous on the phone | Main switch |
+| `list_phone_apps`, `open_phone_app` | Phone apps in windows (needs the Apps page set up) | Main switch |
+| `recent_notifications` | Notifications showing on the phone | Read messages and notifications |
+| `list_conversations`, `read_conversation` | Text conversations and their newest 30 messages | Read messages and notifications |
+| `find_contact` | Contacts by part of a name or number | Read messages and notifications |
+| `send_text` | Sends a text to numbers or exact contact names | Send texts (+ the pop-up, see below) |
+| `get_phone_clipboard` | What the phone last shared from its clipboard | Files and clipboard |
+| `set_phone_clipboard` | Puts text on the phone's clipboard | Files and clipboard |
+| `send_file_to_phone`, `send_link_to_phone` | A file to the phone's Downloads, a link to its browser | Files and clipboard |
+
+Texts and notifications that look like sign-in codes come back hidden ("A sign-in code. Tether doesn't
+show these to agents."); a later two-factor code tool will get its own switch. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
+paired phone, or the only connected one, is used. The tool annotations say which only read
+(`readOnlyHint`), which replace something (`destructiveHint`: the clipboard) and which reach other people
+(`openWorldHint`: texts).
+
+## Permissions
+
+- **Let agents use my phone** (off): without it every tool is refused with a sentence that says so.
+- **Read messages and notifications**, **Send texts**, **Files and clipboard** (off): each opens its row
+  of the table above.
+- **Ask me before an agent sends a text** (on): a desktop pop-up shows the agent, the recipient and the
+  text, with Allow and Deny. Deny, closing it, a minute without an answer, or a desktop without pop-ups
+  all mean the text isn't sent, and the agent is told why.
+
+The service checks all of this on every call (`crates/tether/src/agents.rs`); `tether mcp` holds no rules.
+A refused call tells the agent which switch to ask the user about, so agents don't retry blindly.
+
+Settings > Agents also lists the last 30 calls: when, which agent, which tool, and Allowed, Denied or
+Didn't work. What was read or sent is never kept there or logged.
+
+## Setup
+
+Settings > Agents shows these lines with the right path for the install (copy buttons included):
+
+```sh
+claude mcp add tether -- /usr/bin/tether mcp          # Claude Code
+codex mcp add tether -- /usr/bin/tether mcp           # Codex
+```
+
+Other apps take JSON in their MCP settings (Claude Desktop: `claude_desktop_config.json`; Cursor:
+`~/.cursor/mcp.json`):
+
+```json
+{ "mcpServers": { "tether": { "command": "/usr/bin/tether", "args": ["mcp"] } } }
+```
+
+Flatpak: the command is `flatpak run --command=tether io.github.mh_anwar.Tether mcp`. AppImage: the
+AppImage file followed by `--tether mcp`. Tether itself has to be running (the window, or start at login);
+if it isn't, tools answer at once that it isn't.
+
+## Protocol notes
+
+- stdio, one JSON-RPC 2.0 message per line; nothing else is written to stdout.
+- `initialize` answers 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 (the newest for anything else).
+  2026-07-28 requests need no handshake: `server/discover`, and `_meta` with
+  `io.modelcontextprotocol/protocolVersion` on each request (other versions get -32022). Every result
+  carries `resultType: "complete"`; list results carry `ttlMs` and `cacheScope`.
+- Tool failures are results with `isError: true` and one readable sentence; unknown tools and bad
+  argument shapes are JSON-RPC errors (-32602).
+- The agent's name for the pop-up and the activity list comes from `clientInfo` (`title`, else `name`;
+  `claude-code` shows as Claude Code).
+
+## Testing
+
+`crates/tether/tests/mcp_e2e.rs` runs `tether mcp` against a real daemon and the simulated phone (the
+handshake, the list, reading, a text refused by the switch, then by the pop-up that can't show, then
+sent). `testing/ui/test_agents.py` checks the tab in the real window: `testing/ui/wd.sh
+testing/ui/test_agents.py`.

@@ -1,5 +1,6 @@
 //! `tether daemon` runs the background service; the other subcommands talk to it.
 
+mod agents;
 mod api;
 mod apps;
 mod autostart;
@@ -12,6 +13,7 @@ mod daemon;
 mod desktopmedia;
 mod exec;
 mod flatpak;
+mod mcp;
 mod mdns_probe;
 mod mms;
 mod mprisd;
@@ -137,6 +139,9 @@ enum Cmd {
     Update,
     /// Print where the service's log is, to attach to a bug report.
     Log,
+    /// Let AI agents use the phone: a Model Context Protocol server on standard input and output,
+    /// for Claude Code, Codex and other MCP apps. Allow it in the window's Settings > Agents.
+    Mcp,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -180,6 +185,9 @@ async fn run(cli: Cli) -> Result<()> {
         daemon::init_logging();
         let (cfg, problems) = config::Config::load_reporting()?;
         return daemon::run(cfg, problems).await;
+    }
+    if let Cmd::Mcp = cli.cmd {
+        return mcp::run().await;
     }
     if let Cmd::Log = cli.cmd {
         let path = daemon::log_path().context("No folder for the log on this system.")?;

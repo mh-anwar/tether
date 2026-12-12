@@ -84,6 +84,40 @@
 - **Positioning**: Tether's reason to exist is what other KDE Connect desktops can't do (phone apps, calls),
   not a nicer copy of what they do. See positioning.md.
 
+## Agents (`tether mcp`, 2026-12)
+- **MCP over stdio, written with serde_json, not the official Rust SDK (rmcp).** The server is one
+  request loop and four methods (~250 lines); rmcp would add a macro framework, schemars and its own
+  transport layer to a daemon we keep small, and would pin us to its protocol versions. Both eras are
+  served: `initialize` (2025-11-25 and older) and the handshake-free 2026-07-28 requests (`_meta`
+  version, `server/discover`). Revisit if MCP grows features we want (elicitation, tasks).
+- **The service decides, `tether mcp` only translates.** Each tool call is one `agent_call` on the
+  local socket; permissions, the Allow/Deny pop-up and the activity list live in `agents.rs` inside
+  the service, so a changed or buggy MCP process can't skip them. A socket connection that has made an
+  agent call may make nothing else (no `settings_set` from an agent). Honest limit: any program running
+  as the user can open the same socket or run `tether sms`; the switches control what Tether's agent
+  tools do, they are not a sandbox against an agent that already has a shell.
+- **Off by default, four switches.** The main switch alone allows the low-risk tools (phone status, ring,
+  media, list and open phone apps). "Read messages and notifications" (texts, notifications, contacts),
+  "Send texts" and "Files and clipboard" are separate because they leak or act very differently.
+  Contacts sit with reading: a contact list is as personal as the messages.
+- **"Ask me before an agent sends a text", on by default.** A desktop pop-up (the notify code path,
+  notify-rust) shows who wants to send what to whom, with Allow and Deny. Deny, closing it, no answer
+  in 60 s, or no notification server at all means not sent; the agent is told which. The pop-up shows
+  the text so the person can judge it; that is the screen, not a log.
+- **Recipients by number or exact contact name only.** A name with several numbers, or no exact match,
+  is refused with the choices, never guessed: a wrong recipient can't be unsent.
+- **Activity list: when, which agent, which tool, allowed/denied/didn't work.** Last 30 in
+  `data/tether/agent-activity.json` (0600), shown live in Settings > Agents. Never message text or
+  clipboard contents; the log line at info has the same fields. The phone's clipboard for
+  `get_phone_clipboard` is kept in memory only.
+- **The phone's clipboard is what it last shared.** KDE Connect has no "read the phone's clipboard"
+  request, and Android 10+ only sends it on the person's tap, so the tool says that when it has nothing.
+- **Sign-in codes are hidden from the reading tools, room left for a two-factor code tool.** A text or
+  notification that looks like a sign-in code (`notify::has_code`, the same test quiet mode uses) comes
+  back as "(A sign-in code. Tether doesn't show these to agents.)". Otherwise "Read messages" would hand
+  out every code and a later code switch would mean nothing. That later tool gets its own switch
+  (`agents_codes`, off by default) and its own pop-up; `Perm` in agents.rs marks the place.
+
 ## Calls: what PipeWire's telephony service does (read from PipeWire master, `spa/plugins/bluez5/backend-native.c`, 2026-11)
 Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the unit-test fake) depend on it.
 - Methods reply when the phone says OK and state changes follow as signals; errors are

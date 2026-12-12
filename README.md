@@ -31,6 +31,8 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 - Tray icon with the number of unread conversations.
 - Tray menu to ring your phone, send files, pause notification pop-ups or quit; the unread count also shows on the dock icon.
 - A checklist on the Devices page of what to turn on in the KDE Connect app.
+- AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
+  as far as you allow in Settings > Agents. See [docs/agents.md](docs/agents.md).
 
 ## Install
 
@@ -83,6 +85,7 @@ tether call 5551234567                # call a number through the phone
 tether -d galaxy ping                 # choose a phone by name or id when several are paired
 tether status --json                  # JSON for scripts (also devices, threads, thread)
 tether log                            # where the service's log is, for bug reports
+tether mcp                            # for AI agents (MCP); see docs/agents.md
 ```
 
 Run `tether --help` for the full list. Commands exit with status 1 and a one-line reason when

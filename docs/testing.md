@@ -333,3 +333,17 @@ testing/kdeconnect-peer/interop.py --build     # later runs without --build; --q
 ```
 It exits 1 if any scenario fails; `findings.json` in the log folder lists log lines that point at protocol
 mismatches even when every scenario passed.
+
+## Agents (`tether mcp`)
+
+```sh
+box heavy -- cargo test -p tether --test mcp_e2e -- --nocapture
+testing/ui/wd.sh testing/ui/test_agents.py      # the Settings > Agents tab, screenshots in shots/
+```
+
+`mcp_e2e` starts a daemon with the simulated phone and no session bus (so the Allow/Deny pop-up can't
+show and asking counts as Deny), drives `tether mcp` over stdin/stdout, and checks the handshake, the tool
+list and annotations, reading, a text refused by "Send texts", then by the pop-up, then sent with asking
+off, that neither the activity file nor the log holds the text, and that an agent's socket connection
+can't call `settings_set`. A second case runs `tether mcp` with no service. The real pop-up (Allow on a
+notification server) is not automated; check it on a desktop.
