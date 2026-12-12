@@ -107,18 +107,26 @@ pub async fn run(service: Service) {
         _=tick.tick()=> {
         // Nobody to tell: no helper programs, no D-Bus calls, no config reads. A phone that
         // connects gets the state from the Device event above.
-        if !any_phone_listening(&service.devices()) {
-            if let Some((w, _)) = watcher.take() { w.abort(); VOLUME_WATCHED.store(false, Ordering::Relaxed); }
-            previous.clear();
-            continue;
+        let cfg = if any_phone_listening(&service.devices()) { crate::config::Config::load().ok() } else { None };
+        // Volume is followed only while a phone may change it: no pactl at all otherwise.
+        if !cfg.as_ref().is_some_and(|c| c.allow_volume) {
+            if let Some((w, _)) = watcher.take() { w.abort(); }
+            VOLUME_WATCHED.store(false, Ordering::Relaxed);
+            sinks_seen.clear();
         }
-        if watcher.as_ref().is_none_or(|(w, at)| w.is_finished() && at.elapsed() > Duration::from_secs(60)) {
-            watcher = Some((tokio::spawn(watch_volume()), std::time::Instant::now()));
+        let Some(cfg) = cfg else { previous.clear(); continue; };
+        if cfg.allow_volume {
+            if watcher.as_ref().is_none_or(|(w, at)| w.is_finished() && at.elapsed() > Duration::from_secs(60)) {
+                // Read once now: changes while nobody watched weren't reported.
+                VOLUME_WATCHED.store(false, Ordering::Relaxed);
+                VOLUME_CHANGED.store(true, Ordering::Relaxed);
+                watcher = Some((tokio::spawn(watch_volume()), std::time::Instant::now()));
+            }
+            if !VOLUME_WATCHED.load(Ordering::Relaxed) || VOLUME_CHANGED.swap(false, Ordering::Relaxed) {
+                sinks_seen = sinks().await;
+            }
         }
-        if !VOLUME_WATCHED.load(Ordering::Relaxed) || VOLUME_CHANGED.swap(false, Ordering::Relaxed) {
-            sinks_seen = sinks().await;
-        }
-        let mut packets=state_packets_with(&sinks_seen).await;
+        let mut packets=state_packets_for(&cfg, &sinks_seen).await;
         for packet in &mut packets { packet.id = 0; }
         let signature=serde_json::to_string(&packets).unwrap_or_default();
         if signature!=previous { previous=signature; broadcast(&service,packets,None); }
@@ -143,12 +151,20 @@ fn broadcast(service: &Service, packets: Vec<Packet>, only: Option<&str>) {
     }
 }
 async fn state_packets() -> Vec<Packet> {
-    state_packets_with(&sinks().await).await
-}
-async fn state_packets_with(sinks: &[systemvolume::Sink]) -> Vec<Packet> {
     let Ok(cfg) = crate::config::Config::load() else {
         return vec![];
     };
+    let sinks = if cfg.allow_volume {
+        sinks().await
+    } else {
+        vec![]
+    };
+    state_packets_for(&cfg, &sinks).await
+}
+async fn state_packets_for(
+    cfg: &crate::config::Config,
+    sinks: &[systemvolume::Sink],
+) -> Vec<Packet> {
     let mut packets = vec![];
     if cfg.allow_commands {
         packets.push(runcommand::list(&cfg.commands));

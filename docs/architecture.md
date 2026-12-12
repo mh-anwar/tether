@@ -287,8 +287,8 @@ uses the same API. Native GTK file selection adds rfd with only its gtk3 backend
 parsers/builders. Paired requests become `Update::Computer` and `computer.rs` performs desktop effects;
 `remoteinput.rs` uses XTest on X11, dotool/ydotool on Wayland (wtype for keyboard-only use).
 `computer.rs` reads lock, volume, command configuration and local battery every three seconds while a
-paired phone is connected (nothing at all otherwise; volume only after `pactl subscribe` reports a change,
-or each round where that can't run), pushing
+paired phone is connected (nothing at all otherwise; volume only while "Change the volume" is on, and
+then only after `pactl subscribe` reports a change, or each round where that can't run), pushing
 changed state and sending a full snapshot on connect. Settings permissions are checked for every incoming
 request; disabled requests are ignored and logged, including already-connected phones. Commands are
 stored as `commands: [{id,name,command}]`; `commands_get` / `commands_set` and settings_get/settings_set
