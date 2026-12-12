@@ -1,20 +1,38 @@
-"""Run via dbus-run-session -- uv run --with dbus-next --with python-xlib python testing/media/e2e.py."""
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["dbus-next", "python-xlib"]
+# ///
+"""Desktop media, notifications and sharing end to end against the fake phone.
+Run: uv run testing/media/e2e.py   (or python3 testing/media/e2e.py, which re-runs itself through uv)
+Needs tether, tether-app and the fake_phone example built (CARGO_TARGET_DIR, default ./target), Xvfb,
+dbus-daemon and gdbus. Starts its own session bus. Env: MEDIA_DISPLAY (default :72)."""
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+try:
+    import dbus_next  # noqa: F401  (used by standin.py, which runs with this interpreter)
+except ImportError:
+    # Plain python3 lacks the packages above; uv reads them from this file's header.
+    if shutil.which('uv'):
+        os.execvp('uv', ['uv', 'run', '-q', '--script', __file__, *sys.argv[1:]])
+    sys.exit('Missing dbus-next: run with `uv run testing/media/e2e.py` or pip install dbus-next python-xlib')
+
 ROOT = Path(__file__).resolve().parents[2]
-BIN = Path(os.environ['CARGO_TARGET_DIR']) / 'debug'
+BIN = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug'
+DISPLAY = os.environ.get('MEDIA_DISPLAY', ':72')
 
 async def main():
     work = Path(tempfile.mkdtemp(prefix='tm-media-'))
     procs = []
     env = os.environ.copy()
-    env.update(TETHER_BIND='127.0.0.1', TOKIO_WORKER_THREADS='2', RUST_LOG='info', DISPLAY=':72', MEDIA_TEST_DIR=str(work), XDG_CONFIG_HOME=str(work/'cfg'), XDG_DATA_HOME=str(work/'data'), XDG_STATE_HOME=str(work/'state'), XDG_RUNTIME_DIR=str(work/'run'), FAKE_PHONE_CONTROL=str(work/'control'))
+    env.update(TETHER_BIND='127.0.0.1', TOKIO_WORKER_THREADS='2', RUST_LOG='info', DISPLAY=DISPLAY, MEDIA_TEST_DIR=str(work), XDG_CONFIG_HOME=str(work/'cfg'), XDG_DATA_HOME=str(work/'data'), XDG_STATE_HOME=str(work/'state'), XDG_RUNTIME_DIR=str(work/'run'), FAKE_PHONE_CONTROL=str(work/'control'))
     for p in ['cfg/tether', 'run', 'control', 'bin']:
         (work / p).mkdir(parents=True)
     (work/'run').chmod(0o700)
@@ -24,6 +42,10 @@ async def main():
     opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$MEDIA_TEST_DIR/opened"\n')
     opener.chmod(0o755)
     env['PATH'] = str(work/'bin') + ':' + env['PATH']
+    # A private session bus, so the stand-in can own org.freedesktop.Notifications whatever the desktop runs.
+    bus = subprocess.Popen(['dbus-daemon', '--session', '--nofork', '--print-address=1'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    procs.append(bus)
+    env['DBUS_SESSION_BUS_ADDRESS'] = bus.stdout.readline().strip()
     def spawn(args, log):
         f = (work/log).open('w')
         p = subprocess.Popen(args, env=env, stdout=f, stderr=subprocess.STDOUT)
@@ -61,15 +83,19 @@ async def main():
         tmp = work/'control/send.tmp'; tmp.write_text(json.dumps(v)); tmp.rename(work/f'control/{seq:04}.json')
     def media(body): send('kdeconnect.mpris.request',{'player':'Desktop Test',**body})
     try:
-        if not Path('/tmp/.X72-lock').exists():
-            spawn(['Xvfb', ':72', '-screen', '0', '1400x900x24', '-nolisten', 'tcp'], 'xvfb.log')
-            await asyncio.sleep(.5)
-        spawn([os.sys.executable, str(ROOT/'testing/media/standin.py')], 'standin.log')
-        await until(lambda:(work/'ready').exists(),'desktop stand-in ready')
+        num = DISPLAY.lstrip(':')
+        if not Path(f'/tmp/.X{num}-lock').exists():
+            spawn(['Xvfb', DISPLAY, '-screen', '0', '1400x900x24', '-nolisten', 'tcp'], 'xvfb.log')
+        await until(lambda:Path(f'/tmp/.X11-unix/X{num}').exists(),'virtual display ready')
+        standin = spawn([sys.executable, str(ROOT/'testing/media/standin.py')], 'standin.log')
+        def standin_ready():
+            if standin.poll() is not None:
+                raise RuntimeError('desktop stand-in exited:\n' + (work/'standin.log').read_text())
+            return (work/'ready').exists()
+        await until(standin_ready,'desktop stand-in ready')
         daemon = spawn([str(BIN/'tether'),'daemon'],'daemon.log')
         await until(lambda:(work/'run/tether/tether.sock').exists(),'daemon ready')
-        # Read actual port from identity announcement is unnecessary: tests run on a free TCP port from the daemon log.
-        import re
+        # The daemon takes the first free port from 1716, so read the one it got from its log.
         await until(lambda: bool(re.search(r'on tcp (17\d\d)',(work/'daemon.log').read_text())), 'daemon listening')
         port = re.search(r'on tcp (17\d\d)',(work/'daemon.log').read_text()).group(1)
         spawn([str(BIN/'examples/fake_phone'),f'127.0.0.1:{port}',str(work/'phone')],'phone.log')
@@ -130,7 +156,7 @@ async def main():
         await until(lambda:'https://example.org/from-phone' in (work/'opened').read_text(),'shared URL opens browser')
         send('kdeconnect.share.request',{'text':'Text shared by phone'})
         await asyncio.sleep(.3)
-        clip = subprocess.run([os.sys.executable,str(ROOT/'testing/ui/clip.py'),':72','get'],env=env,capture_output=True,text=True,check=True)
+        clip = subprocess.run([sys.executable,str(ROOT/'testing/ui/clip.py'),DISPLAY,'get'],env=env,capture_output=True,text=True,check=True)
         assert clip.stdout.strip() == 'Text shared by phone', clip.stdout
         print('ok shared text is on desktop clipboard')
         await asyncio.sleep(.5)

@@ -304,3 +304,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   an unanswered dialog as turned down, and asks again when the computer is the one that opened the app.
 - **A click on "Share again" tapped the phone instead**: the picture's pointer handler captured clicks
   on the status card above an old picture. Input now goes to the phone only while the picture is live.
+- **A Python test script "never becomes ready" or fails with `No module named ...`**: it was started with a
+  Python that lacks its packages. The stand-in scripts list them in a `# /// script` header; run them with
+  `uv run <script>`, or `python3 <script>`, which re-runs itself through `uv` when packages are missing.
+- **Presenter moves jump to the screen edge in a test**: `kdeconnect.presenter` `dx`/`dy` are fractions of the
+  screen width (Android sends gyroscope deltas times 0.03), clamped to ±1. Send fractions, not pixels.
+- **WebDriver `.text` is empty for an element that exists**: it returns only text on screen. The received
+  files list is in the Notifications side panel and Settings is split into tabs; open them first.

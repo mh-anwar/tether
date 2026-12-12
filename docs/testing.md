@@ -180,9 +180,11 @@ got (so other daemons on 1716-1718 don't matter), and sets
 and answered with an `isAck` echo. Run one `wd.sh` at a time per `TETHER_UI_DIR` and display.
 
 ## Desktop media and sharing
-`CARGO_TARGET_DIR=target dbus-run-session -- uv run --no-project --with dbus-next --with python-xlib python testing/media/e2e.py`
-uses a private bus, desktop player/notification server (`testing/media/standin.py`) and the real fake
-phone. Build `tether`, `tether-app` and the `fake_phone` example first. It checks MPRIS list/metadata,
+`uv run testing/media/e2e.py` (or `python3 testing/media/e2e.py`, which re-runs itself through `uv`; the
+Python packages it needs are listed in the script's header) starts its own session bus, a desktop
+player/notification server (`testing/media/standin.py`) and the real fake phone. Build `tether`, `tether-app`
+and the `fake_phone` example first; `CARGO_TARGET_DIR` defaults to `./target`, `MEDIA_DISPLAY` to `:72`.
+If the stand-in can't start, the run stops with its log instead of waiting. It checks MPRIS list/metadata,
 commands, property signals, art payload, call pause/resume, notification forwarding/dismissal and
 shared files/URLs/text. It prints its temporary artifact folder. `FAKE_PHONE_CONTROL` enables an opt-in
 fake-phone test inbox: numbered JSON packets, optional top-level `testPayloadPath`; received packets
@@ -202,10 +204,10 @@ With `CARGO_TARGET_DIR` pointing at your private target directory:
 ```sh
 box heavy -- cargo build -p tether -p tether-app
 box heavy -- cargo build -p tether-core --example fake_phone
-uv run --no-project --with python-xlib python testing/computer/test_computer.py
+uv run testing/computer/test_computer.py   # or python3 testing/computer/test_computer.py
 ```
 
-The test owns Xvfb :71 if unused, a private daemon under `/tmp/tw-computer/protocol`, and a paired TLS
+The test owns Xvfb :71 (`WD_DISPLAY`) if unused, a private daemon under `/tmp/tw-computer/protocol`, and a paired TLS
 stand-in phone. It checks configured command execution, XTest pointer movement/presenter, keyboard
 acknowledgements (including Unicode), helper-based lock/volume, ring toggling/stop, and all permission
 switches. Mock loginctl/pactl/sound helpers are prepended to PATH. `FAKE_COMPUTER_DIR` on fake_phone
@@ -304,7 +306,10 @@ before a command so old packets cannot satisfy a new assertion. Every API call h
 
 CI (`.github/workflows/ci.yml`) checks formatting, all-target clippy, and all workspace tests on Ubuntu
 22.04. A separate non-blocking WebDriver job installs tauri-driver/WebKitWebDriver, seeds pairing and
-runs `testing/ui/wd.sh` under Xvfb and a private D-Bus session; its logs are uploaded on failure.
+runs `testing/ui/wd.sh` under Xvfb and a private D-Bus session; its logs are uploaded on failure. Before the
+window tests that job runs the daemon-level stand-in scripts (media `e2e.py`, `test_computer.py`, the two call
+scripts and `tray_e2e.sh`): about 25 s together, they reuse its builds, and 15 runs in a row passed here.
+The X tray scripts, `media/window.sh` and the Docker interop run stay manual (a bar or window each, Docker).
 
 Readiness: `Simulator::with_capabilities(dir, incoming, outgoing)` supplies phone-perspective capability lists. `FAKE_PHONE_OMIT_CAPABILITIES=kdeconnect.sms.messages` removes comma-separated types in the demo peer. The protocol integration suite checks missing SMS through both APIs. `test_window.py` checks the checklist and shared missing-capability hints and saves `readiness.png` / `readiness-dark.png` with `d.save_screenshot`. Use `WD_DISPLAY`, `WD_PORT`, `TETHER_UI_DIR`, and `TETHER_SHOTS` for isolation. Android plugin switches and permissions still need a real phone check.
 mDNS codec/malformed-packet and two-socket loopback coverage lives in `tether_core::mdns`.
