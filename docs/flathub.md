@@ -2,8 +2,10 @@
 
 Flathub is the curated Flatpak store that GNOME Software, KDE Discover and most distros show. Status: Tether
 builds as a Flatpak (`packaging/flatpak/io.github.mh_anwar.Tether.yml`), and every release attaches
-`Tether-x86_64.flatpak` (the `flatpak` job in `.github/workflows/release.yml`). It is not on Flathub, and
-an agent can't put it there: see "Flathub's rules" below.
+`Tether-x86_64.flatpak` and `Tether-aarch64.flatpak` (the `flatpak` job in
+`.github/workflows/release.yml`). Our own signed Flatpak repository on GitHub Pages gives store installs
+and updates (`flatpak-repo.md`). It is not on Flathub, and an agent can't put it there: see "Flathub's
+rules" below; the owner's checklist for submitting is `flathub-submission.md`.
 
 ## Building it
 
@@ -36,18 +38,28 @@ Flathub's whole app list, which takes minutes on a loaded box.
   `tether daemon`); the portal writes the autostart entry on the host. The sandbox can't see that entry,
   so `~/.var/app/io.github.mh_anwar.Tether/config/tether/autostart-portal` records the answer
   (`crates/tether/src/flatpak.rs`, `autostart.rs`).
+- The phone's media player is `org.mpris.MediaPlayer2.io.github.mh_anwar.Tether` instead of
+  `org.mpris.MediaPlayer2.tether`: Flatpak lets every app own `org.mpris.MediaPlayer2.<app id>`, so the
+  manifest needs no `--own-name` (`mprisd.rs` `bus_name`).
 - The tray icon owns `io.github.mh_anwar.Tether.StatusNotifierItem-<pid>-1` instead of
   `org.kde.StatusNotifierItem-<pid>-1`: an app may own names under its own id without a wildcard
   permission, and tray hosts accept any name.
-- Phone apps: adb and scrcpy are part of the Flatpak (modules `adb` and `scrcpy` in the manifest;
-  `TETHER_ADB`/`TETHER_SCRCPY` point at them), so nothing downloads on first use. adb is Google's
+- Phone apps: adb and scrcpy are part of our x86_64 Flatpak (modules `adb` and `scrcpy` in the manifest;
+  `TETHER_ADB`/`TETHER_SCRCPY` point at them), so nothing downloads on first use. A Flatpak without them
+  (aarch64, and a Flathub build, which can't ship prebuilt files) offers only Tether Screen: the Apps page
+  leads with its setup, Settings shows it as the way phone apps work, and "Use wireless debugging
+  instead" is replaced by a line saying this copy doesn't include the helpers (`apps.rs`
+  `adb_unavailable`, `screen::enabled`). Inside any Flatpak the scrcpy download is never offered:
+  downloading programs into the sandbox is what Flathub reviewers object to, and the host's copies are
+  out of reach. adb is Google's
   prebuilt platform-tools (x86_64 only, needs only libc); scrcpy's client is built against the runtime's
   SDL3 and FFmpeg, with upstream's prebuilt `scrcpy-server` (the half that runs on the phone; building it
   needs the Android SDK). H.264 decoding comes from the runtime's `codecs-extra` extension, which Flatpak
   installs with the runtime; not yet seen decoding on a real desktop. USB debugging would need
   `--device=all`, which the manifest doesn't ask for.
-- Updates: a copy from Flathub is updated by the store; the `.flatpak` bundle has no remote, so it checks
-  GitHub and points at the releases page (`update.rs`, `origin` in `/.flatpak-info`).
+- Updates: a copy from Flathub or from our own repository (origin `flathub` or `tether`) is updated by
+  the store; the `.flatpak` bundle has no remote, so it checks GitHub and points at the releases page
+  (`update.rs`, `origin` in `/.flatpak-info`).
 - Pinning phone apps to the app menu goes through the Dynamic Launcher portal (`flatpak.rs`
   `launcher_install`/`launcher_uninstall`, `apps.rs` `set_portal_menu_entry`): the desktop shows a dialog
   with the name and icon, then writes the entry on the host with Exec rewritten to
@@ -73,7 +85,7 @@ Flathub's whole app list, which takes minutes on a loaded box.
   count (`com.canonical.Unity.LauncherEntry` signal) gets through the D-Bus proxy.
 - Files from the phone can only be saved inside Downloads (`--filesystem=xdg-download`).
 
-## Flathub's rules (read 2026-12-06)
+## Flathub's rules (read 2026-12-06, read again 2026-12-12: unchanged)
 
 Flathub's requirements (https://docs.flathub.org/docs/for-app-authors/requirements, "Generative AI
 policy") and the `AGENTS.md` in `flathub/flathub` say:
@@ -92,9 +104,14 @@ policy") and the `AGENTS.md` in `flathub/flathub` say:
   server, so a Flathub manifest would build adb from source (nmeum/android-tools: CMake, protobuf,
   BoringSSL) and ask for an exception for `scrcpy-server` (it needs the Android SDK and Gradle).
 
+Also on the requirements and quality pages (2026-12-12): permissions must be minimal and a portal is
+mandatory where a suitable one exists; English UI complete; stable releases only; screenshots ideally a
+window of at most 1000x700 with its shadow (ours are 1280x800 full captures); summary ideally 10-25
+characters, at most 35 (ours is 34).
+
 Without Flathub, the releases page's `.flatpak` bundle installs with a double-click in GNOME Software or
-Discover but doesn't update by itself. A Flatpak repository of our own (built by CI, served from GitHub
-Pages, installed from a `.flatpakref`) would give store installs and updates; not built yet.
+Discover but doesn't update by itself. Our own Flatpak repository (`flatpak-repo.md`: built and signed
+by CI, served from GitHub Pages, installed from a `.flatpakref`) gives store installs and updates.
 
 ## Blockers only the owner can clear
 - **Flathub submission**: by the owner personally, per the rules above.
@@ -136,6 +153,8 @@ https://github.com/mh-anwar/tether/releases/tag/v1.2.0):
 Left:
 1. On a real desktop: install the bundle, check start at login (the portal dialog), the tray icon,
    notifications, a phone app window (H.264 decoding through `codecs-extra`), and pinning.
-2. aarch64: adb from source (android-tools) would let the Flatpak build there; today the `adb` module is
-   x86_64 only.
-3. Flathub: the owner's own work under Flathub's rules above.
+2. aarch64: the Release workflow builds it (Arm runners) without adb and scrcpy, so phone apps there
+   use Tether Screen. adb from source (android-tools) would bring wireless debugging too.
+3. Flathub: the owner's own work under Flathub's rules above; `flathub-submission.md` is the checklist.
+4. Notifications through the notification portal instead of `--talk-name=org.freedesktop.Notifications`,
+   if the portal covers inline replies and in-place updates; Flathub prefers portals.

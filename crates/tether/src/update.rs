@@ -4,9 +4,9 @@
 //! `install.sh` folder and AppImages) download the new version, check it against the release's
 //! `SHA256SUMS`, and swap the files in place; the new version runs after a restart, which the window
 //! offers. `.deb` and `.rpm` installs need the admin password, so on request the installer is saved to
-//! Downloads and opened. A Flatpak from Flathub updates from the store; a `.flatpak` bundle has no
-//! remote, so it is pointed at the releases page. Builds from a source tree never update. A private
-//! repository answers 404, which reads as "no update".
+//! Downloads and opened. A Flatpak from Flathub or from our own Flatpak repository updates from the
+//! store; a `.flatpak` bundle has no remote, so it is pointed at the releases page. Builds from a
+//! source tree never update. A private repository answers 404, which reads as "no update".
 
 use std::{
     path::{Path, PathBuf},

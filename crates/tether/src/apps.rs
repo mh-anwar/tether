@@ -173,6 +173,19 @@ fn tool(name: &str) -> Option<PathBuf> {
         .find(|p| is_executable(p))
 }
 
+/// Whether wireless debugging is out of reach for good: a Flatpak built without adb and scrcpy
+/// (Flathub's build has neither: it builds everything from source). The sandbox can't use the host's
+/// copies, and downloading programs into it is refused, so Tether Screen is the only way to phone apps.
+pub(crate) fn adb_unavailable() -> bool {
+    crate::flatpak::active() && (tool("adb").is_none() || tool("scrcpy").is_none())
+}
+
+/// The ready-made scrcpy download: x86_64 only, and never inside a Flatpak, where the helpers either
+/// come with the app or aren't offered.
+fn can_download() -> bool {
+    cfg!(target_arch = "x86_64") && !crate::flatpak::active()
+}
+
 /// scrcpy finds adb through `$ADB`; point it at the one Tether uses, so a bundled or downloaded
 /// adb isn't mixed with an older one on PATH (two adb servers on one port fight).
 fn scrcpy_env() -> Vec<(&'static str, std::ffi::OsString)> {
@@ -400,7 +413,8 @@ pub async fn status(svc: &Service) -> Result<Value> {
         "adb": adb_path.is_some(),
         "scrcpy": scrcpy_path.is_some(),
         "scrcpyTooOld": scrcpy_major.is_some_and(|m| m < 3),
-        "canDownload": cfg!(target_arch = "x86_64"),
+        "canDownload": can_download(),
+        "adbUnavailable": adb_unavailable(),
         "phase": s.phase,
         "error": s.error.clone().or(device_error),
         "qr": qr,
@@ -1263,7 +1277,10 @@ fn friendly_open_error(out: &str) -> String {
 
 /// Downloads scrcpy's static build (with adb) into Tether's data folder, checking its checksum.
 pub fn download(_svc: &Service) -> Result<Value> {
-    if !cfg!(target_arch = "x86_64") {
+    if crate::flatpak::active() {
+        bail!("This copy of Tether can't add helpers. Use Tether Screen for phone apps.");
+    }
+    if !can_download() {
         bail!("There's no ready-made helper for this processor. Install scrcpy 3.0 or newer.");
     }
     {

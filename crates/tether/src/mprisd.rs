@@ -20,6 +20,16 @@ use tracing::{debug, info};
 use zbus::{fdo, interface, object_server::SignalEmitter, ObjectPath, OwnedVariant, Variant};
 
 const NAME: &str = "org.mpris.MediaPlayer2.tether";
+
+/// The bus name the phone's player is published under. Inside a Flatpak it is the app id under
+/// `org.mpris.MediaPlayer2.`, which Flatpak lets every app own without an `--own-name` permission
+/// (flatpak-metadata(5), "Session Bus Policy").
+pub(crate) fn bus_name() -> String {
+    match std::env::var("FLATPAK_ID") {
+        Ok(id) if !id.is_empty() => format!("org.mpris.MediaPlayer2.{id}"),
+        _ => NAME.to_string(),
+    }
+}
 const PATH: &str = "/org/mpris/MediaPlayer2";
 
 #[derive(Clone, Default)]
@@ -322,6 +332,7 @@ pub async fn run(service: Service) {
         }
     };
     let mut events = service.subscribe();
+    let name = bus_name();
     let mut owned = false;
     loop {
         let next = pick(&service);
@@ -330,12 +341,12 @@ pub async fn run(service: Service) {
             std::mem::replace(&mut *g, next.clone())
         };
         if next.is_some() && !owned {
-            match conn.request_name(NAME).await {
+            match conn.request_name(name.as_str()).await {
                 Ok(()) => owned = true,
                 Err(e) => debug!("mpris name: {e}"),
             }
         } else if next.is_none() && owned {
-            let _ = conn.release_name(NAME).await;
+            let _ = conn.release_name(name.as_str()).await;
             owned = false;
         }
         if owned {

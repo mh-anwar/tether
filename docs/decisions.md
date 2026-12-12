@@ -97,3 +97,15 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   call: PipeWire only sends AT+CHLD=2 from `SwapCalls` with a held call or `HoldAndAnswer`. Revisit if PipeWire adds it.
 - Real PipeWire may update its objects only after replying; calls are re-read after every action and once more
   after a poke, so the second round covers that. Check on a real phone.
+
+## Our own Flatpak repository (2026-12-12)
+
+- Store-style installs before (or instead of) Flathub: a signed repository on GitHub Pages, made from
+  each release's `.flatpak` bundles (docs/flatpak-repo.md). Built afresh each time with only the newest
+  commit: clients pull just the commit a ref points at, and the site stays small. Keeping history in a
+  `gh-pages` branch would grow forever for no gain.
+- Signing key without expiry, private half only in a GitHub secret: an expiry would break updates for
+  everyone the day it passed unless rotated in time, and a copy on a machine is one more place to leak.
+  Losing the secret means asking people to install the `.flatpakref` again.
+- A Flatpak without adb and scrcpy (Flathub's build, aarch64) offers only Tether Screen and never
+  downloads helpers: a sandboxed app that downloads and runs programs is what Flathub reviewers reject.

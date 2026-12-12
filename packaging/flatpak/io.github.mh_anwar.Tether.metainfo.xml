@@ -45,7 +45,9 @@
   <url type="bugtracker">https://github.com/mh-anwar/tether/issues</url>
   <url type="vcs-browser">https://github.com/mh-anwar/tether</url>
   <content_rating type="oars-1.1">
+    <!-- Texts, and phone calls through the computer, with anyone the phone can reach. -->
     <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
   </content_rating>
   <supports>
     <control>pointing</control>

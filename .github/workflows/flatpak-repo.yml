@@ -1,0 +1,105 @@
+name: Flatpak repository
+
+# Tether's own Flatpak repository on GitHub Pages (docs/flatpak-repo.md): the release's .flatpak
+# bundles imported into a signed repository, installed from tether.flatpakref. GNOME Software and
+# Discover then update Tether like an app from a store.
+
+on:
+  # After the Release workflow has attached a tag's bundles to its release.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  # Republish a release by hand (empty: the latest).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, like v1.3.0 (empty for the latest)
+        required: false
+  # Changes to the repository's own files build and install it, without publishing.
+  pull_request:
+    paths:
+      - .github/workflows/flatpak-repo.yml
+      - packaging/flatpak/flatpak-repo.sh
+      - packaging/flatpak/tether.flatpakref
+      - packaging/flatpak/tether.flatpakrepo
+      - packaging/flatpak/tether-repo.asc
+      - packaging/flatpak/site/**
+
+permissions:
+  contents: read
+
+# One publish at a time; a newer release waits rather than racing an older one.
+concurrency:
+  group: flatpak-repo-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Release runs started by a tag push only (a manual Release run makes no release), and pull
+    # requests from this repository only: the signing key isn't given to forks.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.event == 'push')
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak ostree
+
+      - name: Download the release's bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A tag push's Release run reports the tag as its branch.
+          TAG: ${{ github.event.workflow_run.head_branch || inputs.tag }}
+        run: |
+          [ -n "$TAG" ] || TAG=$(gh release view --json tagName -q .tagName)
+          echo "Publishing $TAG"
+          gh release download "$TAG" --pattern 'Tether-*.flatpak' --dir bundles
+          ls -l bundles
+
+      - name: Import the signing key
+        env:
+          KEY: ${{ secrets.FLATPAK_REPO_GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$KEY" | gpg --batch --import
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+
+      - name: Build the repository
+        run: packaging/flatpak/flatpak-repo.sh site bundles/Tether-*.flatpak
+
+      # Installs from the site as a store would: through the .flatpakref, checking the signature, into
+      # a throwaway installation. The runtime comes from Flathub, so it's skipped here (--no-deps).
+      - name: Install from it
+        run: |
+          export FLATPAK_USER_DIR="$RUNNER_TEMP/flatpak-user"
+          python3 -m http.server --directory site 8123 >/dev/null 2>&1 &
+          sed 's|https://mh-anwar.github.io/tether/|http://127.0.0.1:8123/|' site/tether.flatpakref >local.flatpakref
+          flatpak install --user -y --noninteractive --no-deps --from local.flatpakref
+          flatpak info --user io.github.mh_anwar.Tether
+          flatpak remote-ls --user tether
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

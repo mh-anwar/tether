@@ -22,6 +22,10 @@ mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 # Every run starts from the same phone-apps state: stand-in adb/scrcpy, never paired for apps.
 export FAKE_APPS_DIR=$W/apps-wd TETHER_ADB=$ROOT/testing/apps/adb TETHER_SCRCPY=$ROOT/testing/apps/scrcpy
 rm -rf "$FAKE_APPS_DIR" "$W/data/tether/apps-paired" "$W/data/tether/apps-connect-address" && mkdir -p "$FAKE_APPS_DIR"
+# WD_FLATPAK=1: as inside a Flatpak built without adb and scrcpy (Flathub's build, aarch64).
+if [ "${WD_FLATPAK:-0}" = 1 ]; then
+  export FLATPAK_ID=io.github.mh_anwar.Tether TETHER_ADB=/nonexistent TETHER_SCRCPY=/nonexistent
+fi
 # The service keeps the phone's conversations between runs; a thread an earlier run's checks added (the
 # fake phone doesn't know it) would be picked by later checks that send to the first thread. Start clean.
 # Icons too: the service downloads one only when it isn't on disk, and CI always starts without them.
