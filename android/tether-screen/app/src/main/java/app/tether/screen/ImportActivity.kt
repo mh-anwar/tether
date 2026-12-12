@@ -4,12 +4,13 @@ package app.tether.screen
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.view.WindowManager
+import android.util.Log
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
@@ -25,7 +26,7 @@ class ImportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Secure.apply(this, window)
         // Scanned codes come in memory, not in the intent, so their keys aren't kept by the system.
         val ready = pending
         pending = null
@@ -84,6 +85,7 @@ class ImportActivity : Activity() {
                 main.post { problem(e.message ?: "") }
                 return@Thread
             } catch (e: Exception) {
+                Log.d("TetherScreen", "couldn't read the shared file: ${e.javaClass.simpleName}")
                 null
             }
             main.post {
@@ -122,6 +124,8 @@ class ImportActivity : Activity() {
         body.addView(Ui.text(this, getString(R.string.codes_import_password, r.format)))
         val field = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            // Password fields default to monospace, which makes the hint look like code.
+            typeface = Typeface.DEFAULT
             hint = getString(R.string.codes_import_password_hint)
             if (r.wrong) error = getString(R.string.codes_import_wrong_password)
         }

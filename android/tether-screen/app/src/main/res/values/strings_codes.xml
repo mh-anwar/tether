@@ -119,4 +119,5 @@
     <string name="codes_from_window">Tether\'s window</string>
     <string name="codes_from_cli">The tether command</string>
     <string name="codes_from_agent">An AI agent</string>
+    <string name="codes_cant_ask">Not sent: Tether Screen can\'t ask you on the phone because its notifications are off. Turn them on in the phone\'s settings for Tether Screen.</string>
 </resources>

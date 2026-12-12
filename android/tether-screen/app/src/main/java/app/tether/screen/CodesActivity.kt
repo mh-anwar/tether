@@ -24,7 +24,6 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -63,7 +62,7 @@ class CodesActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Secure.apply(this, window)
         body = Ui.column(this)
         setContentView(Ui.page(this, body))
     }
@@ -191,11 +190,18 @@ class CodesActivity : Activity() {
         list.removeAllViews()
         rows.clear()
         val q = filter.trim().lowercase()
+        // Plain TextViews take the theme's secondary grey; the name and the code are what the row is for.
+        val primary = obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary)).let {
+            val c = it.getColorStateList(0)
+            it.recycle()
+            c
+        }
         for (a in accounts.filter { q.isEmpty() || it.issuer.lowercase().contains(q) || it.name.lowercase().contains(q) }) {
             val title = TextView(this).apply {
                 text = a.title()
                 typeface = Typeface.DEFAULT_BOLD
                 sp(this, 16f)
+                primary?.let { setTextColor(it) }
             }
             val sub = TextView(this).apply {
                 text = if (a.issuer.isEmpty()) "" else a.name
@@ -203,8 +209,8 @@ class CodesActivity : Activity() {
                 visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
             }
             val code = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                sp(this, 28f)
+                asCode(this, a.kind != "hotp")
+                primary?.let { setTextColor(it) }
             }
             val left = TextView(this).apply {
                 sp(this, 14f)
@@ -245,6 +251,12 @@ class CodesActivity : Activity() {
         updateCodes()
     }
 
+    /** Big digits for a code; normal text for "Tap for a code". */
+    private fun asCode(v: TextView, digits: Boolean) {
+        v.typeface = if (digits) Typeface.MONOSPACE else Typeface.DEFAULT
+        sp(v, if (digits) 28f else 15f)
+    }
+
     private fun group(code: String): String = when (code.length) {
         6 -> code.substring(0, 3) + " " + code.substring(3)
         8 -> code.substring(0, 4) + " " + code.substring(4)
@@ -270,6 +282,7 @@ class CodesActivity : Activity() {
         val code = if (a.kind == "hotp") {
             (Vault.nextHotp(this, a.id) ?: return).also {
                 view.tag = it
+                asCode(view, true)
                 view.text = group(it)
             }
         } else {
@@ -297,6 +310,8 @@ class CodesActivity : Activity() {
         setText(value)
         inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Password fields default to monospace.
+        typeface = Typeface.DEFAULT
     }
 
     private fun form(vararg views: View) = LinearLayout(this).apply {
@@ -356,7 +371,7 @@ class CodesActivity : Activity() {
             .setPositiveButton(R.string.codes_add, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
-        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Secure.apply(this, d.window)
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {

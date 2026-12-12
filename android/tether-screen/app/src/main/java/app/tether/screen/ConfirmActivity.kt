@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 
 /**
  * "Send the code for GitHub to <computer>?" A notification asks; tapping it opens this screen, which
@@ -22,7 +21,7 @@ import android.view.WindowManager
 class ConfirmActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Secure.apply(this, window)
         show(intent)
     }
 
@@ -68,7 +67,7 @@ class ConfirmActivity : Activity() {
     }
 
     companion object {
-        private const val CHANNEL = "code-requests"
+        const val CHANNEL = "code-requests"
         private const val EXTRA_ID = "id"
         private const val ACTION_SEND = "app.tether.screen.SEND_CODE"
         private const val ACTION_DENY = "app.tether.screen.DENY_CODE"

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package app.tether.screen
 
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import android.view.Window
+import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -70,7 +75,9 @@ object Codes {
                         fail(e.message ?: "Couldn't make the code.")
                     }
                 }
-                if (!mustConfirm) send() else Confirm.ask(ctx, desktop, a, from) { yes ->
+                if (!mustConfirm) send()
+                else if (!Confirm.canAsk(ctx)) fail(ctx.getString(R.string.codes_cant_ask))
+                else Confirm.ask(ctx, desktop, a, from) { yes ->
                     if (yes) send() else fail("Not allowed on the phone.", JSONObject().put("denied", true))
                 }
             }
@@ -93,7 +100,7 @@ object Codes {
     }
 
     private fun answer(ctx: Context, a: Account): JSONObject {
-        val o = JSONObject().put("ok", true).put("type", a.kind).put("digits", a.digits)
+        val o = JSONObject().put("ok", true).put("kind", a.kind).put("digits", a.digits)
         if (a.kind == "hotp") {
             val code = Vault.nextHotp(ctx, a.id) ?: throw IllegalStateException("That account isn't on the phone any more.")
             return o.put("code", code)
@@ -157,6 +164,13 @@ object Confirm {
         main.postDelayed({ decide(ctx, id, false) }, TIMEOUT_MS)
     }
 
+    /** Asking is a notification; with notifications off the request would wait out the minute unseen. */
+    fun canAsk(ctx: Context): Boolean {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        return nm.areNotificationsEnabled() &&
+            nm.getNotificationChannel(ConfirmActivity.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun get(id: Int): Request? = waiting[id]
 
     /** The first answer counts: the person's, or the timeout's no. */
@@ -173,4 +187,14 @@ object Confirm {
             else -> R.string.codes_from_agent
         },
     )
+}
+
+/** Keeps codes out of screenshots, screen recordings and Recents. Debug builds skip it when the test
+ * setup creates `files/allow-screenshots` (with `run-as`), so the screens can be checked by eye. */
+object Secure {
+    fun apply(ctx: Context, w: Window?) {
+        val debug = ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (debug && File(ctx.filesDir, "allow-screenshots").exists()) return
+        w?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
 }
