@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package app.tether.screen
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Point
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -20,8 +23,11 @@ import javax.net.ssl.SSLSocket
 
 private const val TAG = "TetherScreen"
 
-/** The TLS server on port 1765, run by the accessibility service while it is on. */
-class Server(private val service: ScreenService) {
+/**
+ * The TLS server on port 1765. It runs while something needs it: the accessibility service (screen
+ * sharing) or LinkService (two-factor codes, which don't need the accessibility service).
+ */
+class Server private constructor(private val ctx: Context) {
     @Volatile private var socket: SSLServerSocket? = null
     @Volatile private var stopped = false
     @Volatile var error: String? = null
@@ -55,7 +61,7 @@ class Server(private val service: ScreenService) {
             } catch (e: Exception) {
                 Log.w(TAG, "can't listen on ${Protocol.PORT}", e)
                 if (error == null) {
-                    error = service.getString(R.string.port_busy)
+                    error = ctx.getString(R.string.port_busy)
                     Hub.changed()
                 }
                 try { Thread.sleep(5_000) } catch (_: InterruptedException) { return }
@@ -78,20 +84,43 @@ class Server(private val service: ScreenService) {
                     try { s.close() } catch (_: IOException) {}
                     continue
                 }
-                Thread({ Session.serve(service, s, phoneFp) { handshakes.decrementAndGet() } }, "tether-screen-session").start()
+                Thread({ Session.serve(ctx, s, phoneFp) { handshakes.decrementAndGet() } }, "tether-screen-session").start()
             }
             try { ss.close() } catch (_: IOException) {}
         }
     }
 
-    private companion object {
-        const val MAX_HANDSHAKES = 4
+    companion object {
+        private const val MAX_HANDSHAKES = 4
+        private val owners = HashSet<String>()
+        // Holds the application context only, which lives as long as the process anyway.
+        @SuppressLint("StaticFieldLeak")
+        private var current: Server? = null
+
+        /** `owner` ("screen", "codes") needs the server; the first one starts it. */
+        @Synchronized
+        fun acquire(owner: String, ctx: Context) {
+            owners.add(owner)
+            if (current == null) current = Server(ctx.applicationContext).also { it.start() }
+        }
+
+        /** The last owner to let go stops it. */
+        @Synchronized
+        fun release(owner: String) {
+            owners.remove(owner)
+            if (owners.isEmpty()) {
+                current?.stop()
+                current = null
+            }
+        }
+
+        val error: String? get() = current?.error
     }
 }
 
 /** One computer's connection: the handshake, then its requests, and frames while it watches. */
 class Session private constructor(
-    private val service: ScreenService,
+    private val ctx: Context,
     private val socket: SSLSocket,
     val desktop: Desktop,
 ) {
@@ -156,21 +185,24 @@ class Session private constructor(
             fun fail(text: String) = reply(JSONObject().put("ok", false).put("error", text))
             when (msg.optString("type")) {
                 "ping" -> reply(JSONObject().put("ok", true))
-                "apps" -> reply(JSONObject().put("ok", true).put("apps", Apps.list(service)))
+                in Codes.TYPES -> Codes.handle(ctx, desktop, msg) { reply(it) }
+                "apps" -> reply(JSONObject().put("ok", true).put("apps", Apps.list(ctx)))
                 "icon" -> {
-                    val png = Apps.icon(service, msg.optString("package"))
+                    val png = Apps.icon(ctx, msg.optString("package"))
                     if (png != null) reply(JSONObject().put("ok", true).put("png", png)) else fail("No icon")
                 }
                 "launch" -> {
-                    val err = Apps.launch(service, msg.optString("package"))
+                    val service = ScreenService.instance
+                    val err = if (service == null) ctx.getString(R.string.screen_off) else Apps.launch(service, msg.optString("package"))
                     if (err == null) {
                         reply(JSONObject().put("ok", true))
-                        Hub.launched(service)
+                        Hub.launched(ctx)
                     } else {
                         fail(err)
                     }
                 }
                 "stream" -> {
+                    val service = ScreenService.instance ?: continue
                     val on = msg.optBoolean("on")
                     if (on && !watching) {
                         watching = true
@@ -183,14 +215,14 @@ class Session private constructor(
                         Hub.watch(service, this, again = true)
                     }
                 }
-                "tap", "longpress", "swipe", "key", "text" -> service.input(msg)
+                "tap", "longpress", "swipe", "key", "text" -> ScreenService.instance?.input(msg)
                 else -> sendJson(JSONObject().put("type", "error").put("code", "unknown").put("message", "unknown message"))
             }
         }
     }
 
     companion object {
-        fun serve(service: ScreenService, socket: SSLSocket, phoneFp: String, handshakeDone: () -> Unit) {
+        fun serve(service: Context, socket: SSLSocket, phoneFp: String, handshakeDone: () -> Unit) {
             var counted = true
             fun endHandshake() {
                 if (counted) handshakeDone()
@@ -213,7 +245,11 @@ class Session private constructor(
                     socket.close()
                     return
                 }
-                val size = service.displaySize()
+                val size = ScreenService.instance?.displaySize()
+                    ?: service.resources.displayMetrics.let { Point(it.widthPixels, it.heightPixels) }
+                // What this side offers: screen sharing needs the accessibility service to be on.
+                val features = JSONArray().put("codes")
+                if (ScreenService.instance != null) features.put("screen")
                 val reply = JSONObject()
                     .put("type", "hello")
                     .put("version", Protocol.VERSION)
@@ -223,6 +259,7 @@ class Session private constructor(
                     .put("width", size.x)
                     .put("height", size.y)
                     .put("proof", Protocol.proof(desktop.secret, "phone", phoneFp, desktopFp))
+                    .put("features", features)
                 Protocol.writeFrame(socket.outputStream, Protocol.KIND_JSON, reply.toString().toByteArray())
                 endHandshake()
                 // The computer pings every 5 s (15 s in older versions); 45 s of silence means it's gone.

@@ -29,6 +29,9 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 - Open phone apps on the computer and use them with the mouse and keyboard, through the Tether app for
   Android (`tether-android.apk` on the Releases page; Android 10 or newer). Advanced: scrcpy over
   Wireless debugging, each app in its own window.
+- Two-factor codes from the phone on the computer (Codes page, Ctrl+K, `tether code`): the secrets stay
+  on the phone, in the Tether app. Imports Aegis (encrypted too), 2FAS, Google Authenticator and other
+  exports. See [docs/authenticator.md](docs/authenticator.md).
 - Search contacts and start a text from them.
 - Tray icon with the number of unread conversations.
 - Tray menu to ring your phone, send files, pause notification pop-ups or quit; the unread count also shows on the dock icon.
@@ -81,6 +84,7 @@ tether type "hello"                   # type into the phone
 tether ring                           # ring the phone
 tether media toggle                   # play or pause the phone's music
 tether apps spotify                   # open a phone app in a window
+tether code github                    # print and copy a two-factor code from the phone
 tether call pickup                    # answer a ringing call, or hang up (good on a shortcut key)
 tether call mute                      # microphone off, or back on
 tether call 5551234567                # call a number through the phone

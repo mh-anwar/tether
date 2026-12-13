@@ -76,6 +76,7 @@ jobs:
           dbus-run-session -- testing/ui/wd.sh
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_calls.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_screen.py
+          dbus-run-session -- testing/ui/wd.sh testing/ui/test_codes.py
           WD_FLATPAK=1 dbus-run-session -- testing/ui/wd.sh testing/ui/test_flatpak.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_agents.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_messages.py

@@ -35,8 +35,8 @@ rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/ic
 # previews at their default.
 export FAKE_SCREEN_PORT=${FAKE_SCREEN_PORT:-17651} FAKE_SCREEN_LOG=$W/screen-input.jsonl
 # test_screen_emulator.py points this at the real app on an emulator instead.
-export TETHER_SCREEN_ADDR=${TETHER_SCREEN_ADDR:-127.0.0.1:$FAKE_SCREEN_PORT}
-rm -f "$W/data/tether/screen.json" "$FAKE_SCREEN_LOG"
+export FAKE_SCREEN_CONTROL=$W/screen-control TETHER_SCREEN_ADDR=${TETHER_SCREEN_ADDR:-127.0.0.1:$FAKE_SCREEN_PORT}
+rm -f "$W/data/tether/screen.json" "$FAKE_SCREEN_LOG" "$FAKE_SCREEN_CONTROL"
 python3 - "$W/cfg/tether/config.json" <<'PY'
 import json, sys
 p = sys.argv[1]; c = json.load(open(p)); c.pop("screen_companion", None); c.pop("link_previews", None); json.dump(c, open(p, "w"))

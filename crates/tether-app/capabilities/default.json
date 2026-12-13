@@ -1,6 +1,11 @@
 {
   "identifier": "default",
-  "description": "The main window and the call window may use core APIs (events, window) and the app's own commands.",
+  "description": "The main window and the call window may use core APIs (events, window) and the app's own commands; the main window may also step aside while it scans the screen for a two-factor QR code.",
   "windows": ["main", "call"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-unminimize",
+    "core:window:allow-set-focus"
+  ]
 }

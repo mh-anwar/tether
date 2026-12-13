@@ -60,7 +60,7 @@ fn request_path(unique_name: &str, token: &str) -> String {
 /// Calls a portal method that answers through a Request object and returns its Response (code and
 /// results). `token` must be the `handle_token` in the call's options. The desktop may show the user a
 /// dialog first, so the wait is long.
-async fn portal_request<B>(
+pub(crate) async fn portal_request<B>(
     conn: &zbus::Connection,
     interface: &str,
     method: &str,

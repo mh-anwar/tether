@@ -50,6 +50,8 @@ pub struct Config {
     pub agents_read: bool,
     pub agents_send: bool,
     pub agents_files: bool,
+    /// Two-factor codes from the phone (docs/authenticator.md); the phone asks before each one.
+    pub agents_codes: bool,
     /// A desktop pop-up with Allow and Deny before each text an agent sends.
     pub agents_confirm_send: bool,
     /// Link previews under texts: "contacts" (from saved contacts and your own texts), "all" or
@@ -75,6 +77,9 @@ pub struct Features {
     pub files: bool,
     pub calls: bool,
     pub apps: bool,
+    /// Two-factor codes from the phone (docs/authenticator.md). Like phone apps, no KDE Connect
+    /// packets: off refuses the Codes page's methods, `tether code` and the agents' tool.
+    pub codes: bool,
 }
 
 impl Default for Features {
@@ -86,18 +91,20 @@ impl Default for Features {
             files: true,
             calls: true,
             apps: true,
+            codes: true,
         }
     }
 }
 
 impl Features {
-    pub const KEYS: [&'static str; 6] = [
+    pub const KEYS: [&'static str; 7] = [
         "messages",
         "notifications",
         "media",
         "files",
         "calls",
         "apps",
+        "codes",
     ];
 }
 
@@ -123,7 +130,10 @@ pub fn method_off(method: &str) -> Option<&'static str> {
         | "schedule_cancel" | "link_preview" => off(f.messages, "Messages"),
         m if m.starts_with("sms_attachment") => off(f.messages, "Messages"),
         m if m.starts_with("call_") && m != "call_status" => off(f.calls, "Calls"),
-        m if m.starts_with("apps_") || m.starts_with("screen_") => off(f.apps, "Phone apps"),
+        m if m.starts_with("apps_") => off(f.apps, "Phone apps"),
+        // Pairing the phone app (and forgetting it) serves codes as much as phone apps.
+        m if m.starts_with("screen_") => off(f.apps || f.codes, "Phone apps"),
+        m if m.starts_with("codes_") || m.starts_with("code_") => off(f.codes, "Two-factor codes"),
         "photos_list" | "photos_thumbs" | "photo_get" | "photo_copy" | "photo_save"
         | "photo_take" | "files_list" | "file_operation" | "screenshot_copy"
         | "screenshot_save" => off(f.files, "Photos and files"),
@@ -160,6 +170,7 @@ impl Default for Config {
             agents_read: false,
             agents_send: false,
             agents_files: false,
+            agents_codes: false,
             agents_confirm_send: true,
             link_previews: "contacts".into(),
             features: Features::default(),
@@ -328,6 +339,7 @@ pub fn settings() -> Result<Value> {
         "agents_read": cfg.agents_read,
         "agents_send": cfg.agents_send,
         "agents_files": cfg.agents_files,
+        "agents_codes": cfg.agents_codes,
         "agents_confirm_send": cfg.agents_confirm_send,
         "features": cfg.features,
         "keep_running": cfg.keep_running,
@@ -455,6 +467,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_read"
             | "agents_send"
             | "agents_files"
+            | "agents_codes"
             | "agents_confirm_send"
             | "keep_running"
             | "tray_note_dismissed" => {

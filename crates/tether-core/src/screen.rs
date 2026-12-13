@@ -218,6 +218,20 @@ pub struct PhoneHello {
     pub width: u32,
     #[serde(default)]
     pub height: u32,
+    /// What the app offers: "screen" (sharing; needs its accessibility service) and "codes"
+    /// (two-factor codes, docs/authenticator.md). Apps from before the list only did "screen".
+    #[serde(default = "screen_only")]
+    pub features: Vec<String>,
+}
+
+fn screen_only() -> Vec<String> {
+    vec!["screen".into()]
+}
+
+impl PhoneHello {
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
 }
 
 /// Why connecting failed, in a form the window can turn into plain words.

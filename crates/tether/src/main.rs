@@ -7,6 +7,7 @@ mod autostart;
 mod calls;
 mod client;
 mod clipsync;
+mod codes;
 mod computer;
 mod config;
 mod daemon;
@@ -117,6 +118,9 @@ enum Cmd {
     /// Open a phone app in its own window, by name. No name lists the apps; `screen` shows the whole
     /// phone screen; `doctor` explains why the phone isn't found. Set up once from the Apps page.
     Apps { app: Option<String> },
+    /// Print a two-factor code from the phone and copy it (cleared from the clipboard after 30
+    /// seconds). Give part of the service or account name; with none, it lists the accounts.
+    Code { search: Vec<String> },
     /// Silence the phone's ringer during an incoming call.
     Mute,
     /// Calls through this computer over Bluetooth. No argument shows the call. `answer`, `decline`,

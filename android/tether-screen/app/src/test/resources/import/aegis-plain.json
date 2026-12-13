@@ -1,0 +1,88 @@
+{
+    "version": 1,
+    "header": {
+        "slots": null,
+        "params": null
+    },
+    "db": {
+        "version": 3,
+        "entries": [
+            {
+                "type": "totp",
+                "uuid": "3ae6f1ad-3c4d-4b83-8f66-2d3f2a7a5e01",
+                "name": "me@example.com",
+                "issuer": "GitHub",
+                "note": "work",
+                "favorite": true,
+                "icon": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAIBoaOnpQAAAABJRU5ErkJggg==",
+                "icon_mime": "image/png",
+                "icon_hash": "x",
+                "groups": [
+                    "0f6c5a3e-2b7d-4c3a-9e57-6a1f0d2b9c11"
+                ],
+                "info": {
+                    "secret": "JBSWY3DPEHPK3PXP",
+                    "algo": "SHA1",
+                    "digits": 6,
+                    "period": 30
+                }
+            },
+            {
+                "type": "hotp",
+                "uuid": "3ae6f1ad-3c4d-4b83-8f66-2d3f2a7a5e02",
+                "name": "card",
+                "issuer": "Bank",
+                "note": "",
+                "favorite": false,
+                "icon": null,
+                "groups": [],
+                "info": {
+                    "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+                    "algo": "SHA256",
+                    "digits": 8,
+                    "counter": 5
+                }
+            },
+            {
+                "type": "steam",
+                "uuid": "3ae6f1ad-3c4d-4b83-8f66-2d3f2a7a5e03",
+                "name": "gamer",
+                "issuer": "Steam",
+                "note": "",
+                "favorite": false,
+                "icon": null,
+                "groups": [],
+                "info": {
+                    "secret": "KRSXG5CTMVRXEZLUKN2HE2LOM4",
+                    "algo": "SHA1",
+                    "digits": 5,
+                    "period": 30
+                }
+            },
+            {
+                "type": "totp",
+                "uuid": "3ae6f1ad-3c4d-4b83-8f66-2d3f2a7a5e04",
+                "name": "",
+                "issuer": "Shop",
+                "note": "",
+                "favorite": false,
+                "icon": null,
+                "groups": [
+                    "0f6c5a3e-2b7d-4c3a-9e57-6a1f0d2b9c11"
+                ],
+                "info": {
+                    "secret": "KRSXG5CTMVRXEZLUKN2HE2LOM4",
+                    "algo": "SHA512",
+                    "digits": 7,
+                    "period": 60
+                }
+            }
+        ],
+        "groups": [
+            {
+                "uuid": "0f6c5a3e-2b7d-4c3a-9e57-6a1f0d2b9c11",
+                "name": "Work"
+            }
+        ]
+    }
+}

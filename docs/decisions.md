@@ -124,6 +124,17 @@
   change signal for background apps through arboard), and the service's 5 s maintenance tick (pair
   timeouts, redials, sleep and network checks; replacing it needs netlink and logind together, see
   performance.md).
+- **Two-factor secrets only on the phone** (authenticator.md): the computer asks for codes over the phone
+  app's link and gets codes, never secrets, so a copied laptop disk or a desktop backup leaks nothing.
+  Accounts added on the computer go straight to the phone. The computer can't delete or rename accounts.
+- **One importer, on the phone**: export files live on the phone (Aegis, 2FAS), and two copies of every
+  parser (Kotlin and Rust) would drift. The computer sends file bytes to the phone's importer. Rust keeps
+  only `otpauth://` and migration parsing, for the test double and `tether code`.
+- **Unknown callers count as agents**: `from` missing or unknown means `agent`, which the phone always
+  confirms, so a new caller can't skip the question by leaving the field out.
+- **Codes run in a `connectedDevice` foreground service**, not the accessibility service: codes must work for
+  people who never turn that on, and it is the type Android allows for a link to a paired device.
+- **Aegis vault for backups**: the owner's current app, a documented format, and a way back at any time.
 
 ## Agents (`tether mcp`, 2026-12)
 - **MCP over stdio, written with serde_json, not the official Rust SDK (rmcp).** The server is one

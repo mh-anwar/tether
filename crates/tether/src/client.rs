@@ -631,6 +631,7 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                 .await?;
             println!("Sent to the phone.");
         }
+        Cmd::Code { search } => code(&mut c, &search.join(" ")).await?,
         Cmd::Clip { text } => {
             let d = c.device(&device, Want::Paired).await?;
             c.call("clipboard", json!({"device": d, "content": text}))
@@ -776,6 +777,57 @@ fn one_line(s: &str) -> String {
     } else {
         flat
     }
+}
+
+/// `tether code <search>`: the one matching account's code, printed alone on stdout for scripts and
+/// copied; the notes go to stderr.
+async fn code(c: &mut Client, search: &str) -> Result<()> {
+    let list = c.call("codes_list", json!({"from": "cli"})).await?;
+    let accounts = list["accounts"].as_array().cloned().unwrap_or_default();
+    if accounts.is_empty() {
+        bail!("There are no accounts on the phone yet. Add one in the Tether app on the phone or on the Codes page.");
+    }
+    if search.trim().is_empty() {
+        for a in &accounts {
+            println!("{}", crate::codes::label(a));
+        }
+        eprintln!("Run `tether code <name>` to copy one's code.");
+        return Ok(());
+    }
+    let a = crate::codes::pick(&accounts, search).map_err(|e| {
+        if e.to_string().starts_with("No account") {
+            anyhow!("{e} Run `tether code` to list them.")
+        } else {
+            e
+        }
+    })?;
+    if list["confirm"] == true {
+        eprintln!("Confirm on your phone to send the code.");
+    }
+    let r = c
+        .call_slow(
+            "code_copy",
+            json!({"account": str_of(a, "id"), "from": "cli"}),
+        )
+        .await?;
+    println!("{}", str_of(&r, "code"));
+    let changes = r
+        .get("left")
+        .and_then(Value::as_u64)
+        .map(|left| format!(" It changes in {left} s."))
+        .unwrap_or_default();
+    if r["copied"] == true {
+        eprintln!(
+            "Copied the code for {}.{changes} It leaves the clipboard in 30 s.",
+            crate::codes::label(a)
+        );
+    } else {
+        eprintln!(
+            "Not copied: {}{changes}",
+            str_of(&r, "copyError").trim_end_matches('.').to_string() + "."
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

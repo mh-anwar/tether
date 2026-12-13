@@ -17,6 +17,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        LinkService.sync(this)
         Hub.onChange = { render() }
         render()
     }

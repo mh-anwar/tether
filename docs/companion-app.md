@@ -62,8 +62,10 @@ front, so a trip to Settings and back moves on by itself:
    (`MediaProjectionConfig.createConfigForDefaultDisplay`, API 34) so apps opened from the computer show.
    Turned down: the phone's overview and the window both say how to share again.
 
-Then the phone shows "Tether is ready": sharing state (with Stop sharing), paired computers (Remove),
-and any skipped step as a one-tap fix.
+Then the phone shows "Tether is ready": two-factor codes (how many accounts, whether the computer may ask,
+Open), sharing state (with Stop sharing), paired computers (Remove), and any skipped step as a one-tap
+fix. Every step screen also opens two-factor codes, and the accessibility step can be skipped by someone
+who only wants codes (authenticator.md); the overview then says sharing is off and opens Accessibility.
 
 What the user never does: Developer options, Wireless debugging, pairing codes, cables, or anything again
 after a reboot or a network change.
@@ -159,6 +161,10 @@ video frame (a JPEG). Frames over 16 MiB close the connection.
 | `{"type":"state","state":S}` | Sharing state: `off`, `asking` (waiting for "Start now"), `on`, `denied`, `stopped` |
 | `{"type":"error","code":C,"message":M}` | Something failed outside a request |
 | kind 2 frames | The screen, while sharing is on |
+
+Two-factor codes (`codes`, `code`, `codes-import`) use the same link and are in authenticator.md. The
+phone's hello lists `features` (`screen` while the accessibility service runs, `codes` while codes are on);
+an app without the field means `["screen"]`.
 
 ## Video
 

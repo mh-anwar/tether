@@ -154,6 +154,9 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **WebDriver package not found**: on Debian/Ubuntu it's `webkitgtk-webdriver`, not `webkit2gtk-driver`.
 - **Apps page shows "Reconnecting" in a test**: an earlier run left `$XDG_DATA_HOME/tether/apps-paired`;
   `wd.sh` removes it, `run.sh` doesn't.
+- **A window test says a new page's function doesn't exist ("Can't find variable")**: `tether-app` embeds
+  `ui/` when it compiles, and with a target folder copied from another checkout cargo kept the old binary.
+  `touch crates/tether-app/build.rs` before building.
 
 ## Updates
 - **Restart after an update starts nothing**: once a running binary's file is replaced, Linux reports its
@@ -367,6 +370,14 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **`mdns_discovery_uses_tls_and_pairing` times out after Android work on the same machine**: the adb
   server (started by any `adb` command, for example for an emulator) listens on UDP 5353 for its own
   mDNS and takes the test's unicast queries. `adb kill-server`, then run the test again.
+- **A phone answer's `type` field came back as `result`**: the phone's reply helper (`Server.kt`) sets
+  `type` to `result` on every answer, overwriting a field of the same name. Two-factor answers carry the
+  account kind as `kind`.
+- **Android lint fails with ByteOrderMark on a Kotlin file**: a literal U+FEFF in source (for stripping a
+  BOM from imported files) trips it. Write `"\uFEFF"`.
+- **`org.json` calls return null or 0 in Android unit tests**: the android.jar stub has no bodies
+  (`unitTests.isReturnDefaultValues`). Tests that parse JSON need the real `org.json` as a
+  `testImplementation`.
 
 ## Idle cost and features
 - **`pactl subscribe` prints nothing for minutes**: it writes a line only when something changes, so

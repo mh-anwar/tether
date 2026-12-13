@@ -23,10 +23,13 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     let service = Service::start(cfg.core()).await?;
     info!("running as \"{}\"", service.identity().device_name);
     let off = cfg.features_off();
-    if !off.is_empty() || !cfg.features.apps {
+    if !off.is_empty() || !cfg.features.apps || !cfg.features.codes {
         let mut names: Vec<&str> = off.iter().map(|f| f.label()).collect();
         if !cfg.features.apps {
             names.push("Phone apps");
+        }
+        if !cfg.features.codes {
+            names.push("Two-factor codes");
         }
         info!("turned off: {}", names.join(", "));
     }

@@ -1,0 +1,78 @@
+{
+  "services": [
+    {
+      "name": "GitLab",
+      "secret": "JBSWY3DPEHPK3PXP",
+      "updatedAt": 1700000000000,
+      "serviceTypeID": "x",
+      "otp": {
+        "label": "GitLab:me",
+        "account": "me",
+        "issuer": "GitLab",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1",
+        "tokenType": "TOTP",
+        "source": "Link"
+      },
+      "order": {
+        "position": 0
+      },
+      "icon": {
+        "selected": "Label",
+        "label": {
+          "text": "GL",
+          "backgroundColor": "Orange"
+        }
+      }
+    },
+    {
+      "name": "Shop",
+      "secret": "KRSXG5CTMVRXEZLUKN2HE2LOM4",
+      "otp": {
+        "account": "",
+        "label": "buyer",
+        "digits": 8,
+        "period": 60,
+        "algorithm": "SHA512",
+        "tokenType": "TOTP"
+      },
+      "order": {
+        "position": 1
+      }
+    },
+    {
+      "name": "Valve",
+      "secret": "KRSXG5CTMVRXEZLUKN2HE2LOM4",
+      "otp": {
+        "account": "gamer",
+        "tokenType": "STEAM",
+        "digits": 5,
+        "period": 30,
+        "algorithm": "SHA1"
+      },
+      "order": {
+        "position": 2
+      }
+    },
+    {
+      "name": "Counter",
+      "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      "otp": {
+        "account": "c",
+        "tokenType": "HOTP",
+        "digits": 6,
+        "counter": 3,
+        "algorithm": "SHA1"
+      },
+      "order": {
+        "position": 3
+      }
+    }
+  ],
+  "groups": [],
+  "updatedAt": 1700000000000,
+  "schemaVersion": 4,
+  "appVersionCode": 5000000,
+  "appOrigin": "android"
+}

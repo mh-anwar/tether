@@ -1,5 +1,6 @@
-// Tether for Android: shares the phone's screen with Tether on a computer and taps and types for it.
-// No libraries beyond the Kotlin standard library, so it builds from source for F-Droid as is.
+// Tether for Android: shares the phone's screen with Tether on a computer and taps and types for it,
+// and keeps two-factor codes for it. One library, zxing-android-embedded (Apache-2.0, on Maven
+// Central, no Google Play Services) for scanning QR codes, so it still builds from source for F-Droid.
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -69,8 +70,12 @@ android {
         abortOnError = true
         warningsAsErrors = false
     }
+    testOptions {
+        // Android's own classes are stubs on the computer; the tests use only plain JVM code.
+        unitTests.isReturnDefaultValues = true
+    }
     dependenciesInfo {
-        // F-Droid can't verify Google's signed dependency block; there are no dependencies anyway.
+        // F-Droid can't verify Google's signed dependency block.
         includeInApk = false
         includeInBundle = false
     }
@@ -80,4 +85,12 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
     }
+}
+
+dependencies {
+    // The camera screen for scanning two-factor QR codes; depends only on zxing core.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub in unit tests; this is the same API, for the importer's tests.
+    testImplementation("org.json:json:20240303")
 }

@@ -204,6 +204,16 @@ Use the stand-ins here rather than the real adb: its server listens on localhost
   sign it with the debug key (`apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android`)
   to install it on the emulator and check that R8 kept everything.
 
+## Two-factor codes
+See authenticator.md (Tests). In short: `cargo test -p tether-core otp`, `cargo test -p tether --test
+screen_e2e two_factor`, `testing/ui/wd.sh testing/ui/test_codes.py`, and `./gradlew testDebugUnitTest` in
+`android/tether-screen`. On the emulator the Tether Screen steps above apply without the accessibility
+line; `adb shell pm grant app.tether.screen android.permission.POST_NOTIFICATIONS` so confirmations can
+show. Codes screens block screenshots (FLAG_SECURE); in a debug build,
+`adb shell "run-as app.tether.screen sh -c 'mkdir -p files && touch files/allow-screenshots'"` lifts that
+for checking them by eye. `uiautomator` restarts the accessibility service, which drops the computer's
+connection; don't run it while a request waits.
+
 ## Window pages: Files, Contacts, Keyboard, Devices
 `test_window.py` covers each, and writes light and dark screenshots of them plus 720 and 1000 px layouts to
 `$TETHER_SHOTS` (default: `shots/` next to the test's config folder); the README's pictures in

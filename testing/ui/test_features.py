@@ -1,7 +1,7 @@
 """Settings > Features and the background switch, against the real window and service.
 
 Run: testing/ui/wd.sh testing/ui/test_features.py (fake phone paired once, like the other tests).
-Turns Messages and Phone apps off: the service restarts, and their pages, Ctrl+K entries and settings
+Turns Messages, Phone apps and Two-factor codes off: the service restarts, and their pages, Ctrl+K entries and settings
 go; then turns them back on. Also checks "Keep running in the background" is saved.
 """
 
@@ -36,10 +36,15 @@ def palette_labels():
 
 def set_feature(key, on):
     w.until(lambda _: d.execute_script("return !!settings.data && !settings.saving"))
-    field = w.until(EC.presence_of_element_located((By.CSS_SELECTOR, f"[data-key=feature-{key}]")))
-    if field.is_selected() != on:
-        d.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
-        field.click()
+
+    # Settings can redraw under us while the service restarts from an earlier change: look again.
+    def flip(_):
+        field = d.find_element(By.CSS_SELECTOR, f"[data-key=feature-{key}]")
+        if field.is_selected() != on:
+            d.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
+            field.click()
+        return True
+    w.until(flip)
 
 
 def features_tab():
@@ -54,7 +59,7 @@ try:
     features_tab()
     rows = d.find_elements(By.CSS_SELECTOR, "[data-key^=feature-]")
     keys = [r.get_attribute("data-key") for r in rows]
-    for key in ["messages", "notifications", "clipboard", "media", "files", "calls", "apps"]:
+    for key in ["messages", "notifications", "clipboard", "media", "files", "calls", "apps", "codes"]:
         assert f"feature-{key}" in keys, keys
     d.save_screenshot(str(shots / "features.png"))
 
@@ -69,6 +74,11 @@ try:
     w.until(lambda _: d.execute_script("return state.me?.features?.apps === false"))
     w.until(lambda _: "Apps" not in nav_labels())
     assert "Show phone apps" not in palette_labels()
+    features_tab()
+    set_feature("codes", False)
+    w.until(lambda _: d.execute_script("return state.me?.features?.codes === false"))
+    w.until(lambda _: "Codes" not in nav_labels())
+    assert "Show two-factor codes" not in palette_labels(), palette_labels()
     # A page that is off can't be reached.
     d.execute_script("showView('messages')")
     assert d.execute_script("return state.view") == "devices"
@@ -84,23 +94,30 @@ try:
     features_tab()
     set_feature("apps", True)
     w.until(lambda _: d.execute_script("return state.me?.features?.apps === true"))
-    w.until(lambda _: "Messages" in nav_labels() and "Apps" in nav_labels())
+    features_tab()
+    set_feature("codes", True)
+    w.until(lambda _: d.execute_script("return state.me?.features?.codes === true"))
+    w.until(lambda _: all(p in nav_labels() for p in ["Messages", "Apps", "Codes"]))
 
     # Keep running in the background: saved, and the hint says what off means.
     w.until(EC.element_to_be_clickable((By.XPATH, "//button[.//span[text()='Settings']]"))).click()
     w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=general]"))).click()
     w.until(lambda _: d.execute_script("return !!settings.data && !settings.saving"))
-    field = w.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=set-keep_running]")))
-    assert field.is_selected()
-    d.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
-    field.click()
+    keep = (By.CSS_SELECTOR, "[data-key=set-keep_running]")
+    w.until(lambda _: d.find_element(*keep).is_selected())
+
+    def click_keep(_):
+        field = d.find_element(*keep)
+        d.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
+        field.click()
+        return True
+    w.until(click_keep)
     w.until(lambda _: json.loads(cfg.read_text()).get("keep_running") is False)
     w.until(lambda _: "quits Tether" in d.find_element(By.XPATH, "//label[.//input[@data-key='set-keep_running']]").text)
     d.save_screenshot(str(shots / "keep-running.png"))
-    field = d.find_element(By.CSS_SELECTOR, "[data-key=set-keep_running]")
-    field.click()
+    w.until(click_keep)
     w.until(lambda _: json.loads(cfg.read_text()).get("keep_running") is True)
-    print("PASSED: Features tab, Messages and Phone apps off and on (pages, Ctrl+K, settings), keep running switch")
+    print("PASSED: Features tab, Messages, Phone apps and Two-factor codes off and on (pages, Ctrl+K, settings), keep running switch")
 finally:
     d.quit()
     # Leave the shared test folder as found, even after a failure: the other window tests expect

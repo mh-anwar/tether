@@ -27,7 +27,7 @@
   Payload-bearing packets (files, icons) are handled in `service`, which owns the network.
 
 ## Features that can be turned off (Settings > Features)
-`config.json` `features: {messages, notifications, media, files, calls, apps}` (all on by default) plus
+`config.json` `features: {messages, notifications, media, files, calls, apps, codes}` (all on by default) plus
 `clipboard_sync`. Off means the work stops, enforced in three places: `tether_core::plugins::Feature`
 maps each to its packet types, which leave our identity's capabilities (the phone then doesn't load the
 plugin, docs/protocol.md section 6), and the service neither sends them (`Service::send` returns
@@ -37,6 +37,8 @@ API refuses the feature's actions (`config::method_off`) and answers its lists e
 `features` for the window, which hides the pages, Ctrl+K entries and settings (`ui/features.js`); the
 tray drops the notification rows. A change restarts the service, since capabilities go out only when
 the phone connects. With Messages off, cached texts aren't loaded and the next cache write leaves them out.
+`apps` and `codes` have no KDE Connect packets: off refuses their API methods (`apps_*`, `codes_*`,
+`code_*`; `screen_*`, the phone app's pairing, only when both are off) and their agent tools.
 
 ## Closing and quitting
 Closing the window ends the window's process (WebKit helpers included); the service and tray stay,
