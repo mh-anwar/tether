@@ -11,7 +11,7 @@
         <item quantity="one">%1$d account on this phone.</item>
         <item quantity="other">%1$d accounts on this phone.</item>
     </plurals>
-    <string name="codes_computer_on">Your computer can ask for a code; agents on it need your yes here each time.</string>
+    <string name="codes_computer_on">Your computer can ask for a code, and so can AI agents you allow on it.</string>
     <string name="codes_step_hint">They work on this phone before setup is finished.</string>
     <string name="codes_computer_off">Your computer can\'t ask for codes right now: it\'s turned off in Two-factor codes.</string>
     <string name="codes_access_skip">Only here for two-factor codes? They work without this step. You can turn it on later from this screen.</string>
@@ -71,7 +71,7 @@
     <string name="codes_set_enabled">Answer code requests from your computer</string>
     <string name="codes_set_enabled_hint">Keeps a quiet notification while on. Only the computer you paired can ask.</string>
     <string name="codes_set_confirm">Confirm on this phone before sending a code</string>
-    <string name="codes_set_confirm_hint">Asks here for every code Tether\'s window or command shows. Requests from AI agents always ask.</string>
+    <string name="codes_set_confirm_hint">Asks here before every code, whoever asks: Tether\'s window, its command or an AI agent.</string>
     <string name="codes_set_lock">Unlock to see codes on this phone</string>
     <string name="codes_set_lock_hint">Asks for your fingerprint, face or screen lock when you open the codes here.</string>
     <string name="codes_lock_needs_screen_lock">Set a screen lock on the phone first.</string>

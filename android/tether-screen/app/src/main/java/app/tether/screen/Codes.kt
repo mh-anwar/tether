@@ -23,9 +23,11 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * - `codes`: the account list (issuer, name, kind; never the secret). With `current`, the current
  *   codes of time-based accounts too, unless that source has to be confirmed on the phone.
- * - `code`: one account's code, the seconds it stays valid and the next code. `from` says who asks:
- *   `window`, `cli` or `agent`. Agents always need a yes on the phone; the window and command line
- *   need one when "Confirm on this phone" is on.
+ * - `code`: one account's code, the seconds it stays valid and the next code. `from` says who asks
+ *   (`window`, `cli` or `agent`), shown when the phone asks. The phone asks when the request has
+ *   `confirm` (the computer's "Ask on my phone before an agent gets a code") or when "Confirm on
+ *   this phone" is on. Computers from before `confirm` never set it, so agents through them aren't
+ *   asked unless that switch is on (owner's decision, 2026-12-12).
  * - `codes-import`: a file or links (base64 `data`, optional `password`) read by [Importer]; a
  *   preview unless `save` is true. Accounts come in this way; none ever go out.
  */
@@ -46,9 +48,9 @@ object Codes {
         }
         val from = when (val f = msg.optString("from")) {
             "window", "cli", "agent" -> f
-            else -> "agent" // Unknown callers get the strictest treatment.
+            else -> "agent" // Unknown callers count as agents.
         }
-        val mustConfirm = from == "agent" || Vault.confirm(ctx)
+        val mustConfirm = mustConfirm(msg, Vault.confirm(ctx))
         when (msg.optString("type")) {
             "codes" -> {
                 val now = System.currentTimeMillis() / 1000
@@ -87,6 +89,9 @@ object Codes {
             }
         }
     }
+
+    /** Asks on the phone when the computer asks for it, or for every request with [confirmAll]. */
+    fun mustConfirm(msg: JSONObject, confirmAll: Boolean) = msg.optBoolean("confirm") || confirmAll
 
     private fun allowed(fp: String): Boolean {
         val now = SystemClock.elapsedRealtime()

@@ -125,8 +125,8 @@ object Vault {
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("enabled", true)
     fun setEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("enabled", on).apply()
 
-    /** Ask on the phone before sending a code to the computer's window or command line. Requests
-     *  from AI agents always ask. */
+    /** Ask on the phone before sending any code to the computer. Without it, only requests the
+     *  computer marks `confirm` ask (see [Codes]). */
     fun confirm(ctx: Context) = prefs(ctx).getBoolean("confirm", false)
     fun setConfirm(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("confirm", on).apply()
 
