@@ -171,15 +171,31 @@ impl Simulator {
         let listener = listener.ok_or("no free simulator discovery port")?;
         let mut identity = self.0.identity.clone();
         identity.tcp_port = Some(listener.local_addr()?.port());
-        let udp = UdpSocket::bind("0.0.0.0:0").await?;
-        udp.set_broadcast(true)?;
         let announcement = if mdns {
             crate::mdns::announcement(&identity, std::net::Ipv4Addr::LOCALHOST)
         } else {
             identity.to_packet().to_line()
         };
-        udp.send_to(&announcement, target).await?;
-        let (tcp, addr) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await??;
+        // Other mDNS responders (adb, a second Tether) also hold UDP 5353 with SO_REUSEPORT, and the
+        // kernel hands a unicast datagram to one of them by its source port. So an mDNS
+        // announcement is repeated from a fresh port until the daemon dials. A UDP identity goes
+        // once: the daemon dials on every one, and a second dial would replace the first link.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let (tcp, addr) = loop {
+            let udp = UdpSocket::bind("0.0.0.0:0").await?;
+            udp.set_broadcast(true)?;
+            udp.send_to(&announcement, target).await?;
+            let wait = if mdns {
+                Duration::from_millis(150)
+            } else {
+                Duration::from_secs(5)
+            };
+            match tokio::time::timeout(wait, listener.accept()).await {
+                Ok(accepted) => break accepted?,
+                Err(_) if mdns && tokio::time::Instant::now() < deadline => continue,
+                Err(e) => return Err(e.into()),
+            }
+        };
         self.attach(link::accept(tcp, addr, &identity, &self.0.tls).await?)
             .await;
         Ok(())

@@ -41,9 +41,10 @@ failures = []
 
 
 def check(name, fn):
+    started = time.monotonic()
     try:
         fn()
-        print(f"ok    {name}")
+        print(f"ok    {name} ({time.monotonic() - started:.1f} s)")
     except Exception as e:
         import traceback
         traceback.print_exc(limit=3)
@@ -144,10 +145,12 @@ try:
         if time.time() % 30 > 26:
             time.sleep(5)
         d.execute_script("loadCodes()")
-        time.sleep(1)
-        got = {who: digits.replace(" ", "") for who, digits, _ in rows()}
-        assert got["GitHub"] == totp("JBSWY3DPEHPK3PXP"), got
-        assert got["Cloud"] == totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256"), got
+        want = lambda: {"GitHub": totp("JBSWY3DPEHPK3PXP"), "Cloud": totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256")}
+        got = lambda: {who: digits.replace(" ", "") for who, digits, _ in rows()}
+        try:
+            wait.until(lambda _: got() == want())
+        except Exception:
+            raise AssertionError(f"{got()} != {want()}")
         shots("codes-list")
     check("codes match the accounts' secrets", codes_match)
 
