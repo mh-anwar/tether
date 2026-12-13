@@ -21,6 +21,10 @@ the seconds it has left. This works without the accessibility service; only phon
    Skip leaves it off, and the overview offers it later.
 5. Click a code (or Enter) to copy it. It leaves the clipboard after 30 seconds.
 
+Settings > Features > Two-factor codes turns the whole thing off on the computer: the Codes page, its
+Ctrl+K entries, `tether code` and the agents' tool go. Phone apps off leaves codes (and pairing the phone
+app from the Codes page) working.
+
 Moving from Aegis: in Aegis, Settings > Import & Export > Export, choose encrypted or not, then Share to
 Tether (or save the file and use Import). The app asks for the vault password if there is one,
 shows the accounts, marks the ones it already has, and adds the rest.

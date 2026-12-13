@@ -5,7 +5,7 @@
 mod support;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
-use support::{start_daemon_configured, Daemon, WAIT};
+use support::{start_daemon_configured, start_daemon_with, Daemon, WAIT};
 use tether_core::sim::Result;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},

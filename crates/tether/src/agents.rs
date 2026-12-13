@@ -442,6 +442,9 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         return Ok(phone_status(svc));
     }
     if tool.name == "get_two_factor_code" {
+        if !crate::config::running_features().codes {
+            bail!("Two-factor codes are turned off in Tether. The user can turn them on in the Tether window, Settings > Features.");
+        }
         return two_factor_code(svc, text(a, "account")?).await;
     }
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;

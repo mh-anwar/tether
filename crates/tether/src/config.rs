@@ -77,6 +77,9 @@ pub struct Features {
     pub files: bool,
     pub calls: bool,
     pub apps: bool,
+    /// Two-factor codes from the phone (docs/authenticator.md). Like phone apps, no KDE Connect
+    /// packets: off refuses the Codes page's methods, `tether code` and the agents' tool.
+    pub codes: bool,
 }
 
 impl Default for Features {
@@ -88,18 +91,20 @@ impl Default for Features {
             files: true,
             calls: true,
             apps: true,
+            codes: true,
         }
     }
 }
 
 impl Features {
-    pub const KEYS: [&'static str; 6] = [
+    pub const KEYS: [&'static str; 7] = [
         "messages",
         "notifications",
         "media",
         "files",
         "calls",
         "apps",
+        "codes",
     ];
 }
 
@@ -125,7 +130,10 @@ pub fn method_off(method: &str) -> Option<&'static str> {
         | "schedule_cancel" | "link_preview" => off(f.messages, "Messages"),
         m if m.starts_with("sms_attachment") => off(f.messages, "Messages"),
         m if m.starts_with("call_") && m != "call_status" => off(f.calls, "Calls"),
-        m if m.starts_with("apps_") || m.starts_with("screen_") => off(f.apps, "Phone apps"),
+        m if m.starts_with("apps_") => off(f.apps, "Phone apps"),
+        // Pairing the phone app (and forgetting it) serves codes as much as phone apps.
+        m if m.starts_with("screen_") => off(f.apps || f.codes, "Phone apps"),
+        m if m.starts_with("codes_") || m.starts_with("code_") => off(f.codes, "Two-factor codes"),
         "photos_list" | "photos_thumbs" | "photo_get" | "photo_copy" | "photo_save"
         | "photo_take" | "files_list" | "file_operation" | "screenshot_copy"
         | "screenshot_save" => off(f.files, "Photos and files"),

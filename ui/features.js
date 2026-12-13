@@ -11,12 +11,13 @@ const FEATURES = [
   ['files', 'Photos and files', "The phone's photos and files, and taking photos with its camera."],
   ['calls', 'Calls', 'Incoming calls shown here, and calls through this computer over Bluetooth.'],
   ['apps', 'Phone apps', 'Phone apps in their own windows on this computer.'],
+  ['codes', 'Two-factor codes', 'Sign-in codes from the authenticator in the Tether app on your phone.'],
 ];
 
 function featureOn(key) { return state.me?.features?.[key] !== false; }
 
 // Pages that belong to one feature.
-const VIEW_FEATURE = { messages: 'messages', calls: 'calls', apps: 'apps', photos: 'files', files: 'files' };
+const VIEW_FEATURE = { messages: 'messages', calls: 'calls', apps: 'apps', photos: 'files', files: 'files', codes: 'codes' };
 function viewAllowed(view) { return !VIEW_FEATURE[view] || featureOn(VIEW_FEATURE[view]); }
 function homeView() { return featureOn('messages') ? 'messages' : 'devices'; }
 

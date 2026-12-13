@@ -170,6 +170,46 @@ async fn features_turned_off_are_neither_advertised_sent_nor_kept() -> Result<()
 }
 
 #[tokio::test]
+async fn two_factor_codes_have_their_own_switch_and_pair_with_phone_apps_off() -> Result<()> {
+    // Codes off: the Codes page, `tether code` and the window's copy are refused.
+    let api = start_daemon_configured(false, &[], json!({"features": {"codes": false}})).await?;
+    for (method, params) in [
+        ("codes_status", json!({})),
+        ("code_get", json!({"account": "x", "from": "window"})),
+        ("code_copy", json!({"account": "x", "from": "cli"})),
+        (
+            "codes_import",
+            json!({"text": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"}),
+        ),
+    ] {
+        let err = api
+            .call(method, params)
+            .await
+            .err()
+            .ok_or_else(|| format!("{method} went through"))?;
+        assert!(
+            err.to_string().contains("Two-factor codes is turned off"),
+            "{method}: {err}"
+        );
+    }
+    let features = api.call("identity", json!({})).await?["features"].clone();
+    assert_eq!(features["codes"], false);
+    assert_eq!(features["apps"], true);
+    drop(api);
+
+    // Phone apps off, codes on: the Codes page can still pair the phone app.
+    let api = start_daemon_configured(false, &[], json!({"features": {"apps": false}})).await?;
+    let sim = api.paired().await?;
+    let mark = sim.received().len();
+    api.call("screen_pair", json!({"device": sim.identity().device_id}))
+        .await?;
+    sim.wait_for("kdeconnect.share.request", json!({}), mark, WAIT)
+        .await?;
+    assert!(api.call("apps_status", json!({})).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn media_turned_off_sends_no_player_requests() -> Result<()> {
     let api = start_daemon_configured(false, &[], json!({"features": {"media": false}})).await?;
     let sim = api.sim().await?;
