@@ -10,14 +10,15 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 
 - Q20 **Launch plan** (docs/positioning.md, "Going viral"): order agreed: public repo (done), Flathub,
   demo video, then posts. 2026-12-12: our own Flatpak repository is live (Q47), so people can install and
-  get updates without Flathub; the launch release is now 1.3.0 (Q48). Next for the owner: the demo video.
+  get updates without Flathub; 1.3.0 and 1.3.1 are out. Next for the owner: the demo video.
 - Q17 **Flathub submission, by the owner** (docs/flathub.md, "Flathub's rules"; the owner's checklist is
   docs/flathub-submission.md): Flathub forbids agent-written manifests and agent-opened or agent-answered
   submission PRs, wants AI-generated parts disclosed, everything built from source, and a longer public
   history. 2026-12-12: the app side is ready (a build without adb and scrcpy works through the Tether app
-  on the phone; metainfo complete). The owner wants to submit soon, after 1.3.0 is tagged, following
-  docs/flathub-submission.md personally; expect questions on history and AI use.
-- Q48 **Release 1.3.0**: approved by the owner 2026-12-12; goes out once the owner's settings PR merges.
+  on the phone; metainfo complete). 2026-12-13: Flathub's requirements page says apps that "have only
+  existed for a very short period of time will generally not be accepted", and reviewers may reject on
+  the extent of AI-generated code; the manifest must be the owner's own (no AI sample to edit). Advice
+  given: wait a few months of releases and users, or ask Flathub first about an exception.
 - Q49 **Owner's decisions, 2026-12-12**: agents get authenticator codes without asking by default (a switch,
   plus "ask on my phone first", off); the phone can unlock this computer (a switch, on); link previews
   for every link with one switch, as Google Messages does; the Flatpak repository key was replaced so an
@@ -28,6 +29,10 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 - Q62 **Agent codes on the emulator**: ask the Tether app for a code as an agent with "Ask on my phone
   before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
   by unit tests and the stand-in phone only.
+- [~] Q63 **Battery, signal and notifications missing after the service restarts**: seen on the owner's
+  laptop with 1.3.1: the phone reconnects at once but sends nothing for 6+ minutes. Branch
+  `t3/restart-state` (agent reproducing with stock KDE Connect on the emulator). Done when: after
+  `systemctl --user restart tether` the window shows battery, signal and notifications within seconds.
 - Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
   made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
   account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
@@ -39,7 +44,7 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
-  owner: release 1.3.0 (Q48), then install the APK, follow the app's four steps and open an app from the
+  owner: install the APK (on the 1.3.1 release page), follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid submission (draft recipe in
   docs/companion-app.md) after that check.
@@ -163,6 +168,11 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
+- 2026-12-13: 1.3.0 released (#40), then 1.3.1 (#42) after the first real agent install on the
+  owner's laptop: the 2-minute broadcast made a connected phone reconnect every 2 minutes; `tether
+  update` now restarts the service; `tether-app --version`; INSTALL.md checks for an existing install.
+  README rebuilt around pictures and a paste-to-your-agent install (INSTALL.md); every release gets the
+  agent install block. Android unit tests run in CI. Test prune (#38), new repository key (#37).
 - 2026-12-12 (nine parallel agents, one PR each): Q46 stand-in scripts fixed and five of them in CI
   (#26); bug hunt, 19 fixes including a phone being able to unlock the computer, idle polling, caches that
   only grew and a window that stopped hearing service events (#28); Flathub readiness, our own signed
