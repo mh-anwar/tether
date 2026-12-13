@@ -49,28 +49,45 @@
     <string name="start_word_15">Share screen</string>
     <string name="phone_settings_title">On this phone</string>
 
-    <!-- Ready: the overview -->
-    <string name="ready_title">Tether is ready</string>
-    <string name="ready_body">Open an app on your computer, in Tether\'s Apps page. This phone asks once to share its screen: tap %1$s.</string>
-    <string name="row_paired">Paired with %1$s</string>
-    <string name="row_access_on">Accessibility: on</string>
-    <string name="row_notifications_off">Notifications: off</string>
-    <string name="row_background_limited">Background use: limited by Android</string>
-    <string name="row_background_ok">Background use: allowed</string>
+    <!-- The main screen, once setup is done -->
+    <string name="hub_connected">Connected to %1$s</string>
+    <string name="hub_not_connected">Not connected</string>
+    <string name="hub_problem">Can\'t take connections</string>
+    <string name="computer_connected">Connected</string>
+    <string name="computer_not_connected">Paired, not connected</string>
     <string name="pair_another">To pair another computer, send a pairing link from Tether on it.</string>
     <string name="remove">Remove</string>
+    <string name="remove_named">Remove %1$s</string>
     <string name="removed">%1$s removed</string>
     <string name="fix">Fix</string>
 
     <string name="share_title">Screen sharing</string>
-    <string name="share_idle">Off. It starts when you open an app on your computer.</string>
+    <string name="share_state_idle">Not sharing</string>
+    <string name="share_state_asking">Waiting for you</string>
+    <string name="share_state_on">Sharing</string>
+    <string name="share_state_denied">Turned down</string>
+    <string name="share_state_stopped">Sharing ended</string>
+    <string name="share_state_off">Off</string>
+    <string name="share_idle">Starts when you open a phone app on your computer. This phone asks once: tap %1$s.</string>
+    <string name="share_off">Phone apps on your computer need Tether turned on in Accessibility.</string>
     <string name="share_asking">Your computer is waiting. Tap %1$s in the question on this phone.</string>
     <string name="share_on">Sharing this screen with %1$s.</string>
     <string name="share_on_unknown">Sharing this screen with your computer.</string>
     <string name="share_denied">You turned sharing down. To share, choose Share again in the Phone screen window on your computer, then tap %1$s here.</string>
     <string name="share_stopped">Sharing ended. Your computer can ask again from its Phone screen window.</string>
     <string name="stop_sharing">Stop sharing</string>
-    <string name="connected_to">Connected to %1$s.</string>
+
+    <string name="setting_access">Accessibility</string>
+    <string name="setting_access_on">On</string>
+    <string name="setting_access_off">Off</string>
+    <string name="setting_access_stuck">On, but not running. Turn it off and on again.</string>
+    <string name="setting_background">Runs in the background</string>
+    <string name="setting_background_on">Allowed</string>
+    <string name="setting_background_off">Limited by Android</string>
+    <string name="setting_notifications">Notifications</string>
+    <string name="setting_notifications_on">On</string>
+    <string name="setting_notifications_off">Off</string>
+    <string name="setting_samsung">Samsung battery limits</string>
     <string name="port_busy">Another app is using the network port Tether needs (1765). Tether keeps trying; restarting the phone usually frees it.</string>
 
     <!-- Pairing link -->

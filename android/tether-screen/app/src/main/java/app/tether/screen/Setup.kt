@@ -16,12 +16,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.widget.LinearLayout
-import android.widget.Toast
 
 /**
  * What Android makes a person do before the computer can use this phone (docs/companion-app.md,
- * "What Android makes the user do"), one screen per step, then an overview. Each step is read from
- * the phone itself every time the app comes to the front, so going to Settings and back moves on.
+ * "What Android makes the user do"), one screen per step, then the main screen (HubScreen.kt). Each
+ * step is read from the phone itself every time the app comes to the front, so going to Settings and
+ * back moves on.
  */
 object Setup {
     enum class Step { PAIR, ACCESS, NOTIFICATIONS, BATTERY }
@@ -110,7 +110,7 @@ object Setup {
     fun openAppInfo(a: Activity) =
         open(a, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null)), Intent(Settings.ACTION_SETTINGS))
 
-    private fun askNotifications(a: Activity) {
+    fun askNotifications(a: Activity) {
         val p = prefs(a)
         // Android shows its question at most twice; after that only the app's settings can turn it on.
         if (Build.VERSION.SDK_INT >= 33 && (!p.getBoolean("asked-notifications", false) ||
@@ -124,7 +124,7 @@ object Setup {
     }
 
     @Suppress("BatteryLife") // An app the computer reaches over Wi-Fi is the case this exists for.
-    private fun askBackground(a: Activity) {
+    fun askBackground(a: Activity) {
         val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", a.packageName, null))
         open(a, i, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     }
@@ -146,8 +146,15 @@ object Setup {
     fun render(a: Activity, body: LinearLayout, refresh: () -> Unit) {
         body.removeAllViews()
         when (val step = next(a)) {
-            null -> ready(a, body, refresh)
-            else -> step(a, body, step, refresh)
+            null -> HubScreen.render(a, body, refresh)
+            else -> {
+                // The main screen draws its own canvas and margins; a step has the plain page.
+                (body.parent as? android.view.View)?.background = null
+                HubScreen.themeBars(a)
+                val p = Ui.dp(a, 20)
+                body.setPadding(p, p, p, p)
+                step(a, body, step, refresh)
+            }
         }
     }
 
@@ -219,90 +226,4 @@ object Setup {
     }
 
     fun openCodes(a: Activity) = a.startActivity(Intent(a, CodesActivity::class.java))
-
-    private fun ready(a: Activity, body: LinearLayout, refresh: () -> Unit) {
-        val start = startWord(a)
-        val sharing = accessibilityOn(a) && ScreenService.instance != null
-        body.addView(Ui.title(a, a.getString(R.string.ready_title)))
-        body.addView(Ui.text(a, if (sharing) a.getString(R.string.ready_body, start) else a.getString(R.string.codes_ready_body)))
-        Server.error?.let { body.addView(Ui.text(a, it)) }
-
-        codes(a, body)
-
-        body.addView(Ui.heading(a, a.getString(R.string.share_title)))
-        if (!sharing) {
-            // The accessibility step was skipped, or Android turned the service off since.
-            body.addView(Ui.text(a, a.getString(R.string.codes_share_off)))
-            body.addView(Ui.secondary(a, a.getString(R.string.open_accessibility)) { openAccessibility(a) })
-        } else {
-            share(a, body, start)
-        }
-        pairedAndSettings(a, body, refresh)
-    }
-
-    private fun codes(a: Activity, body: LinearLayout) {
-        body.addView(Ui.heading(a, a.getString(R.string.codes_title)))
-        val count = try {
-            Vault.accounts(a).size
-        } catch (e: Exception) {
-            Log.d(TAG, "vault: $e")
-            -1
-        }
-        body.addView(Ui.text(a, when {
-            count < 0 -> a.getString(R.string.codes_vault_broken)
-            count == 0 -> a.getString(R.string.codes_main_intro)
-            else -> a.resources.getQuantityString(R.plurals.codes_count, count, count)
-        }))
-        body.addView(Ui.text(a, a.getString(if (Vault.enabled(a)) R.string.codes_computer_on else R.string.codes_computer_off)))
-        body.addView(Ui.secondary(a, a.getString(R.string.codes_open)) { openCodes(a) })
-    }
-
-    private fun share(a: Activity, body: LinearLayout, start: String) {
-        val connected = Hub.connectedNames()
-        val who = connected.firstOrNull()
-        body.addView(Ui.text(a, when {
-            CaptureService.running -> if (who != null) a.getString(R.string.share_on, who) else a.getString(R.string.share_on_unknown)
-            Hub.sharing == "asking" -> a.getString(R.string.share_asking, start)
-            Hub.sharing == "denied" -> a.getString(R.string.share_denied, start)
-            Hub.sharing == "stopped" -> a.getString(R.string.share_stopped)
-            else -> a.getString(R.string.share_idle)
-        }))
-        if (CaptureService.running) {
-            body.addView(Ui.primary(a, a.getString(R.string.stop_sharing)) { CaptureService.stop(byPerson = true) })
-        } else if (who != null) {
-            body.addView(Ui.text(a, a.getString(R.string.connected_to, connected.joinToString(", "))))
-        }
-    }
-
-    private fun pairedAndSettings(a: Activity, body: LinearLayout, refresh: () -> Unit) {
-        body.addView(Ui.heading(a, a.getString(R.string.pair_step_title)))
-        for (d in Store.desktops(a)) {
-            body.addView(Ui.row(a,
-                Ui.text(a, a.getString(R.string.row_paired, d.name)).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                },
-                Ui.secondary(a, a.getString(R.string.remove)) {
-                    Store.remove(a, d.fp)
-                    Hub.sessions.filter { it.desktop.fp == d.fp }.forEach { it.close() }
-                    Toast.makeText(a, a.getString(R.string.removed, d.name), Toast.LENGTH_SHORT).show()
-                    refresh()
-                },
-            ))
-        }
-        body.addView(Ui.text(a, a.getString(R.string.pair_another)))
-
-        body.addView(Ui.heading(a, a.getString(R.string.phone_settings_title)))
-        if (accessibilityOn(a)) body.addView(Ui.text(a, a.getString(R.string.row_access_on)))
-        if (!notificationsAllowed(a)) {
-            body.addView(Ui.text(a, a.getString(R.string.row_notifications_off)))
-            body.addView(Ui.secondary(a, a.getString(R.string.allow_notifications)) { askNotifications(a) })
-        }
-        if (backgroundAllowed(a)) {
-            body.addView(Ui.text(a, a.getString(R.string.row_background_ok)))
-        } else {
-            body.addView(Ui.text(a, a.getString(R.string.row_background_limited)))
-            body.addView(Ui.secondary(a, a.getString(R.string.allow_background)) { askBackground(a) })
-        }
-        if (samsung()) body.addView(Ui.text(a, a.getString(R.string.battery_step_samsung)))
-    }
 }

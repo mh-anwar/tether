@@ -41,6 +41,8 @@ separately in your global instructions; they still apply.
 - After fixing a bug, search for the same bug elsewhere (same helper, sibling plugins, the other side of the
   protocol) and fix or report it. Say what else you changed.
 - Flow: search, read the relevant ranges, edit, run the cheapest check, inspect the diff. Read each file once.
+- For Rust code, prefer the LSP tool (rust-analyzer: definitions, references, callers) over grepping for a
+  symbol; `rust-analyzer.toml` keeps it on its own target dir and off save-time checks.
   Skip `target/`, `Cargo.lock`, generated code and vendored sources.
 - Context budget: keep raw output out of context. Filter at the source (`| grep`, `| tail -30`) or save to a scratch
   file and grep it. This covers cargo output, logs, packet captures and JSON.

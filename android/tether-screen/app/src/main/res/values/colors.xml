@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#2459D6</color>
+
+    <!-- The main screen, in the desktop app's tokens (ui/style.css); values-night has its dark ones. -->
+    <color name="hub_canvas">#F2F4F7</color>
+    <color name="hub_card">#FFFFFF</color>
+    <color name="hub_border">#E1E5EB</color>
+    <color name="hub_divider">#EEF0F3</color>
+    <color name="hub_text">#13161B</color>
+    <color name="hub_text_2">#5B6472</color>
+    <color name="hub_muted">#9AA3B0</color>
+    <color name="hub_accent">#2456D3</color>
+    <color name="hub_accent_text">#FFFFFF</color>
+    <color name="hub_accent_soft">#E7EDFC</color>
+    <color name="hub_accent_ink">#1C46B0</color>
+    <color name="hub_ok">#1B7F47</color>
+    <color name="hub_ok_soft">#E3F4EA</color>
+    <color name="hub_warn">#A55300</color>
+    <color name="hub_warn_soft">#FDF0E1</color>
+    <!-- The logo keeps the brand blue in both themes, like the launcher icon. -->
+    <color name="hub_logo">#2456D3</color>
 </resources>
