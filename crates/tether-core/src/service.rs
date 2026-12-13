@@ -42,8 +42,25 @@ const PAIR_MAX_SKEW_SECS: i64 = 1800;
 const TICK: Duration = Duration::from_secs(5);
 /// While a paired device is away, announce and dial its last address this often.
 const RECONNECT_EVERY: Duration = Duration::from_secs(15);
-/// Otherwise announce occasionally so new phones find us.
+/// With no paired device connected, announce occasionally so phones find us.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(120);
+
+/// How often to broadcast our announcement: never while a paired device is connected, often while
+/// paired devices are all away, now and then otherwise. A connected phone dials back on every
+/// broadcast and the new link replaces the live one (protocol.md 1.1), so broadcasting every 2
+/// minutes made a connected phone reconnect and resend its state each time. Upstream broadcasts only
+/// at start and on network changes (`K:...lanlinkprovider.cpp` `onStart`, `onNetworkChange`); a new
+/// phone announces itself when its app opens, and we dial it then. A second paired phone that is
+/// away still gets its unicast announcement and redial every 15 s from `tick`.
+fn announce_interval(paired_missing: bool, paired_connected: bool) -> Option<Duration> {
+    if paired_connected {
+        None
+    } else if paired_missing {
+        Some(RECONNECT_EVERY)
+    } else {
+        Some(ANNOUNCE_EVERY)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -1633,6 +1650,12 @@ impl Inner {
     }
 
     /// Expires pairing requests and redials paired devices that went away.
+    fn paired_connected(&self) -> bool {
+        self.lock()
+            .values()
+            .any(|d| matches!(d.pair, Pair::Paired) && d.link.is_some())
+    }
+
     fn tick(self: &Arc<Self>) -> bool {
         let mut changed = vec![];
         let mut dial = vec![];
@@ -1973,12 +1996,8 @@ async fn maintenance_loop(inner: Arc<Inner>) {
             last_announce = Instant::now();
         }
         let missing = inner.tick();
-        let every = if missing {
-            RECONNECT_EVERY
-        } else {
-            ANNOUNCE_EVERY
-        };
-        if last_announce.elapsed() >= every {
+        let every = announce_interval(missing, inner.paired_connected());
+        if every.is_some_and(|e| last_announce.elapsed() >= e) {
             inner.announce().await;
             last_announce = Instant::now();
         }
@@ -2151,6 +2170,14 @@ fn reserve_path(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_broadcasts_while_a_paired_phone_is_connected() {
+        assert_eq!(announce_interval(false, true), None);
+        assert_eq!(announce_interval(true, true), None);
+        assert_eq!(announce_interval(true, false), Some(RECONNECT_EVERY));
+        assert_eq!(announce_interval(false, false), Some(ANNOUNCE_EVERY));
+    }
 
     #[tokio::test]
     async fn icon_cache_is_pruned_without_touching_other_files() -> std::io::Result<()> {
