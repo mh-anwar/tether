@@ -281,7 +281,7 @@ uses the same API. Native GTK file selection adds rfd with only its gtk3 backend
   `default` opens the window. Screenshots get Copy/Save instead. A silent update only refreshes a pop-up
   still on screen whose icon arrived late; it never pops one up.
 - `received` owns shared text's clipboard and handles file notifications and xdg-open with the window
-  closed. The window keeps recent transfers in a "Received from your phone" section at the top of its notifications column (progress while receiving or sending); `received_list` recovers the
+  closed. The window keeps recent transfers in a "Received from your phone" section at the top of its notifications drawer (progress while receiving or sending); `received_list` recovers the
   daemon's recent completed files when reopening it. `share_files` sends one batch sequentially.
 ## Phone controls for this computer
 

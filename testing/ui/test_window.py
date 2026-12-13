@@ -65,6 +65,12 @@ def click(text):
     wait.until(go)
 
 
+def settings_tab(name):
+    # Devices and Keyboard are tabs in Settings.
+    click("Settings")
+    wait.until(EC.element_to_be_clickable((By.XPATH, f"//*[@role='tab'][normalize-space(.)='{name}']"))).click()
+
+
 def text_shown(text):
     # The element whose own text holds it, so hidden text elsewhere on the page doesn't count.
     wait.until(EC.visibility_of_element_located(
@@ -82,19 +88,73 @@ try:
     check("window connects to the phone", lambda: text_shown("Connected"))
     check("conversations load", lambda: wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".threads > *")))
 
-    def notifications_panel():
-        # Closed until opened; the choice is remembered across windows (and across test runs, so start closed).
+    def sidebar():
+        # Seven pages in the sidebar; Contacts, Keyboard and Devices live in Messages, Calls and Settings.
+        labels = d.execute_script("return [...document.querySelectorAll('.nav button .label:not(.count)')].map((e) => e.textContent)")
+        assert labels == ["Messages", "Calls", "Apps", "Photos", "Files", "Codes", "Settings"], labels
+        # The phone's status line says in words what its dot shows in colour.
+        said = d.execute_script("return document.querySelector('.phone-card .status .sr-only').textContent")
+        assert said.startswith("Connected") and "battery 82%" in said, said
+    check("sidebar: short page list and the phone's status in words", sidebar)
+
+    def notifications_drawer():
+        # Closed at the start; the bell next to the phone's name opens it over any page.
         if d.execute_script("return state.feedOpen"):
             d.execute_script("toggleFeed()")
-        assert not d.find_element(By.CSS_SELECTOR, ".feed").is_displayed()
-        click("Notifications")
-        wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".feed").is_displayed())
+        shown = lambda: d.find_element(By.CSS_SELECTOR, ".feed").is_displayed()
+        assert not shown()
+        bell = lambda attr: d.execute_script("return document.querySelector('[data-key=bell]').getAttribute(arguments[0])", attr)
+        count = d.execute_script("return Object.keys(state.notifications).length")
+        assert bell("aria-label") == (f"Notifications, {count} new" if count else "Notifications"), bell("aria-label")
+        assert bell("aria-expanded") == "false"
+        # Keyboard: Enter opens it and focus goes in; Escape closes it and focus is back on the bell.
+        d.execute_script("document.querySelector('[data-key=bell]').focus()")
+        d.switch_to.active_element.send_keys(Keys.ENTER)
+        wait.until(lambda _: shown())
+        assert bell("aria-expanded") == "true"
+        assert d.execute_script("return !!document.activeElement.closest('.feed')"), "focus didn't move into the drawer"
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not shown())
+        assert d.switch_to.active_element.get_attribute("data-key") == "bell", "focus didn't return to the bell"
+        # From another page: the close button, then a click outside, close it.
+        d.execute_script("showView('settings')")
+        d.find_element(By.CSS_SELECTOR, "[data-key=bell]").click()
+        wait.until(lambda _: shown())
         d.find_element(By.CSS_SELECTOR, "[data-key=feed-close]").click()
-        wait.until(lambda _: not d.find_element(By.CSS_SELECTOR, ".feed").is_displayed())
-        assert d.execute_script("return localStorage.getItem('tether.feedOpen')") == "false"
-        click("Notifications")  # later steps use the panel
-        wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".feed").is_displayed())
-    check("Notifications panel opens and closes", notifications_panel)
+        wait.until(lambda _: not shown())
+        d.find_element(By.CSS_SELECTOR, "[data-key=bell]").click()
+        wait.until(lambda _: shown())
+        d.find_element(By.CSS_SELECTOR, ".settings-page h1").click()
+        wait.until(lambda _: not shown())
+        # One click on a page in the sidebar both closes the drawer and opens the page.
+        d.find_element(By.CSS_SELECTOR, "[data-key=bell]").click()
+        wait.until(lambda _: shown())
+        d.find_element(By.CSS_SELECTOR, ".nav button[aria-label^='Messages']").click()
+        wait.until(lambda _: not shown())
+        assert d.execute_script("return state.view") == "messages"
+        d.find_element(By.CSS_SELECTOR, "[data-key=bell]").click()  # later steps use the drawer
+        wait.until(lambda _: shown())
+    check("notifications drawer opens from the bell; Escape, close and a click outside close it", notifications_drawer)
+
+    def phone_menu():
+        # Ring, Ping and the rest are in the menu next to the phone's name, keyboard first.
+        d.execute_script("document.querySelector('[data-key=phone-more]').focus()")
+        d.switch_to.active_element.send_keys(Keys.ENTER)
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".msg-menu[role=menu]"))
+        items = d.execute_script("return [...document.querySelectorAll('.msg-menu [role=menuitem]')].map((b) => b.textContent)")
+        assert items[:2] == ["Ring my phone", "Ping my phone"], items
+        focused = lambda: d.execute_script("const e = document.activeElement; return e.dataset.key || e.textContent.trim()")
+        wait.until(lambda _: focused() == "Ring my phone")
+        d.switch_to.active_element.send_keys(Keys.ARROW_DOWN)
+        wait.until(lambda _: focused() == "Ping my phone")
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".msg-menu"))
+        assert focused() == "phone-more", f"focus didn't return to the menu button: {focused()}"
+        d.switch_to.active_element.send_keys(Keys.ENTER)
+        wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".msg-menu"))
+        d.switch_to.active_element.send_keys(Keys.ARROW_DOWN, Keys.ENTER)
+        text_shown("Ping sent")
+    check("the phone's menu rings and pings, by keyboard", phone_menu)
 
     def column_widths():
         handle = d.find_element(By.CSS_SELECTOR, ".resizer[data-part=rail]")
@@ -111,6 +171,8 @@ try:
     def copy_screenshot():
         if not os.environ.get("FAKE_SFTP"):
             raise RuntimeError("no stand-in file server (FAKE_SFTP); run wd.sh once more")
+        # Dragging a column edge in the step before was a click outside the drawer, which closes it.
+        d.execute_script("if (!state.feedOpen) toggleFeed()")
         card = wait.until(EC.visibility_of_element_located(
             (By.CSS_SELECTOR, "article.note-card[aria-label*='Screenshot saved']")))
         card.find_element(By.XPATH, ".//button[normalize-space(.)='Copy']").click()
@@ -162,7 +224,13 @@ try:
     check("Files browse, create, rename, upload, save, delete", files_page)
 
     def contacts_page():
-        click("Contacts")
+        # No sidebar entry: Contacts opens from Calls and from a new message.
+        d.execute_script("showView('calls')")
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=calls-contacts]"))).click()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".contact-card")))
+        d.execute_script("showView('messages')")
+        d.find_element(By.CSS_SELECTOR, ".list-head button[aria-label='New message']").click()
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=all-contacts]"))).click()
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".contact-card")))
         name = d.find_element(By.CSS_SELECTOR, ".contact-card h2").text
         d.find_element(By.CSS_SELECTOR, "[aria-label='Search contacts']").send_keys(name)
@@ -172,7 +240,7 @@ try:
     check("Contacts search and Text starts a conversation", contacts_page)
 
     def keyboard_page():
-        click("Keyboard")
+        settings_tab("Keyboard")
         text_shown("Pick KDE Connect Remote Keyboard")
         box = d.find_element(By.ID, "keyboard-box")
         box.send_keys("Hello", Keys.ARROW_LEFT, Keys.BACKSPACE, Keys.ENTER)
@@ -187,14 +255,14 @@ try:
     check("Keyboard streams text and special keys with acknowledgements", keyboard_page)
 
     def device_card():
-        click("Devices")
+        settings_tab("Devices")
         text_shown("Battery 82%")
         text_shown("5G signal")
         assert d.find_elements(By.XPATH, "//button[text()='Forget phone']")
     check("Devices page shows battery, signal and forget", device_card)
 
     def readiness_checklist():
-        click("Devices")
+        settings_tab("Devices")
         text_shown("Phone features")
         # The full list is folded away; only what needs doing shows at first.
         assert not d.find_element(By.CSS_SELECTOR, ".readiness-list").is_displayed()
@@ -528,7 +596,8 @@ try:
         text_shown("Take the photo on")
         wait.until(lambda _: d.execute_script(
             "const i = document.querySelector('.viewer img'); return !!(i && i.complete && i.naturalWidth > 0)"))
-        button("Show in folder")
+        # The drawer's received-files row has the same button; take the viewer's.
+        wait.until(EC.element_to_be_clickable((By.XPATH, "//*[contains(@class,'viewer')]//button[normalize-space(.)='Show in folder']")))
         cfg = json.loads(Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json").read_text())
         assert list(Path(cfg["downloads_dir"]).glob("IMG_20261116_101500*.jpg")), "photo not in Downloads"
         # Its download row in the notifications column finishes too.
@@ -547,6 +616,10 @@ try:
         wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=general]"))).click()
         # Picking a tab redraws the page, so find it again before typing.
         wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=general]"))).send_keys(Keys.ARROW_RIGHT)
+        # Devices comes right after General.
+        wait.until(lambda _: d.find_element(By.CSS_SELECTOR, "[data-tab=devices]").get_attribute("aria-selected") == "true")
+        assert d.find_element(By.CSS_SELECTOR, "[data-tab=devices]") == d.switch_to.active_element
+        d.switch_to.active_element.send_keys(Keys.ARROW_RIGHT)
         wait.until(lambda _: d.find_element(By.CSS_SELECTOR, "[data-tab=notifications]").get_attribute("aria-selected") == "true")
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=set-mirror_notifications]")))
         assert d.find_element(By.CSS_SELECTOR, "[data-tab=notifications]") == d.switch_to.active_element
@@ -721,7 +794,7 @@ try:
     check("a reply being typed survives new notifications; Escape closes only it", reply_box_survives_redraw)
 
     def dialog_keyboard():
-        click("Devices")
+        settings_tab("Devices")
         opener = button("Connect by address")
         opener.click()
         wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".palette-backdrop [role=dialog]"))
@@ -742,7 +815,7 @@ try:
     check("dialogs keep Tab inside, close on Escape and return focus", dialog_keyboard)
 
     def forget_phone_words():
-        click("Devices")
+        settings_tab("Devices")
         click("Forget phone")
         dlg = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog.file-dialog[open]")))
         assert "pair again" in dlg.text and "Folders" not in dlg.text, dlg.text
@@ -805,7 +878,7 @@ try:
     def rename_computer():
         # A new name restarts the background service; the window must come back by itself.
         field = (By.CSS_SELECTOR, "[data-key=set-device_name]")
-        d.execute_script("showView('settings')")
+        d.execute_script("settings.tab = 'general'; showView('settings')")
         old = wait.until(EC.element_to_be_clickable(field)).get_attribute("value")
         new = "Desk" if old != "Desk" else "Workstation"
 

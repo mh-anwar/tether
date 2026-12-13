@@ -73,7 +73,7 @@ updates through your software store or `flatpak update`.
 2. Open Tether and click Pair next to your phone.
 3. Accept on the phone. Both screens show the same code.
 
-Then open the Devices page in Tether. It lists each feature and what to enable for it in the KDE Connect
+Then open Settings > Devices in Tether. It lists each feature and what to enable for it in the KDE Connect
 app (for example notification access, SMS and contacts permissions, or "Filesystem expose" for the Files
 page).
 
@@ -94,7 +94,7 @@ page).
   music from the phone. Music on the computer pauses during calls.
 - From the phone: use it as a touchpad and keyboard or a presentation remote, lock the screen, change the
   volume, ring the computer, and run commands you set up in Settings.
-- Type on the phone from the computer's keyboard (Keyboard page).
+- Type on the phone from the computer's keyboard (Settings > Keyboard).
 - Calls through the computer over Bluetooth (PipeWire 1.4 or newer): answer, decline, dial, talk on the
   computer's speakers and microphone, mute, a keypad for phone menus, switch between two calls, and
   Answer or Decline right on the desktop pop-up.
@@ -108,7 +108,7 @@ page).
 - Search contacts and start a text from them.
 - Tray icon with the number of unread conversations.
 - Tray menu to ring your phone, send files, pause notification pop-ups or quit; the unread count also shows on the dock icon.
-- A checklist on the Devices page of what to turn on in the KDE Connect app.
+- A checklist in Settings > Devices of what to turn on in the KDE Connect app.
 - AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
   as far as you allow in Settings > Agents. See [docs/agents.md](docs/agents.md).
 
@@ -147,7 +147,7 @@ If the phone doesn't show up, quit KDE Connect or Valent on the computer, since 
 With a firewall, open ports 1714-1764 (TCP and UDP). On a VPN, guest Wi-Fi or a network that blocks
 discovery, add the phone's IP address in Settings > Finding your phone.
 
-If a feature does nothing, check the Devices page. Its switch or permission is probably off in the KDE
+If a feature does nothing, check Settings > Devices. Its switch or permission is probably off in the KDE
 Connect app. On Samsung phones, also set Settings > Apps > KDE Connect > Battery > Unrestricted.
 
 If phone apps show "isn't answering", open the Tether app on the phone: it lists what to turn on. Its

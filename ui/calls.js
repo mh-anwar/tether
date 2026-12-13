@@ -73,7 +73,9 @@ function callHistory() {
   return [
     h('header', { class: 'calls-head' },
       h('div', {}, h('h1', { text: 'Calls' }), h('p', { class: 'sub', text: d ? `Recent calls on ${d.name}` : 'Recent calls' })),
-      h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Which calls' }, tab('all', 'All'), tab('missed', 'Missed'))),
+      h('div', { class: 'calls-head-acts' },
+        h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Which calls' }, tab('all', 'All'), tab('missed', 'Missed')),
+        h('button', { class: 'btn ghost', 'data-key': 'calls-contacts', onclick: () => showView('contacts') }, icon('user', 'sm'), 'Contacts'))),
     body];
 }
 

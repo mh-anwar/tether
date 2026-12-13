@@ -89,17 +89,15 @@ button { cursor: pointer; }
 
 /* Layout */
 .app {
-  --rail-w: 232px; --list-w: 300px; --feed-w: 320px;
+  --rail-w: 220px; --list-w: 300px; --feed-w: 360px;
   display: grid;
-  grid-template-columns: var(--rail-w) var(--list-w) minmax(320px, 1fr) var(--feed-w);
+  grid-template-columns: var(--rail-w) var(--list-w) minmax(320px, 1fr);
   height: 100vh;
   position: relative;
 }
 .app { grid-template-rows: 100vh; }
 /* Grid children must be allowed to shrink, or long threads push the composer off screen. */
 .app > * { min-height: 0; }
-.app.no-feed { grid-template-columns: var(--rail-w) var(--list-w) minmax(360px, 1fr); }
-.app.no-feed .feed { display: none; }
 
 /* Column handles sit on the borders; their positions follow the same variables as the grid. */
 .resizer {
@@ -111,8 +109,6 @@ button { cursor: pointer; }
 .resizer:focus-visible { outline: none; }
 .resizer[data-part="rail"] { left: var(--rail-w); }
 .resizer[data-part="list"] { left: calc(var(--rail-w) + var(--list-w)); }
-.resizer[data-part="feed"] { left: auto; right: var(--feed-w); margin-left: 0; margin-right: -4px; }
-.app.no-feed .resizer[data-part="feed"] { display: none; }
 .app.view-apps .resizer[data-part="list"], .app.view-photos .resizer[data-part="list"],
 .app.view-settings .resizer[data-part="list"], .app.view-tools .resizer[data-part="list"],
 .app.view-calls .resizer[data-part="list"], .app.view-codes .resizer[data-part="list"] { display: none; }
@@ -129,27 +125,28 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* Rail */
 .rail {
-  display: flex; flex-direction: column; gap: 14px;
-  padding: 14px 10px 14px 12px; background: transparent;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 10px 10px 10px; background: transparent;
   min-width: 0;
 }
-/* The phone itself heads the window: name, how it is connected, battery and signal. */
-.phone-card { padding: 4px 4px 2px; display: grid; gap: 10px; }
-.phone-card .name { font-weight: 650; font-size: 16px; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; min-width: 0; }
-.phone-card .name > .icon {
-  width: 34px; height: 34px; padding: 7px; border-radius: var(--radius); flex: none;
-  background: var(--bg-raised); color: var(--accent-ink); box-shadow: var(--shadow-1); border: 1px solid var(--border);
+/* The phone heads the sidebar: its name, one status line, the bell and a menu for the rest. */
+.phone-card { display: flex; align-items: center; gap: 10px; padding: 2px 0 6px 8px; min-width: 0; }
+.phone-card > .icon { color: var(--text-2); width: 20px; height: 20px; }
+.phone-card .who { display: grid; min-width: 0; flex: 1; }
+.phone-card .who b { font-size: 15px; font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-card .status { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); min-width: 0; white-space: nowrap; }
+.phone-card .status > span[aria-hidden] { overflow: hidden; text-overflow: ellipsis; }
+.phone-card .status.low { color: var(--danger); font-weight: 600; }
+.phone-card .dot { width: 7px; height: 7px; box-shadow: none; }
+.phone-acts { display: flex; gap: 0; flex: none; }
+.phone-acts .btn { color: var(--text-2); }
+.bell { position: relative; }
+.bell .badge {
+  position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  font-size: 10.5px; font-weight: 650; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--accent); color: var(--accent-text); box-shadow: 0 0 0 2px var(--canvas);
 }
-.phone-card .name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone-card .stats .low { color: var(--danger); font-weight: 600; }
-.phone-card .stats { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-2); font-size: var(--fs-sm); align-items: center; }
-.phone-card .stats > span { display: inline-flex; gap: 5px; align-items: center; }
-.phone-card .stats .icon { width: 16px; height: 16px; }
-.conn { font-size: var(--fs-sm); color: var(--text-2); display: flex; align-items: center; gap: 7px; }
-/* How it is connected reads first, then what the phone reports. */
-.phone-card .conn { order: 1; }
-.phone-card .stats { order: 2; }
-.phone-card .card-actions { order: 3; margin-top: 2px; }
+.bell[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .dot.on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .dot.wait { background: var(--warn); }
@@ -157,43 +154,44 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 .nav { display: grid; gap: 2px; }
 .nav button {
-  display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px;
-  border: 1px solid transparent; background: transparent; padding: 7px 10px; border-radius: var(--radius);
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 36px;
+  border: 0; background: transparent; padding: 7px 10px; border-radius: var(--radius);
   color: var(--text-2); text-align: left;
 }
 .nav button .icon { color: var(--text-3); }
-.nav button:hover { background: color-mix(in srgb, var(--bg-raised) 55%, transparent); color: var(--text); }
-/* The current page is lifted onto the same surface as the content it shows. */
-.nav button[aria-current="page"] { background: var(--bg-raised); border-color: var(--border); box-shadow: var(--shadow-1); color: var(--text); font-weight: 600; }
+.nav button:hover { background: var(--bg-hover); color: var(--text); }
+/* The current page: a soft tint and bold label (not colour alone). */
+.nav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .nav button[aria-current="page"] .icon { color: var(--accent-ink); }
-.nav button[aria-pressed="true"] { color: var(--text); }
-.nav button[aria-pressed="true"] .icon { color: var(--accent-ink); }
 .nav .count {
-  margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 5px; text-align: center;
-  font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--accent-soft); color: var(--accent-ink);
+  margin-left: auto; min-width: 20px; text-align: right;
+  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--accent-ink);
 }
+.nav-sep { height: 1px; background: var(--border); margin: 8px 10px; }
 .rail .spacer { flex: 1; }
 
-/* Now playing on the phone */
-.media {
-  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 12px; display: grid; gap: 10px; box-shadow: var(--shadow-1);
+/* Now playing on the phone: one row at the foot of the sidebar; the title unfolds the rest. */
+.media { display: grid; gap: 6px; border-radius: var(--radius-lg); padding: 4px; }
+.media.open { background: var(--bg-raised); border: 1px solid var(--border); padding: 8px 4px 4px; }
+.media-top { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.media-meta {
+  display: flex; gap: 10px; align-items: center; min-width: 0; flex: 1; padding: 4px; border: 0; border-radius: var(--radius);
+  background: transparent; text-align: left;
 }
-.media-top { display: flex; gap: 10px; align-items: center; min-width: 0; }
-.media .art { width: 48px; height: 48px; border-radius: var(--radius-sm); object-fit: cover; flex: none; }
+.media-meta:hover { background: var(--bg-hover); }
+.media .art { width: 36px; height: 36px; border-radius: var(--radius-sm); object-fit: cover; flex: none; }
 .media .art.placeholder { display: grid; place-items: center; background: var(--bg-hover); color: var(--text-3); }
 .media .meta { display: grid; min-width: 0; }
 .media .meta b, .media .meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.media .meta b { font-size: 13.5px; font-weight: 600; }
-.media .meta span { font-size: 12.5px; color: var(--text-2); }
+.media .meta b { font-size: 13px; font-weight: 600; }
+.media .meta span { font-size: 12px; color: var(--text-2); }
+.media .play { color: var(--text); flex: none; }
+.media-more { display: grid; gap: 4px; padding: 0 6px; }
 .media .progress { display: grid; gap: 2px; }
 .media input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
 .media .times { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .media-controls { display: flex; justify-content: center; align-items: center; gap: 10px; }
-.media-controls .play { width: 36px; height: 36px; }
 .hint { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 6px; padding: 0 4px; }
-/* The nav comes first on short screens; the same hints are in Ctrl+K and the drop overlay. */
-@media (max-height: 860px) { .rail .hint { display: none; } }
 kbd {
   display: inline-block; font: 600 11px/1 inherit; font-family: inherit; padding: 3px 6px; border-radius: 4px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-2);
@@ -233,22 +231,23 @@ h2 { font-size: 14px; }
   border: 1px solid var(--border);
 }
 .search:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
+.list-search { border-color: transparent; min-height: 34px; }
 .search input { border: 0; background: transparent; outline: none; flex: 1; min-width: 0; color: var(--text); }
-.threads { overflow-y: auto; flex: 1; padding: 0 8px 8px; }
+.threads { overflow-y: auto; flex: 1; padding: 0 0 8px; }
 .thread-item {
   display: grid; grid-template-columns: 40px 1fr auto; gap: 11px; align-items: center;
   width: 100%; border: 0; background: transparent; text-align: left;
-  padding: 9px 8px; border-radius: var(--radius);
+  padding: 9px 14px; border-radius: 0;
 }
 .thread-item:hover { background: var(--bg-hover); }
 .thread-item[aria-selected="true"] { background: var(--bg-active); }
-.thread-item .who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-item .who { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-item .preview { color: var(--text-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-item.unread .who { font-weight: 700; }
-.thread-item.unread .preview { color: var(--text); }
+.thread-item.unread .preview { color: var(--text); font-weight: 600; }
+.thread-item.unread time { color: var(--accent-ink); font-weight: 600; }
 .thread-item .meta { display: grid; justify-items: end; gap: 4px; align-self: start; padding-top: 2px; }
 .thread-item time { font-size: 12px; color: var(--text-3); }
-.unread-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 /* Initials on a soft tint of the person's colour; --hue comes from their name. */
 .avatar {
   width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; overflow: hidden;
@@ -283,7 +282,7 @@ h2 { font-size: 14px; }
 .messages { flex: 1; overflow-y: auto; padding: 16px 24px 8px; display: flex; flex-direction: column; gap: 2px; }
 .day {
   align-self: center; color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; margin: 16px 0 10px;
-  padding: 2px 10px; border-radius: var(--radius-sm); background: var(--bg-sunken);
+  padding: 2px 10px;
 }
 .bubble-row { display: flex; flex-direction: column; align-items: flex-start; max-width: min(72%, 560px); }
 .bubble-row.out { align-self: flex-end; align-items: flex-end; }
@@ -330,10 +329,10 @@ h2 { font-size: 14px; }
 .chip.code { font-variant-numeric: tabular-nums; letter-spacing: .04em; font-weight: 600; }
 .link-retry { border: 0; background: none; color: var(--danger); padding: 0; font-size: 11.5px; text-decoration: underline; }
 
-.composer { padding: 8px 20px 14px; }
+.composer { padding: 8px 20px 16px; }
 .composer-box {
   display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 14px;
-  border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-raised);
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised);
 }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
 .composer textarea:focus-visible, .search input:focus-visible { box-shadow: none; }
@@ -352,7 +351,6 @@ h2 { font-size: 14px; }
 .file-chip > .spinner { width: 20px; height: 20px; margin: 10px; border-width: 2px; }
 .file-chip .meta { display: grid; min-width: 0; font-size: 12px; color: var(--text-3); }
 .file-chip .name { color: var(--text); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.composer .note { font-size: 11.5px; color: var(--text-3); margin: 6px 4px 0; display: flex; justify-content: space-between; }
 
 /* Empty / status panels */
 .empty { margin: auto; display: grid; justify-items: center; gap: 10px; text-align: center; padding: 24px; max-width: 380px; color: var(--text-2); }
@@ -389,11 +387,18 @@ h2 { font-size: 14px; }
 .call b { display: block; }
 .call span { color: var(--text-3); font-size: 12.5px; }
 
-/* Notifications feed */
-.feed { display: flex; flex-direction: column; min-width: 0; background: var(--canvas); }
-.feed-head { padding: 18px 12px 8px 4px; display: flex; align-items: center; justify-content: space-between; }
+/* Notifications: a drawer over the right edge, opened from the bell in the sidebar. */
+.feed {
+  display: none; flex-direction: column; min-width: 0; background: var(--canvas);
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--feed-w), 92vw); z-index: 30;
+  border-left: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.app.feed-open .feed { display: flex; animation: drawer-in .16s ease-out; }
+.feed:focus { outline: none; }
+@keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
+.feed-head { padding: 16px 12px 8px 16px; display: flex; align-items: center; justify-content: space-between; }
 .feed-head h2 { font-size: 15px; }
-.feed-body { overflow-y: auto; padding: 4px 10px 16px 0; display: grid; gap: 8px; align-content: start; flex: 1; }
+.feed-body { overflow-y: auto; padding: 4px 12px 16px; display: grid; gap: 8px; align-content: start; flex: 1; }
 .code-card {
   border-radius: var(--radius-lg); padding: 12px 14px; display: grid; gap: 6px; box-shadow: var(--shadow-1);
   background: var(--bg-raised); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
@@ -484,7 +489,6 @@ h2 { font-size: 14px; }
 .toast .spinner { width: 13px; height: 13px; border-width: 2px; border-color: color-mix(in srgb, var(--bg) 35%, transparent); border-top-color: var(--bg); }
 .toast.error { background: var(--danger); color: #fff; }
 
-.thread-head .feed-toggle { display: none; }
 /* Pages that take the place of the list and the conversation: one card on the canvas. */
 .apps-page, .photos-page, .settings-page, .tools-page, .calls-page, .codes-page {
   background: var(--bg-raised); margin: var(--gutter) var(--gutter) var(--gutter) 0;
@@ -622,19 +626,20 @@ input.switch:disabled { opacity: .5; cursor: default; }
   .apps-setup { padding: 24px; }
 }
 
-@media (max-width: 1180px) {
-  .thread-head .feed-toggle { display: inline-flex; }
-  .app, .app.no-feed { grid-template-columns: var(--rail-w) var(--list-w) minmax(320px, 1fr); }
-  /* No room for a fourth column: the open panel floats over the right edge instead. */
-  .app.feed-open .feed { position: fixed; right: 0; top: 0; bottom: 0; width: min(var(--feed-w), 92vw); z-index: 20; box-shadow: var(--shadow); }
-  .resizer[data-part="feed"] { display: none; }
-}
 @media (max-width: 860px) {
-  .app, .app.no-feed { grid-template-columns: 64px var(--list-w) minmax(300px, 1fr); }
+  .app { grid-template-columns: 64px var(--list-w) minmax(300px, 1fr); }
   .resizer[data-part="rail"] { display: none; }
   .resizer[data-part="list"] { left: calc(64px + var(--list-w)); }
-  .rail .label, .phone-card, .media, .hint { display: none; }
-  .nav button { justify-content: center; }
+  /* Icons only: the phone's name and status go, the bell and the menu stay. */
+  .rail .label, .phone-card > .icon, .phone-card .who, .media { display: none; }
+  .phone-card { padding: 0; justify-content: center; }
+  .phone-acts { flex-direction: column; align-items: center; gap: 2px; }
+  .nav button { justify-content: center; position: relative; }
+  /* The unread and missed counts stay, as a small badge on the icon. */
+  .rail .nav .count.label {
+    display: block; position: absolute; top: 3px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    font-size: 10.5px; line-height: 16px; text-align: center; background: var(--accent); color: var(--accent-text);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition: none !important; scroll-behavior: auto !important; }
@@ -694,6 +699,9 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .rail { overflow-y: auto; overflow-x: hidden; }
 @media (max-width: 1000px) {
   .app { grid-template-columns: 170px minmax(190px, 240px) minmax(0, 1fr); }
+  .phone-card > .icon { display: none; }
+  .phone-card { padding-left: 4px; }
+  .thread-item { padding: 9px 10px; gap: 9px; }
   .file-row { flex-wrap: wrap; }
   .apps-head .row { flex-wrap: wrap; }
 }
@@ -839,6 +847,9 @@ details[open] > summary .chev { transform: rotate(90deg); }
   padding: 18px 20px 12px 24px; position: sticky; top: 0; z-index: 1; background: var(--bg-raised); border-bottom: 1px solid var(--border);
 }
 .calls-head h1 { font-size: var(--fs-title); }
+.calls-head-acts { display: flex; align-items: center; gap: 8px; }
+.devices-intro { display: flex; align-items: center; gap: 12px; }
+.devices-intro .grow { flex: 1; margin: 0; }
 .calls-head .sub { margin: 2px 0 0; color: var(--text-3); font-size: 13px; }
 .call-list { list-style: none; margin: 0; padding: 4px 12px 16px; }
 .call-day { padding: 14px 12px 6px; font-size: var(--fs-xs); font-weight: 650; color: var(--text-3); letter-spacing: .02em; }
@@ -902,3 +913,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
   .app.view-calls .calls-page { grid-template-columns: 1fr; overflow-y: auto; }
   .dialer { border-left: 0; border-top: 1px solid var(--border); }
 }
+/* Devices and Keyboard as Settings tabs: their page bodies sit inside the settings column. */
+.settings-body .tools-body { padding: 0; }
+.all-contacts { justify-self: start; }
+.settings-body .tools-body > .btn { justify-self: start; }

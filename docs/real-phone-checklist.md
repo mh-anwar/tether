@@ -70,7 +70,7 @@ The most important things first. If one of these fails, stop and capture it befo
    and the other person gets it.
 5. On the laptop, copy a word. On the phone, paste it in any text field. Expected: the same word.
 6. Drag a small file from the laptop's file manager onto the Tether window. Expected: "Drop to send to
-   your phone" while dragging, then progress in the Notifications panel, then the phone says it
+   your phone" while dragging, then progress in the notifications panel, then the phone says it
    received the file.
 7. Click "Ring" under your phone's name. Expected: the phone rings at full volume. Stop it on the phone.
 8. Lock the phone and leave it for 10 minutes, then send a test text to it. Expected: it still arrives
@@ -98,7 +98,7 @@ If it fails, capture: A, the install command's output, and D.
 2. In Tether, click "Pair" next to your phone. Expected: a code next to the phone and "Accept on the
    phone. It shows the same code."
 3. On the phone, accept. Expected: both show the same code, and Tether opens on "Messages".
-4. Pair the other way: on the Devices page, click "Forget phone" and confirm, then in KDE Connect on the phone
+4. Pair the other way: in Settings > Devices, click "Forget phone" and confirm, then in KDE Connect on the phone
    tap this computer and "Request pairing". Expected: a desktop pop-up "<phone> wants to pair" and, in
    the window, the code with "Accept" and "Decline". Click "Accept".
 5. If the phone never shows up: on the pairing page click "Phone not showing up?" and type the phone's
@@ -110,7 +110,7 @@ If it fails, capture: A, C, and whether the laptop's firewall allows ports 1714-
 ### 3. Samsung battery setting
 
 1. On the phone, open Settings, Apps, KDE Connect, Battery, and pick "Unrestricted".
-2. On the laptop, open the Devices page and expand "Show all ... features and their switches". Expected:
+2. On the laptop, open Settings > Devices and expand "Show all ... features and their switches". Expected:
    the Samsung note about Unrestricted battery is at the bottom.
 3. Lock the phone for 30 minutes, then send it a text. Expected: it reaches the laptop within a few
    seconds.
@@ -127,7 +127,7 @@ If it fails, capture: A, and the time the phone went to sleep and the time the t
 5. Turn the phone's mobile data and Wi-Fi off (airplane mode), send a text from Tether. Expected: no
    false success; after 45 seconds it says "Your phone hasn't confirmed this yet." with "Send again".
 6. Have someone text you a sign-in code (or text yourself "Your code is 482913"). Expected: a "Copy
-   482913" chip under it and a code card at the top of the Notifications panel.
+   482913" chip under it and a code card at the top of the notifications panel.
 
 If it fails, capture: A, C, and `tether threads`.
 
@@ -210,7 +210,7 @@ If it fails, capture: A, C, the file's size and name.
 
 1. On the phone, share a photo from the gallery to KDE Connect, then this computer. Expected: a desktop
    pop-up "Received <name>" with "Open" and "Show in folder"; the file is in Downloads.
-2. Share four photos at once. Expected: all four arrive; the Notifications panel shows "Received from
+2. Share four photos at once. Expected: all four arrive; the notifications panel shows "Received from
    your phone" with each one.
 3. Share a web link from the phone's browser to this computer. Expected: it opens in the laptop's browser.
 4. Share some text (not a link). Expected: it lands in the laptop's clipboard.
@@ -251,7 +251,7 @@ of each step.
 7. Get a few notifications on the phone from two apps. Expected: no pop-up for each.
 8. Wait 30 minutes from the first one. Expected: one pop-up like "3 notifications from WhatsApp and
    Gmail", "Open Tether to read them."
-9. Click the pop-up (or its "Open Tether"). Expected: the window opens with the Notifications panel open.
+9. Click the pop-up (or its "Open Tether"). Expected: the window opens with the notifications panel open.
 10. While quiet mode is on, get a text with a sign-in code. Expected: it pops up at once.
 11. Turn off quiet mode (Ctrl+K, "Turn off quiet mode").
 
@@ -263,7 +263,7 @@ First, on the phone: KDE Connect, this computer, Plugin settings, "Filesystem ex
 storage location (Internal storage) when it asks.
 
 1. Take a screenshot on the phone. Expected: a desktop pop-up with "Copy" and "Save", and the same
-   buttons on its card in the Notifications panel.
+   buttons on its card in the notifications panel.
 2. Click "Copy". Expected: "Copying the screenshot", then "Screenshot copied". Paste into an image
    editor or chat: the screenshot appears.
 3. Take another, click "Save". Expected: "Screenshot saved"; the file is in Downloads.
@@ -282,12 +282,12 @@ Filesystem expose settings.
 2. Open a folder, click "Upload files", pick a file. Expected: it appears in the folder (also on the phone).
 3. "New folder", "Rename" and "Delete" on a test item. Expected: each shows on the phone.
 4. Click a file's "Save". Expected: "Saved to ...".
-5. Click "Contacts". Type a name in "Search names or numbers". Expected: matches with "Text", "Call",
+5. Click "Calls", then "Contacts" at the top (or the + for a new message, then "All contacts"). Type a name in "Search names or numbers". Expected: matches with "Text", "Call",
    "Copy number". Click "Text": a new message to that person opens.
 6. On the phone: KDE Connect, this computer, Plugin settings, turn on "Remote keyboard"; in Android's
    keyboard settings enable "KDE Connect Remote Keyboard"; open a text field on the phone and switch to
    that keyboard.
-7. Click "Keyboard" in Tether. Expected: "Your phone is ready. Select a text field on it, then type below."
+7. Click "Settings", then the "Keyboard" tab in Tether. Expected: "Your phone is ready. Select a text field on it, then type below."
 8. Click the box and type a sentence, then "Send Enter". Expected: the text appears on the phone.
 
 If it fails, capture: A, C.
@@ -355,7 +355,7 @@ If it fails, capture: A, C.
 
 ### 18. Devices page checklist (Q35)
 
-1. Click "Devices". Expected: your phone with "Connected", its battery and signal, and "Phone features"
+1. Click "Settings", then the "Devices" tab. Expected: your phone with "Connected", its battery and signal, and "Phone features"
    with "N working · M to set up".
 2. Turn off "Contacts Synchronizer" in KDE Connect's Plugin settings on the phone. Reopen the Devices
    page. Expected: Contacts is not in the working list, and "How to turn it on" names the right switch.
@@ -440,9 +440,10 @@ If it fails, capture: A, D (it prints "background service is version ..." when i
 
 Use it for a day and note anything that feels off.
 
-1. Settings has tabs "General", "Notifications", "Calls", "Phone access", "Sharing", "Connection";
-   Left and Right arrow keys move between them.
-2. The Notifications panel stays closed until you click "Notifications", and stays as you left it.
+1. Settings has tabs "General", "Devices", "Notifications", "Calls", "Phone access", "Keyboard", "Sharing",
+   "Connection", "Features", "Agents"; Left and Right arrow keys move between them.
+2. The notifications panel is closed when the window opens. The bell next to the phone's name opens it over
+   any page, with the count on the bell; Escape, its close button or a click outside closes it.
 3. Drag the edges between columns. Expected: they resize and keep their width after a restart.
    Double-click an edge, or Settings, General, "Column widths", "Reset", to go back.
 4. Ctrl+K opens commands; "Quit Tether" is there and in Settings, General.

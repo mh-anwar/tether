@@ -227,3 +227,15 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   `release.yml` once per release), so an agent reading the release page knows what to do.
 - **Agents don't grant themselves access**: INSTALL.md tells them to register `tether mcp` but leave
   Settings > Agents to the user and name the switch a task needs.
+
+## A calmer window (owner's direction, 2026-12-13)
+
+- **Three columns, not four**: notifications are a drawer over the right edge, opened from a bell with
+  the count. The bell sits next to the phone's name in the sidebar, not in the Messages header as the
+  first sketch had it, because the drawer has to open from every page and only the sidebar is on all of
+  them. It starts closed in every window (no remembered state), as a drawer left open would cover the page.
+- **Seven pages in the sidebar**: Devices and Keyboard became Settings tabs (`showView('devices')` and
+  `showView('keyboard')` still work and open the tab), Contacts opens from a new message and from Calls,
+  Ring and Ping moved to the "..." menu next to the phone's name, and the hints moved to tooltips.
+- **The music row stays while a song is paused**, not only while it plays: hiding it on pause would take
+  away the button that was just pressed.

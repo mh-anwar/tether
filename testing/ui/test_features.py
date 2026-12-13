@@ -93,7 +93,7 @@ try:
     assert "Show two-factor codes" not in palette_labels(), palette_labels()
     # A page that is off can't be reached.
     d.execute_script("showView('messages')")
-    assert d.execute_script("return state.view") == "devices"
+    assert d.execute_script("return [state.view, settings.tab]") == ["settings", "devices"]
     # Its settings go too.
     features_tab()
     click((By.CSS_SELECTOR, "[role=tab][data-tab=access]"))
