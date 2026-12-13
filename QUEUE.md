@@ -111,7 +111,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [~] Q41 **Window redesign**: 2026-11-19 tabbed Settings and layout; 2026-12-12 new look (#31: tokens,
   light and dark, Calls page with history and dialer, call window, contact pictures). Next: a bolder second
   pass on the window and a design pass on the phone app's screens (they are plain), aiming clearly past
-  Phone Link. Done when: the owner is happy with it on their laptop and phone.
+  Phone Link. 2026-12-13: the phone app's main screen redone in the desktop look (cards, light and dark);
+  the setup steps wait on the owner's verdict on it. Done when: the owner is happy with it on their laptop and phone.
 - [~] Q4 **Calls on the PC**: Bluetooth hands-free (BlueZ + PipeWire HFP, the computer as the headset) for
   audio, answer, decline, hang up and dial; call banner in the window. KDE Connect only reports calls, so
   this is a separate channel (see docs/decisions.md). Done when: a call to the phone is answered and heard

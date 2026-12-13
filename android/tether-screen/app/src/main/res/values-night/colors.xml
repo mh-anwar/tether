@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hub_canvas">#0C0E12</color>
+    <color name="hub_card">#15181E</color>
+    <color name="hub_border">#242931</color>
+    <color name="hub_divider">#1F242B</color>
+    <color name="hub_text">#ECEEF2</color>
+    <color name="hub_text_2">#8B92A1</color>
+    <color name="hub_muted">#6B7282</color>
+    <color name="hub_accent">#7EA4FF</color>
+    <color name="hub_accent_text">#0A1430</color>
+    <color name="hub_accent_soft">#1B2744</color>
+    <color name="hub_accent_ink">#A9C2FF</color>
+    <color name="hub_ok">#52C487</color>
+    <color name="hub_ok_soft">#15291F</color>
+    <color name="hub_warn">#F0A24B</color>
+    <color name="hub_warn_soft">#2E2214</color>
+</resources>
