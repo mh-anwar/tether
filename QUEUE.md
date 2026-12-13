@@ -119,10 +119,10 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q56 **Lighter still** (docs/performance.md): the core's 5 s maintenance tick to netlink (network
   changes) and logind PrepareForSleep (suspend); Wayland clipboard without the 1 s check (data-control
   protocol where offered); hide Flatpak portal shortcuts while Phone apps is off.
-- [ ] Q57 **Flaky tests**: `edge_e2e::announcement_from_a_connected_phone_redials` timed out once in CI
-  (passes locally every time; three greetings in its log suggest an extra redial), and
-  `phone_cancels_mid_request_then_pairs` timed out once in 14 runs on a busy machine. Done when: each
-  passes 20 runs in a row under load or its race is fixed.
+- [ ] Q57 **Flaky tests**: the mDNS test is fixed (#38). `edge_e2e::announcement_from_a_connected_phone_redials`
+  is half-fixed: it now pings until the new link is up, but 2 of 40 heavily loaded runs still timed out
+  after 8 s; next step is keeping the service's log from a failing run. `phone_cancels_mid_request_then_pairs`
+  didn't fail in 104 loaded runs. Done when: each passes 20 runs in a row under load or its race is fixed.
 
 ## Later
 

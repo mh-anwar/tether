@@ -57,12 +57,12 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "TETHER_SCREEN_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
-      - name: Build and lint
+      - name: Build, unit tests and lint
         env:
           TETHER_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.TETHER_SCREEN_KEYSTORE_PASSWORD }}
           TETHER_SCREEN_KEY_ALIAS: ${{ secrets.TETHER_SCREEN_KEY_ALIAS }}
           TETHER_SCREEN_KEY_PASSWORD: ${{ secrets.TETHER_SCREEN_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleDebug assembleRelease lintDebug lintRelease
+        run: ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest lintDebug lintRelease
       - name: Collect
         id: collect
         run: |
