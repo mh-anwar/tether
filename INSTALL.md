@@ -10,6 +10,17 @@ codes and phone apps in windows.
 
 ## 1. Check the computer
 
+First, is Tether already installed? Then update that install instead of adding a second one, and go
+to [Updating](#updating-and-removing).
+
+```sh
+tether --version 2>/dev/null; ls ~/.local/bin/tether* 2>/dev/null     # ~/.local/bin: the .tar.gz install
+flatpak list --user 2>/dev/null | grep -i tether                     # Flatpak
+dpkg -l 2>/dev/null | grep -i tether; rpm -qa 2>/dev/null | grep -i tether   # .deb / .rpm
+```
+
+Then the computer itself:
+
 ```sh
 uname -m                                   # x86_64 or aarch64
 . /etc/os-release && echo "$ID $VERSION_ID"
@@ -66,7 +77,7 @@ tar xzf tether-linux-x86_64.tar.gz && ./install.sh
 `install.sh` says if WebKitGTK 4.1 is missing (the window needs it; the command works without it). It
 installs into `~/.local/bin`, which must be on `PATH`. Arch Linux: use A or C.
 
-Check: `tether --version` prints the version.
+Check: `tether --version` prints the version (`tether-app --version` works too).
 
 ## 3. Start it
 
@@ -100,7 +111,8 @@ tether pair                                 # the phone asks to accept
 
 3. Your user taps Accept on the phone. The code on the phone matches the one Tether shows.
 
-Check: `tether status` shows the phone's battery. If the phone never shows up (VPN, guest Wi-Fi), get the
+Check: `tether status` says the phone is connected. Battery and signal show once the phone next
+reports them, which can take a few minutes. If the phone never shows up (VPN, guest Wi-Fi), get the
 phone's IP address from your user (the phone's Wi-Fi settings, the connected network's details) and run
 `tether connect 192.168.x.y`.
 
@@ -139,7 +151,9 @@ task needs. A refused call says which one. Details: [docs/agents.md](docs/agents
 ## Updating and removing
 
 - Flatpak: `flatpak update --user -y io.github.mh_anwar.Tether`.
-- Package or `install.sh`: `tether update` (also offered once a day in the window).
+- Package or `install.sh`: `tether update`. It installs the new version and restarts the service; if
+  the window is open, close it and open it again. (Also offered once a day in the window.) A `.deb` or
+  `.rpm` install saves the new package and prints the install command, which needs sudo.
 - Remove: `flatpak uninstall --user io.github.mh_anwar.Tether`, `sudo apt remove tether`, `sudo dnf remove Tether`, or `./install.sh
   --remove` from the unpacked folder. Pairing and messages stay in `~/.local/share/tether` until you
   delete that folder.

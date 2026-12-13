@@ -103,6 +103,29 @@ fn has_systemd_user() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Restarts the service through systemd, when systemd is what runs it now.
+pub fn restart_unit() -> bool {
+    !crate::flatpak::active()
+        && systemctl(&["is-active", "--quiet", UNIT])
+        && systemctl(&["restart", UNIT])
+}
+
+/// Starts the service in the background, in its own process group so closing the terminal that ran
+/// `tether update` doesn't take it down.
+pub fn spawn_daemon() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let (prog, arg) = daemon_command()?;
+    Command::new(prog)
+        .arg(arg)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .context("starting the new Tether")?;
+    Ok(())
+}
+
 pub fn enable() -> Result<&'static str> {
     if crate::flatpak::active() {
         portal(true)?;

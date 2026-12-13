@@ -393,3 +393,7 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **A wakeup count that doesn't move after removing a timer**: something else on the same thread still
   ticks. `testing/perf/measure.py` lists wakeups per thread name; the tokio workers carry everything async,
   and `zruntime` is zbus's own thread.
+- **The log says "connected to <phone>" every 2 minutes with no "lost" between**: something broadcasts
+  our announcement while the phone is connected. The phone dials back on every UDP announcement and the
+  new link silently replaces the old one (our `link_lost` ignores the replaced link), so it looks like a
+  reconnect without a loss. Before 1.3.1 our own 2-minute broadcast did this (`announce_interval`).

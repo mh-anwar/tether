@@ -377,6 +377,9 @@ Verified 2026-12-03 against `K:` @ `840e58c4` and `A:` @ `bd357fe9` (Release 1.3
 - **UDP announcement from a device that already has a link**: both dial anyway and the new link replaces the old;
   only Android's mDNS path skips connected devices (`K:...lanlinkprovider.cpp` `udpBroadcastReceived`;
   `A:...LanLinkProvider.kt` `udpPacketReceived`; `A:...MdnsDiscovery.kt` `onServiceFound`). We match.
+  So we don't broadcast on a timer while a paired phone is connected: a 2-minute broadcast made the phone
+  reconnect every 2 minutes, and each new link asked it again for notifications, conversations and
+  contacts. Upstream desktop broadcasts only at start and on network changes.
 - **Rate limits**: desktop 500 ms per IP and per device id, table of 1024; phone 1 s, see 1.1.
 - **Dead links**: desktop and phone (Android 10+) set keepalive 30 s idle / 10 s interval / 3 probes and
   `TCP_USER_TIMEOUT` 60 s (`K:...lanlinkprovider.cpp` `configureSocket`, BUG 476747; `A:...LanLinkProvider.kt`
