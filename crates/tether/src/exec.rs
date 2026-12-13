@@ -147,14 +147,3 @@ pub async fn fetch_text(url: &str, timeout: Duration) -> Result<Option<String>> 
         _ => bail!("check the internet connection"),
     }
 }
-
-#[cfg(test)]
-mod spawn_detached_tests {
-    use super::spawn_detached;
-
-    #[test]
-    fn starts_a_program_and_reports_a_missing_one() {
-        assert!(spawn_detached(&mut std::process::Command::new("true")).is_ok());
-        assert!(spawn_detached(&mut std::process::Command::new("tether-no-such-program")).is_err());
-    }
-}

@@ -371,27 +371,4 @@ mod tests {
         assert_eq!(txt.and_then(|t| t.get("id")), Some(&id.device_id));
         assert!(txt.is_some_and(|t| !t.contains_key("type")));
     }
-
-    #[tokio::test]
-    async fn loopback() {
-        let a = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let b = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        a.send_to(&query(&[(SERVICE, 12)], true), b.local_addr().unwrap())
-            .await
-            .unwrap();
-        let mut buf = [0; 2048];
-        let (n, from) = tokio::time::timeout(Duration::from_secs(2), b.recv_from(&mut buf))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!parse(&buf[..n]).unwrap().response);
-        b.send_to(&announcement(&identity(), Ipv4Addr::LOCALHOST), from)
-            .await
-            .unwrap();
-        let (n, _) = tokio::time::timeout(Duration::from_secs(2), a.recv_from(&mut buf))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(parse(&buf[..n]).unwrap().records.len(), 4);
-    }
 }

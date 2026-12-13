@@ -900,24 +900,5 @@ fn record_mousepad(p: &Packet) -> Option<Packet> {
             let _ = writeln!(file, "{}", Value::Object(p.body.clone()));
         }
     }
-    let mut body = p.body.clone();
-    body.remove("sendAck");
-    body.insert("isAck".into(), json!(true));
-    Some(Packet::new(plugins::mousepad::ECHO, Value::Object(body)))
-}
-
-#[cfg(test)]
-mod mousepad_tests {
-    use super::*;
-    #[test]
-    fn mousepad_ack_adds_a_new_field_without_panicking() {
-        let p = Packet::new(
-            plugins::mousepad::REQUEST,
-            json!({"key": "test", "sendAck": true}),
-        );
-        let ack = record_mousepad(&p).unwrap_or_else(|| Packet::new("none", json!({})));
-        assert_eq!(ack.bool("isAck"), Some(true));
-        assert_eq!(ack.str("key"), Some("test"));
-        assert!(record_mousepad(&Packet::new("other", json!({}))).is_none());
-    }
+    Some(plugins::mousepad::echo(p))
 }

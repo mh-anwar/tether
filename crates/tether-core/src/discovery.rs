@@ -78,13 +78,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bind_defaults_to_every_interface() {
+    fn bind_is_every_interface_or_one_address() {
         assert_eq!(parse_bind(None).unwrap(), Ipv4Addr::UNSPECIFIED);
         assert_eq!(parse_bind(Some("  ")).unwrap(), Ipv4Addr::UNSPECIFIED);
-    }
-
-    #[test]
-    fn bind_takes_one_address_and_refuses_anything_else() {
         assert_eq!(parse_bind(Some("127.0.0.1")).unwrap(), Ipv4Addr::LOCALHOST);
         // A typo must not quietly listen on the LAN.
         assert!(parse_bind(Some("localhost")).is_err());
