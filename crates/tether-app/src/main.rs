@@ -375,6 +375,12 @@ fn open_phone_screen(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
 const _UI_HASH: &str = env!("TETHER_UI_HASH");
 
 fn main() {
+    // Agents and scripts check an install with `--version`; without this it opened the window and
+    // never returned.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("tether-app {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // The login entry of an AppImage can only name the AppImage itself, which runs this binary.
     if std::env::args().nth(1).as_deref() == Some("--daemon") {
         let status = std::process::Command::new(tether_bin())

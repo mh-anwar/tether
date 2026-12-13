@@ -187,7 +187,25 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                     "Saved the installer to {file}. Install it with:\n  {}",
                     str_of(&st, "installCommand")
                 ),
-                None => println!("Installed. Restart Tether to use {latest}."),
+                None => {
+                    // An agent or script that updates expects the new version to be what runs;
+                    // "restart Tether" left the old service going with no hint how.
+                    if !crate::autostart::restart_unit() {
+                        let _ = c.call("shutdown", json!({})).await;
+                        // The old service lets go of its socket and lock about 200 ms later.
+                        for _ in 0..30 {
+                            if !crate::socket_path().exists() {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                        crate::autostart::spawn_daemon()?;
+                    }
+                    println!(
+                        "Installed and restarted: Tether {latest} is running. If the window is \
+                         open, close it and open it again."
+                    );
+                }
             }
         }
         Cmd::Devices { json } => {
