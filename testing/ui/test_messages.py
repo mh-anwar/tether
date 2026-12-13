@@ -194,10 +194,18 @@ try:
 
     def stranger_asks_first():
         open_thread(8)
-        chip = wait.until(EC.element_to_be_clickable((By.XPATH, "//div[contains(@class,'link-preview')]//button[normalize-space(.)='Show preview']")))
+        show = (By.XPATH, "//div[contains(@class,'link-preview')]//button[normalize-space(.)='Show preview']")
+        wait.until(EC.element_to_be_clickable(show))
         assert "/stranger" not in hits, "a stranger's link was fetched without asking"
         d.save_screenshot(str(SHOTS / "messages-ask-preview.png"))
-        chip.click()
+
+        # The thread redraws rows as texts arrive: find and click in one retried step.
+        def click_show(_):
+            el = EC.element_to_be_clickable(show)(d)
+            if el:
+                el.click()
+            return bool(el)
+        wait.until(click_show)
         wait.until(EC.visibility_of_element_located((By.XPATH, "//a[contains(@class,'link-card')][.//*[text()='Claim your prize now']]")))
         assert hits.count("/stranger") == 1
     check("a link from an unknown number waits for Show preview", stranger_asks_first)
