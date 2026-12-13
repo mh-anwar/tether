@@ -175,6 +175,8 @@ try:
         d.execute_script("if (!state.feedOpen) toggleFeed()")
         card = wait.until(EC.visibility_of_element_located(
             (By.CSS_SELECTOR, "article.note-card[aria-label*='Screenshot saved']")))
+        # A card's buttons show on hover or focus.
+        ActionChains(d).move_to_element(card).perform()
         card.find_element(By.XPATH, ".//button[normalize-space(.)='Copy']").click()
         text_shown("Screenshot copied")
     check("screenshot notification copies the picture", copy_screenshot)
@@ -780,7 +782,9 @@ try:
     def reply_box_survives_redraw():
         def open_reply(_):
             # A notification arriving redraws the panel between finding the card and clicking it.
-            d.find_element(By.XPATH, "//article[contains(@class,'note-card')]//button[normalize-space(.)='Reply']").click()
+            button = d.find_element(By.XPATH, "//article[contains(@class,'note-card')]//button[normalize-space(.)='Reply']")
+            ActionChains(d).move_to_element(button).perform()
+            button.click()
             return True
         wait.until(open_reply)
         field = wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".reply-box input"))

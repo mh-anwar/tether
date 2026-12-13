@@ -426,10 +426,12 @@ h2 { font-size: 14px; }
 .note-card .x { position: absolute; top: 6px; right: 6px; opacity: 0; }
 .note-card:hover .x, .note-card:focus-within .x { opacity: 1; }
 .note-card:hover .app-row time, .note-card:focus-within .app-row time { visibility: hidden; }
-/* Actions show on the card being pointed at or focused, so the list reads cleanly; touch screens keep them. */
-.note-card .acts { display: none; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-.note-card:hover .acts, .note-card:focus-within .acts { display: flex; }
-@media (hover: none) { .note-card .acts { display: flex; } }
+/* Actions show on the card being pointed at or focused, so the list reads cleanly. Faded, not removed:
+   they keep their place (no jump on hover) and stay in the Tab order. Touch screens always show them. */
+.note-card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; opacity: 0; transition: opacity .12s; }
+.note-card:hover .acts, .note-card:focus-within .acts { opacity: 1; }
+@media (hover: none) { .note-card .acts { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .note-card .acts { transition: none; } }
 .received-panel { display: grid; gap: 6px; }
 .received-panel h3 { margin: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .received-panel .quiet { margin: 0 4px 4px; font-size: 12.5px; color: var(--text-3); }
