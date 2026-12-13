@@ -42,6 +42,11 @@ const PAIR_MAX_SKEW_SECS: i64 = 1800;
 const TICK: Duration = Duration::from_secs(5);
 /// While a paired device is away, announce and dial its last address this often.
 const RECONNECT_EVERY: Duration = Duration::from_secs(15);
+/// Tries of a redial that follows a start, a lost link or a network change, and the pause between
+/// them. A phone in Wi-Fi power save often misses the first contact; waiting the full
+/// `RECONNECT_EVERY` for the next made a restart take up to half a minute to reconnect.
+const QUICK_TRIES: u32 = 3;
+const QUICK_RETRY_AFTER: Duration = Duration::from_secs(2);
 /// With no paired device connected, announce occasionally so phones find us.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(120);
 /// How long a phone may keep a connection we closed, waiting for a new one to replace it, before
@@ -1056,7 +1061,7 @@ impl Inner {
             tokio::time::sleep(PHONE_LETS_GO).await;
             inner.announce_now.notify_one();
             if let Some(addr) = addr {
-                inner.redial(addr, target).await;
+                inner.redial(addr, target, QUICK_TRIES).await;
             }
         });
     }
@@ -1773,8 +1778,15 @@ impl Inner {
                 any_missing = true;
                 let due = d.last_dial.is_none_or(|t| t.elapsed() >= RECONNECT_EVERY);
                 if let (true, Some(addr)) = (due, d.last_address) {
+                    // No dial since start, a lost link or a network change: try a few times in
+                    // quick succession before settling into the slower interval.
+                    let tries = if d.last_dial.is_none() {
+                        QUICK_TRIES
+                    } else {
+                        1
+                    };
                     d.last_dial = Some(Instant::now());
-                    dial.push((addr, d.identity.device_id.clone()));
+                    dial.push((addr, d.identity.device_id.clone(), tries));
                 }
             }
         }
@@ -1792,32 +1804,40 @@ impl Inner {
         for s in changed {
             self.emit(Event::Device(s));
         }
-        for (addr, target) in dial {
-            tokio::spawn(self.clone().redial(addr, target));
+        for (addr, target, tries) in dial {
+            tokio::spawn(self.clone().redial(addr, target, tries));
         }
         any_missing
     }
 
-    /// Reach a paired device that is away at the address it last used.
-    async fn redial(self: Arc<Self>, addr: SocketAddr, target: String) {
-        // Unicast our announcement too: the phone may be reachable but not listening on TCP
-        // (Android stops its listener in some power states but still hears UDP).
-        let _ = self
-            .udp
-            .send_to(
-                &self.identity.to_packet().to_line(),
-                SocketAddr::new(addr.ip(), UDP_PORT),
-            )
-            .await;
-        // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
-        // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        if self.lock().get(&target).is_some_and(Dev::connected) {
-            return;
-        }
-        match link::connect_to(addr, &self.identity, &self.tls, Some(&target)).await {
-            Ok(l) => self.on_link_at(l, Some(addr)),
-            Err(e) => debug!("redial {addr} failed: {e}"),
+    /// Reach a paired device that is away at the address it last used, up to `tries` times.
+    async fn redial(self: Arc<Self>, addr: SocketAddr, target: String, tries: u32) {
+        for attempt in 1..=tries {
+            if attempt > 1 {
+                tokio::time::sleep(QUICK_RETRY_AFTER).await;
+            }
+            if self.lock().get(&target).is_none_or(Dev::connected) {
+                return;
+            }
+            // Unicast our announcement too: the phone may be reachable but not listening on TCP
+            // (Android stops its listener in some power states but still hears UDP).
+            let _ = self
+                .udp
+                .send_to(
+                    &self.identity.to_packet().to_line(),
+                    SocketAddr::new(addr.ip(), UDP_PORT),
+                )
+                .await;
+            // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
+            // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if self.lock().get(&target).is_none_or(Dev::connected) {
+                return;
+            }
+            match link::connect_to(addr, &self.identity, &self.tls, Some(&target)).await {
+                Ok(l) => return self.on_link_at(l, Some(addr)),
+                Err(e) => debug!("redial {addr} (try {attempt} of {tries}) failed: {e}"),
+            }
         }
     }
 

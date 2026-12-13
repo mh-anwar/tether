@@ -110,6 +110,14 @@ pub fn restart_unit() -> bool {
         && systemctl(&["restart", UNIT])
 }
 
+/// Starts a stopped service: through systemd when its unit is installed, otherwise on its own.
+pub fn start_service() -> Result<()> {
+    if !crate::flatpak::active() && systemctl(&["start", UNIT]) {
+        return Ok(());
+    }
+    spawn_daemon()
+}
+
 /// Starts the service in the background, in its own process group so closing the terminal that ran
 /// `tether update` doesn't take it down.
 pub fn spawn_daemon() -> Result<()> {
