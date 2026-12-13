@@ -116,7 +116,7 @@ pub async fn code(svc: &Service, account: &str, from: &str) -> Result<Value> {
             }
         })?;
     if reply["denied"] == true {
-        bail!("Not sent: it wasn't allowed on the phone.");
+        return Err(Refused.into());
     }
     if reply["ok"] != true {
         bail!(
@@ -131,6 +131,60 @@ pub async fn code(svc: &Service, account: &str, from: &str) -> Result<Value> {
     }
     Ok(body(reply))
 }
+
+/// How an account reads in a list: "GitHub (me@example.com)", or whichever part it has.
+pub fn label(a: &Value) -> String {
+    let part = |k| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match (part("issuer"), part("name")) {
+        (i, n) if i.is_empty() => n,
+        (i, n) if n.is_empty() => i,
+        (i, n) => format!("{i} ({n})"),
+    }
+}
+
+/// The one account `search` names: an exact service or label first, else the only label that
+/// contains it. Errors say what to do, for a person in a terminal or an agent alike.
+pub fn pick<'a>(accounts: &'a [Value], search: &str) -> Result<&'a Value> {
+    let q = search.trim().to_lowercase();
+    let issuer = |a: &Value| {
+        a.get("issuer")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase()
+    };
+    let exact: Vec<&Value> = accounts
+        .iter()
+        .filter(|a| issuer(a) == q || label(a).to_lowercase() == q)
+        .collect();
+    let found = if exact.is_empty() {
+        accounts
+            .iter()
+            .filter(|a| label(a).to_lowercase().contains(&q))
+            .collect()
+    } else {
+        exact
+    };
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => bail!("No account matches \"{}\".", search.trim()),
+        many => bail!(
+            "Several accounts match: {}. Be more specific.",
+            many.iter().map(|a| label(a)).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// The phone's owner said no, or didn't answer its question in time.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Not sent: it wasn't allowed on the phone.")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 fn valid_code(c: &str) -> bool {
     (6..=8).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_digit())

@@ -50,6 +50,8 @@ pub struct Config {
     pub agents_read: bool,
     pub agents_send: bool,
     pub agents_files: bool,
+    /// Two-factor codes from the phone (docs/authenticator.md); the phone asks before each one.
+    pub agents_codes: bool,
     /// A desktop pop-up with Allow and Deny before each text an agent sends.
     pub agents_confirm_send: bool,
     /// Link previews under texts: "contacts" (from saved contacts and your own texts), "all" or
@@ -160,6 +162,7 @@ impl Default for Config {
             agents_read: false,
             agents_send: false,
             agents_files: false,
+            agents_codes: false,
             agents_confirm_send: true,
             link_previews: "contacts".into(),
             features: Features::default(),
@@ -328,6 +331,7 @@ pub fn settings() -> Result<Value> {
         "agents_read": cfg.agents_read,
         "agents_send": cfg.agents_send,
         "agents_files": cfg.agents_files,
+        "agents_codes": cfg.agents_codes,
         "agents_confirm_send": cfg.agents_confirm_send,
         "features": cfg.features,
         "keep_running": cfg.keep_running,
@@ -455,6 +459,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_read"
             | "agents_send"
             | "agents_files"
+            | "agents_codes"
             | "agents_confirm_send"
             | "keep_running"
             | "tray_note_dismissed" => {

@@ -32,9 +32,10 @@ pub enum Perm {
     Send,
     /// "Files and clipboard".
     Files,
-    // A later "get a two-factor code" tool gets its own switch here (`Codes`, config key
-    // `agents_codes`, off by default, its own pop-up), never `Read`: a code is worth more than
-    // the messages around it.
+    /// "Two-factor codes": its own switch, never `Read`, because a code is worth more than the
+    /// messages around it. No pop-up here: the phone itself asks before each code it sends to an
+    /// agent (docs/authenticator.md), whatever its own settings say.
+    Codes,
 }
 
 impl Perm {
@@ -45,6 +46,7 @@ impl Perm {
             Perm::Read => Some(("agents_read", "Read messages and notifications")),
             Perm::Send => Some(("agents_send", "Send texts")),
             Perm::Files => Some(("agents_files", "Files and clipboard")),
+            Perm::Codes => Some(("agents_codes", "Two-factor codes")),
         }
     }
 
@@ -54,6 +56,7 @@ impl Perm {
             Perm::Read => cfg.agents_read,
             Perm::Send => cfg.agents_send,
             Perm::Files => cfg.agents_files,
+            Perm::Codes => cfg.agents_codes,
         }
     }
 }
@@ -272,6 +275,23 @@ pub fn tools() -> Vec<Tool> {
             schema(json!({}), &[]),
         ),
         Tool {
+            // The phone's question waits a minute for the person to unlock and answer.
+            wait: Duration::from_secs(90),
+            // A counter-based account gives a new code each time.
+            idempotent: false,
+            ..t(
+                "get_two_factor_code",
+                "Get a two-factor code",
+                "A sign-in code (TOTP or HOTP) from the authenticator in the Tether app on the user's phone, for a service such as GitHub. The user approves each one on the phone; a refused code wasn't sent, so don't ask again unless the user says so. Time-based codes come with the seconds they stay valid.",
+                Perm::Codes,
+                Effect::Reads,
+                // No `phone`: codes come from the one phone paired with the Tether app.
+                json!({"type": "object", "properties": {
+                    "account": {"type": "string", "minLength": 1, "description": "The service or account name, or part of it, like \"github\". When it matches none or several, the error lists the accounts."},
+                }, "required": ["account"], "additionalProperties": false}),
+            )
+        },
+        Tool {
             wait: Duration::from_secs(90),
             ..t(
                 "open_phone_app",
@@ -380,6 +400,7 @@ fn declined_message(e: &anyhow::Error) -> String {
     match e.downcast_ref::<Declined>().map(|d| d.0) {
         Some(NO_POPUPS) => "The text wasn't sent: Tether couldn't ask the user, because this desktop shows no pop-ups. The user can turn off \"Ask me before an agent sends a text\" in Settings > Agents.".into(),
         Some(TIMED_OUT) => "The text wasn't sent: the user didn't answer Tether's pop-up within a minute.".into(),
+        Some(CODE_REFUSED) => "The user didn't allow this code on the phone, or didn't answer there within a minute. It wasn't sent.".into(),
         _ => "The user denied sending this text. It wasn't sent.".into(),
     }
 }
@@ -387,10 +408,41 @@ fn declined_message(e: &anyhow::Error) -> String {
 const DENIED: &str = "You denied it";
 const TIMED_OUT: &str = "No answer in time";
 const NO_POPUPS: &str = "Couldn't show the pop-up";
+const CODE_REFUSED: &str = "Not allowed on the phone";
+
+/// Always asked as an agent, so the phone asks its owner before every code (docs/authenticator.md).
+/// The answer leaves out the next code, which the window shows near the end of a period.
+async fn two_factor_code(svc: &Service, search: &str) -> Result<Value> {
+    let list = crate::codes::list(svc, false, "agent").await?;
+    let accounts = list["accounts"].as_array().cloned().unwrap_or_default();
+    if accounts.is_empty() {
+        bail!("There are no two-factor accounts in the Tether app on the phone.");
+    }
+    let account = crate::codes::pick(&accounts, search).map_err(|e| {
+        let all: Vec<String> = accounts.iter().map(crate::codes::label).collect();
+        anyhow!("{e} The accounts: {}.", all.join(", "))
+    })?;
+    let id = account["id"].as_str().unwrap_or_default();
+    let got = crate::codes::code(svc, id, "agent").await.map_err(|e| {
+        if e.is::<crate::codes::Refused>() {
+            anyhow::Error::new(Declined(CODE_REFUSED))
+        } else {
+            e
+        }
+    })?;
+    let mut v = json!({"account": crate::codes::label(account), "code": got["code"]});
+    if let Some(left) = got.get("left").and_then(Value::as_u64) {
+        v["valid_for_seconds"] = json!(left);
+    }
+    Ok(v)
+}
 
 async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) -> Result<Value> {
     if tool.name == "phone_status" {
         return Ok(phone_status(svc));
+    }
+    if tool.name == "get_two_factor_code" {
+        return two_factor_code(svc, text(a, "account")?).await;
     }
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;
     let ok = |done: String| Ok(json!({"done": true, "message": done}));
@@ -650,7 +702,8 @@ fn phone_status(svc: &Service) -> Value {
 }
 
 /// Sign-in codes stay out of what the reading tools return: a code is worth more than the messages
-/// around it, so it waits for a tool and a switch of its own (see `Perm`).
+/// around it. Even with "Two-factor codes" on they stay hidden, because that switch promises the
+/// phone's yes before each code, and a code in a text would skip it.
 fn hide_codes(text: &str) -> String {
     if crate::notify::has_code(text) {
         CODE_HIDDEN.into()

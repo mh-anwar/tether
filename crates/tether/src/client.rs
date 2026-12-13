@@ -784,42 +784,23 @@ fn one_line(s: &str) -> String {
 async fn code(c: &mut Client, search: &str) -> Result<()> {
     let list = c.call("codes_list", json!({"from": "cli"})).await?;
     let accounts = list["accounts"].as_array().cloned().unwrap_or_default();
-    let label = |a: &Value| match (str_of(a, "issuer"), str_of(a, "name")) {
-        (i, n) if i.is_empty() => n,
-        (i, n) if n.is_empty() => i,
-        (i, n) => format!("{i} ({n})"),
-    };
     if accounts.is_empty() {
         bail!("There are no accounts on the phone yet. Add one in the Tether app on the phone or on the Codes page.");
     }
-    let q = search.trim().to_lowercase();
-    if q.is_empty() {
+    if search.trim().is_empty() {
         for a in &accounts {
-            println!("{}", label(a));
+            println!("{}", crate::codes::label(a));
         }
         eprintln!("Run `tether code <name>` to copy one's code.");
         return Ok(());
     }
-    let exact: Vec<&Value> = accounts
-        .iter()
-        .filter(|a| str_of(a, "issuer").to_lowercase() == q || label(a).to_lowercase() == q)
-        .collect();
-    let found: Vec<&Value> = if exact.is_empty() {
-        accounts
-            .iter()
-            .filter(|a| label(a).to_lowercase().contains(&q))
-            .collect()
-    } else {
-        exact
-    };
-    let a = match found.as_slice() {
-        [] => bail!("No account matches \"{search}\". Run `tether code` to list them."),
-        [one] => *one,
-        many => bail!(
-            "Several accounts match: {}. Be more specific.",
-            many.iter().map(|a| label(a)).collect::<Vec<_>>().join(", ")
-        ),
-    };
+    let a = crate::codes::pick(&accounts, search).map_err(|e| {
+        if e.to_string().starts_with("No account") {
+            anyhow!("{e} Run `tether code` to list them.")
+        } else {
+            e
+        }
+    })?;
     if list["confirm"] == true {
         eprintln!("Confirm on your phone to send the code.");
     }
@@ -838,7 +819,7 @@ async fn code(c: &mut Client, search: &str) -> Result<()> {
     if r["copied"] == true {
         eprintln!(
             "Copied the code for {}.{changes} It leaves the clipboard in 30 s.",
-            label(a)
+            crate::codes::label(a)
         );
     } else {
         eprintln!(

@@ -16,7 +16,9 @@ the seconds it has left. This works without the accessibility service; only phon
    - On the computer: Codes > Add accounts: paste `otpauth://` links, "Import an export file", or "Scan
      a QR code on this screen" (a QR code shown on a website's 2FA setup page). The accounts go to the
      phone; nothing is kept on the computer.
-4. On the phone, allow background use when Codes asks (see Battery).
+4. On the phone, follow Tether's setup steps: allow notifications (the phone asks there before sending
+   an agent a code) and background use (see Battery). The screen-sharing step is optional for codes:
+   Skip leaves it off, and the overview offers it later.
 5. Click a code (or Enter) to copy it. It leaves the clipboard after 30 seconds.
 
 Moving from Aegis: in Aegis, Settings > Import & Export > Export, choose encrypted or not, then Share to
@@ -61,7 +63,8 @@ least 8 characters is required.
 - **Codes only cross.** `codes` returns accounts without secrets (and current codes when allowed); `code`
   returns one code, its seconds left, period and the next code (so the page doesn't stall at the turn).
 - **Who asks.** Every request carries `from`: `window`, `cli` or `agent`. Missing or unknown means
-  `agent`. The phone asks before answering an agent, always; "Confirm on this phone before sending a code"
+  `agent`. AI agents reach codes only through `tether mcp`'s `get_two_factor_code`, behind the "Two-factor
+  codes" switch in Settings > Agents (off by default), which always asks as `agent` (docs/agents.md). The phone asks before answering an agent, always; "Confirm on this phone before sending a code"
   extends that to the window and the command line (off by default). Asking is a notification with Send
   (needs the phone unlocked, `setAuthenticationRequired` on Android 12+) and Don't send; no answer in 60 s
   is no. With the app's notifications off it can't ask, so it answers at once with that reason. When

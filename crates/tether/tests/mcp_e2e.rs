@@ -1,6 +1,7 @@
 //! `tether mcp` over stdio against a real daemon and the simulated phone: the MCP handshake, the
 //! tool list, reading, and a text that Settings > Agents first refuses, then can't ask about, then
-//! lets through; plus what happens with no service at all.
+//! lets through; two-factor codes behind their own switch and the phone's yes; plus what happens
+//! with no service at all.
 mod support;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -154,6 +155,7 @@ async fn agents_reach_the_phone_only_as_settings_allow() -> Result<()> {
         "media_control",
         "list_phone_apps",
         "open_phone_app",
+        "get_two_factor_code",
     ] {
         assert!(find(name).is_some(), "{name} missing");
     }
@@ -296,6 +298,139 @@ async fn agents_reach_the_phone_only_as_settings_allow() -> Result<()> {
         status.success(),
         "`tether mcp` exits cleanly when stdin closes"
     );
+    Ok(())
+}
+
+/// MCP's handshake, as a client opens it.
+async fn initialize(m: &mut Mcp) -> Result<()> {
+    m.rpc(
+        "initialize",
+        json!({"protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"claude-code","version":"9.9"}}),
+    )
+    .await?;
+    m.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .await
+}
+
+#[tokio::test]
+async fn agents_get_two_factor_codes_only_with_their_switch_and_the_phones_yes() -> Result<()> {
+    use tether_core::{otp, sim::screen::FakeScreen};
+    let screen = FakeScreen::start("127.0.0.1:0".parse()?).await?;
+    let addr = screen.addr().to_string();
+    let none = std::path::Path::new("/nonexistent");
+    let d = start_daemon_with(
+        false,
+        &[
+            ("TETHER_SCREEN_ADDR", addr.as_ref()),
+            ("TETHER_ADB", none.as_os_str()),
+        ],
+    )
+    .await?;
+    let sim = d.paired().await?;
+    d.call("screen_pair", json!({"device": sim.identity().device_id}))
+        .await?;
+    let link = sim
+        .wait_for("kdeconnect.share.request", json!({}), 0, WAIT)
+        .await?;
+    assert!(screen.accept_link(link.packet.body["url"].as_str().unwrap_or("")));
+    d.until("codes_status", json!({}), |v| v["connected"] == true)
+        .await?;
+    let account = |uri: &str| otp::parse_otpauth(uri);
+    screen.add_code(account(
+        "otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+    )?);
+    screen.add_code(account(
+        "otpauth://totp/GitLab:octo?secret=KRSXG5CTMVRXEZLU&issuer=GitLab",
+    )?);
+
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+    let list = m.rpc("tools/list", json!({})).await?;
+    let tool = list["result"]["tools"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["name"] == "get_two_factor_code"))
+        .cloned()
+        .ok_or("no get_two_factor_code")?;
+    assert_eq!(tool["annotations"]["idempotentHint"], false);
+    // Codes come from the one phone with the Tether app; there is no phone to choose.
+    assert!(tool["inputSchema"]["properties"].get("phone").is_none());
+
+    // Its own switch, off by default even with everything else on.
+    set(
+        &d,
+        json!({"agents_enabled": true, "agents_read": true, "agents_files": true}),
+    )
+    .await?;
+    let github = json!({"account": "github"});
+    let r = m.tool("get_two_factor_code", github.clone()).await?;
+    assert!(
+        error_text(&r).contains("\"Two-factor codes\" is off"),
+        "{r}"
+    );
+    assert!(screen.code_requests().is_empty(), "asked the phone anyway");
+
+    // The phone asks every time an agent wants one, whatever its own setting; no means no code.
+    set(&d, json!({"agents_codes": true})).await?;
+    screen.set_confirm_answer(false);
+    let r = m.tool("get_two_factor_code", github.clone()).await?;
+    assert!(error_text(&r).contains("didn't allow this code"), "{r}");
+    assert_eq!(screen.code_requests(), ["agent"]);
+
+    screen.set_confirm_answer(true);
+    let r = m.tool("get_two_factor_code", github).await?;
+    let got = ok(&r).clone();
+    assert_eq!(got["account"], "GitHub (octo)");
+    let code = got["code"].as_str().ok_or("no code")?.to_string();
+    assert!(
+        code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()),
+        "{got}"
+    );
+    assert!(got["valid_for_seconds"]
+        .as_u64()
+        .is_some_and(|l| (1..=30).contains(&l)));
+    assert!(got.get("next").is_none(), "{got}");
+    assert_eq!(screen.code_requests(), ["agent", "agent"]);
+
+    // Unclear names list the accounts instead of guessing.
+    let r = m
+        .tool("get_two_factor_code", json!({"account": "git"}))
+        .await?;
+    let e = error_text(&r);
+    assert!(
+        e.contains("Several accounts match") && e.contains("GitLab (octo)"),
+        "{e}"
+    );
+    let r = m
+        .tool("get_two_factor_code", json!({"account": "bank"}))
+        .await?;
+    assert!(error_text(&r).contains("The accounts: GitHub (octo), GitLab (octo)."));
+    assert_eq!(screen.code_requests().len(), 2, "a guess reached the phone");
+
+    // The activity list says a code was given or refused, never which; nothing keeps the code.
+    let st = d.call("agents_status", json!({})).await?;
+    let outcomes: Vec<&str> = st["activity"]
+        .as_array()
+        .ok_or("no activity")?
+        .iter()
+        .filter(|e| e["tool"] == "get_two_factor_code")
+        .filter_map(|e| e["outcome"].as_str())
+        .collect();
+    assert_eq!(
+        outcomes,
+        ["failed", "failed", "allowed", "denied", "denied"]
+    );
+    let saved = std::fs::read_to_string(d.dir.join("data/tether/agent-activity.json"))?;
+    let log = std::fs::read_to_string(d.dir.join("daemon.log"))?;
+    // As a number of its own: the same six digits can turn up inside a timestamp.
+    let shows = |text: &str| {
+        text.match_indices(&code).any(|(i, _)| {
+            let digit = |b: Option<&u8>| b.is_some_and(u8::is_ascii_digit);
+            !digit(i.checked_sub(1).and_then(|j| text.as_bytes().get(j)))
+                && !digit(text.as_bytes().get(i + code.len()))
+        })
+    };
+    assert!(!shows(&saved) && !shows(&log));
     Ok(())
 }
 
