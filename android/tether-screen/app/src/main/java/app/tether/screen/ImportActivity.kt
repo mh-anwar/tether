@@ -63,7 +63,7 @@ class ImportActivity : Activity() {
     private fun problem(text: String) {
         val body = page()
         body.addView(Ui.text(this, text))
-        body.addView(Ui.button(this, getString(android.R.string.ok)) { finish() })
+        body.addView(Ui.primary(this, getString(android.R.string.ok)) { finish() })
     }
 
     private fun load(uri: Uri) {
@@ -132,8 +132,8 @@ class ImportActivity : Activity() {
         body.addView(field)
         body.addView(Ui.row(
             this,
-            Ui.button(this, getString(R.string.codes_import_open)) { read(field.text.toString()) },
-            Ui.button(this, getString(android.R.string.cancel)) { finish() },
+            Ui.primary(this, getString(R.string.codes_import_open)) { read(field.text.toString()) },
+            Ui.secondary(this, getString(android.R.string.cancel)) { finish() },
         ))
         field.requestFocus()
     }
@@ -157,20 +157,20 @@ class ImportActivity : Activity() {
         }
         if (fresh.isEmpty()) {
             body.addView(Ui.text(this, getString(R.string.codes_import_nothing_new)))
-            body.addView(Ui.button(this, getString(android.R.string.ok)) { finish() })
+            body.addView(Ui.primary(this, getString(android.R.string.ok)) { finish() })
             return
         }
         val label = resources.getQuantityString(R.plurals.codes_import_add, fresh.size, fresh.size)
         body.addView(Ui.row(
             this,
-            Ui.button(this, label) {
+            Ui.primary(this, label) {
                 val n = Vault.addAll(this, fresh)
                 Toast.makeText(this, resources.getQuantityString(R.plurals.codes_import_added, n, n), Toast.LENGTH_SHORT).show()
                 LinkService.sync(this)
                 startActivity(Intent(this, CodesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
                 finish()
             },
-            Ui.button(this, getString(android.R.string.cancel)) { finish() },
+            Ui.secondary(this, getString(android.R.string.cancel)) { finish() },
         ))
     }
 

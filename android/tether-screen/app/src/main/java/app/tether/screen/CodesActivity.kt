@@ -103,7 +103,7 @@ class CodesActivity : Activity() {
         body.addView(Ui.title(this, getString(R.string.codes_title)))
         if (locked) {
             body.addView(Ui.text(this, getString(R.string.codes_locked)))
-            body.addView(Ui.button(this, getString(R.string.codes_unlock)) {
+            body.addView(Ui.primary(this, getString(R.string.codes_unlock)) {
                 AppLock.ask(this) { ok -> locked = !ok; render() }
             })
             return
@@ -118,9 +118,9 @@ class CodesActivity : Activity() {
 
         body.addView(Ui.row(
             this,
-            Ui.button(this, getString(R.string.codes_scan)) { scan() },
-            Ui.button(this, getString(R.string.codes_type)) { typeKey() },
-            Ui.button(this, getString(R.string.codes_import)) { pickFile() },
+            Ui.primary(this, getString(R.string.codes_scan)) { scan() },
+            Ui.secondary(this, getString(R.string.codes_type)) { typeKey() },
+            Ui.secondary(this, getString(R.string.codes_import)) { pickFile() },
         ))
 
         if (accounts.isEmpty()) {
@@ -163,12 +163,12 @@ class CodesActivity : Activity() {
         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
             body.addView(Ui.heading(this, getString(R.string.codes_battery_title)))
             body.addView(Ui.text(this, getString(R.string.codes_battery)))
-            body.addView(Ui.button(this, getString(R.string.codes_battery_allow)) { askBattery() })
+            body.addView(Ui.secondary(this, getString(R.string.codes_battery_allow)) { askBattery() })
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             body.addView(Ui.heading(this, getString(R.string.codes_notify_title)))
             body.addView(Ui.text(this, getString(R.string.codes_notify)))
-            body.addView(Ui.button(this, getString(R.string.codes_notify_allow)) {
+            body.addView(Ui.secondary(this, getString(R.string.codes_notify_allow)) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
             })
         }
@@ -364,7 +364,7 @@ class CodesActivity : Activity() {
             Ui.text(this, getString(R.string.codes_field_period)), period,
             Ui.text(this, getString(R.string.codes_field_algo)), algo,
         ).apply { visibility = View.GONE }
-        val toggle = Ui.button(this, getString(R.string.codes_more)) { more.visibility = View.VISIBLE }
+        val toggle = Ui.secondary(this, getString(R.string.codes_more)) { more.visibility = View.VISIBLE }
         val d = AlertDialog.Builder(this)
             .setTitle(R.string.codes_type)
             .setView(android.widget.ScrollView(this).apply { addView(form(issuer, name, key, toggle, more)) })
@@ -426,7 +426,7 @@ class CodesActivity : Activity() {
         })
         body.addView(Ui.heading(this, getString(R.string.codes_backup_title)))
         body.addView(Ui.text(this, getString(R.string.codes_backup)))
-        body.addView(Ui.button(this, getString(R.string.codes_backup_export)) { exportBackup() })
+        body.addView(Ui.secondary(this, getString(R.string.codes_backup_export)) { exportBackup() })
     }
 
     private fun switch(title: Int, hint: Int, on: Boolean, changed: (Boolean) -> Unit): View {

@@ -38,7 +38,7 @@ class ConfirmActivity : Activity() {
         if (r == null) {
             body.addView(Ui.title(this, getString(R.string.codes_confirm_gone_title)))
             body.addView(Ui.text(this, getString(R.string.codes_confirm_gone)))
-            body.addView(Ui.button(this, getString(android.R.string.ok)) { finish() })
+            body.addView(Ui.primary(this, getString(android.R.string.ok)) { finish() })
             return
         }
         body.addView(Ui.title(this, getString(R.string.codes_confirm_title, r.desktop)))
@@ -47,11 +47,11 @@ class ConfirmActivity : Activity() {
         body.addView(
             Ui.row(
                 this,
-                Ui.button(this, getString(R.string.codes_send)) {
+                Ui.primary(this, getString(R.string.codes_send)) {
                     Confirm.decide(this, id, true)
                     finish()
                 },
-                Ui.button(this, getString(R.string.codes_dont_send)) {
+                Ui.secondary(this, getString(R.string.codes_dont_send)) {
                     Confirm.decide(this, id, false)
                     finish()
                 },
