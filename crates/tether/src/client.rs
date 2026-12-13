@@ -443,7 +443,7 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                     if r["alreadyOpen"] == true {
                         println!("{name} is already open in its own window.");
                     } else if r["sharedScreen"] == true {
-                        println!("Opening {name} in the phone screen window (Android 9 or older).");
+                        println!("Opening {name} in the Phone screen window.");
                     } else {
                         println!("Opening {name}.");
                     }
