@@ -1,0 +1,50 @@
+/* The call window (call.html): one call, big targets, nothing else. Tokens come from style.css. */
+body.call-window { overflow: auto; background: var(--canvas); }
+.cw { min-height: 100vh; display: flex; flex-direction: column; gap: 14px; padding: 28px 20px 20px; }
+.cw-wait { margin: auto; display: grid; justify-items: center; gap: 10px; color: var(--text-2); }
+.cw-who { display: grid; justify-items: center; text-align: center; gap: 2px; }
+.cw-who .avatar { margin-bottom: 12px; box-shadow: 0 0 0 6px var(--bg-raised), 0 0 0 7px var(--border); }
+.cw-who h1 { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; }
+.cw-number { margin: 0; color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cw-state { margin: 6px 0 0; color: var(--text-2); font-size: 14px; }
+.cw-timer { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); letter-spacing: .02em; }
+.cw-where { margin: 2px 0 0; display: inline-flex; gap: 6px; align-items: center; color: var(--text-3); font-size: var(--fs-sm); }
+.cw-muted { margin: 4px 0 0; color: var(--warn); font-size: var(--fs-sm); font-weight: 600; }
+.cw-controls { display: flex; justify-content: center; gap: 8px; margin-top: auto; }
+.cw-controls > * { width: 84px; }
+.cw-ctl {
+  display: grid; justify-items: center; gap: 6px; padding: 10px 4px 8px; border: 0; border-radius: var(--radius-lg);
+  background: transparent; color: var(--text-2); font-size: 12px;
+}
+.cw-ctl-icon {
+  width: 48px; height: 48px; display: grid; place-items: center; border-radius: var(--radius-lg);
+  background: var(--bg-raised); border: 1px solid var(--border); box-shadow: var(--shadow-1); color: var(--text);
+}
+.cw-ctl:hover:not(:disabled) .cw-ctl-icon { background: var(--bg-hover); }
+.cw-ctl[aria-pressed="true"] .cw-ctl-icon { background: var(--text); border-color: var(--text); color: var(--bg-raised); }
+.cw-ctl:disabled { opacity: .45; cursor: default; }
+.cw-ctl:focus-visible { box-shadow: none; }
+.cw-ctl:focus-visible .cw-ctl-icon { box-shadow: var(--focus); }
+.cw-big { min-height: 46px; font-size: 14px; font-weight: 600; border-radius: var(--radius-lg); }
+.cw-end { width: 100%; }
+.cw-answer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto; }
+.cw-keypad { display: grid; gap: 8px; justify-items: center; }
+.cw-keyed { min-height: 24px; font-size: 18px; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.cw-keypad .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
+.cw-keypad .keypad button {
+  display: grid; justify-items: center; align-content: center; height: 44px; padding: 0; line-height: 1.1;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); color: var(--text);
+}
+.cw-keypad .keypad button:hover { background: var(--bg-hover); }
+.cw-keypad .digit { font-size: 17px; font-weight: 600; }
+.cw-keypad .letters { font-size: 9px; letter-spacing: .1em; color: var(--text-3); min-height: 10px; }
+.cw-other {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius);
+  background: var(--bg-raised); border: 1px solid var(--border);
+}
+.cw-other .grow { display: grid; min-width: 0; flex: 1; }
+.cw-other b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-other span { font-size: var(--fs-sm); color: var(--text-3); }
+.cw-busy { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-2); font-size: 13px; }
+.cw-busy .spinner { width: 14px; height: 14px; border-width: 2px; }
+.cw-error { margin: 0; color: var(--danger); font-size: 13px; text-align: center; overflow-wrap: anywhere; }

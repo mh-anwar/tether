@@ -189,6 +189,41 @@ async fn call(daemon: State<'_, Daemon>, method: String, params: Value) -> Resul
     Ok(reply.get("result").cloned().unwrap_or(Value::Null))
 }
 
+/// The small always-on-top call window (ui/call.html), opened by the main window during a call and
+/// closed by itself once the call is over. Tells every page when it opens and closes, so the main
+/// window can drop its own call card while this one shows the call.
+#[tauri::command]
+async fn call_window(app: tauri::AppHandle, open: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("call") {
+        if open {
+            w.show().map_err(|e| e.to_string())?;
+            let _ = w.set_focus();
+        } else {
+            w.destroy().map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    if !open {
+        return Ok(());
+    }
+    let w =
+        tauri::WebviewWindowBuilder::new(&app, "call", tauri::WebviewUrl::App("call.html".into()))
+            .title("Call")
+            .inner_size(300.0, 460.0)
+            .min_inner_size(260.0, 400.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+    let events = app.clone();
+    w.on_window_event(move |e| {
+        if let tauri::WindowEvent::Destroyed = e {
+            let _ = events.emit("call-window", json!({"open": false}));
+        }
+    });
+    let _ = app.emit("call-window", json!({"open": true}));
+    Ok(())
+}
+
 /// The AppImage this window runs from. Any program started from inside another AppImage inherits
 /// `APPIMAGE`, so it only counts when this binary sits inside that image's mount (`APPDIR`); the same
 /// rule as `update::own_appimage` in the service.
@@ -339,7 +374,8 @@ fn main() {
             call,
             copy_text,
             relaunch,
-            choose_files
+            choose_files,
+            call_window
         ])
         .setup(move |app| {
             if phone_screen {

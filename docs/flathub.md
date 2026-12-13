@@ -137,8 +137,9 @@ https://github.com/mh-anwar/tether/releases/tag/v1.2.0):
 - adb and scrcpy bundled (see "How the sandbox changes Tether"). The "Bundled helpers" step installs the
   bundle and runs `adb version` and `scrcpy --version` inside the sandbox.
 - Store screenshots (`docs/screenshots/store/`, light theme, 1280x800, the stand-in phone only) in the
-  metainfo, linked from `main`. Retake them with a WebDriver script like `testing/ui/test_window.py`'s
-  `screenshots` step; hide other KDE Connect devices on the network before saving.
+  metainfo, linked from `main`. Retake them with `STORE_SHOTS=<folder> testing/ui/wd.sh` (the
+  `store_screenshots` step of `testing/ui/test_window.py`); hide other KDE Connect devices on the network
+  before saving.
 - The "Flathub lint" step runs `flatpak-builder-lint manifest` and `repo` from `org.flatpak.Builder` on
   every Release build (non-blocking; read its log). On `main` (2026-12-07) the manifest passes and
   the repo check reports only `appstream-external-screenshot-url` and

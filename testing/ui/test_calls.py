@@ -2,7 +2,8 @@
 
 Run: testing/ui/wd.sh testing/ui/test_calls.py   (wd.sh gives the window its own session bus)
 Covers: the setup steps before Bluetooth calling is ready, an incoming call answered and hung up from
-the banner, moving the sound to the computer, and dialing from the command palette.
+the banner, moving the sound to the computer, dialing from the command palette and the Calls page,
+the call history, and the small call window.
 """
 
 import os
@@ -82,6 +83,9 @@ try:
         except Exception:
             pass
     wait.until(lambda _: d.execute_script("return state.contacts.length > 0"))
+    # The call window opens by itself only when Tether isn't the window in front; this test drives
+    # the main window, so it opens the small one with its button (call_window below).
+    d.execute_script("callWin.auto = false")
 
     def setup_steps():
         # No gateway yet and no BlueZ on this bus: the Call button explains what's missing.
@@ -241,6 +245,70 @@ try:
         wait.until(lambda _: d.execute_script("return state.selected === 'new' && state.newTo[0] === '+15550789'"))
     check("missed call: Send a text opens a new message", missed_call_text)
 
+    def history():
+        # Calls that went through this computer land in the phone's history: answered, declined.
+        c = d.execute_script("return state.contacts[0]")
+        d.execute_script("showView('calls')")
+        row = lambda name, kind: d.find_elements(By.XPATH, f"//li[contains(@class,'call-row')][.//b[normalize-space(.)='{name}']][.//*[contains(normalize-space(.), '{kind}')]]")
+        wait.until(lambda _: row(c["name"], "Incoming"))
+        wait.until(lambda _: row("+15550199", "Declined"))
+        wait.until(lambda _: row("(555) 010-9999", "Outgoing"))
+        # The Missed tab keeps only the calls nobody answered.
+        d.find_element(By.XPATH, "//*[@role='tab' and normalize-space(.)='Missed']").click()
+        wait.until(lambda _: not row(c["name"], "Incoming"))
+        assert row("+15550199", "Declined")
+        d.find_element(By.XPATH, "//*[@role='tab' and normalize-space(.)='All']").click()
+        d.save_screenshot(str(SHOTS / "calls-page.png"))
+    check("Calls page lists answered, declined and dialed calls", history)
+
+    def dial_from_calls_page():
+        c = d.execute_script("return state.contacts[0]")
+        d.execute_script("showView('calls')")
+        field = wait.until(EC.visibility_of_element_located((By.ID, "dial-input")))
+        field.send_keys(c["name"].split()[0][:3])
+        wait.until(EC.element_to_be_clickable((By.XPATH, f"//ul[contains(@class,'dial-matches')]//button[.//b[normalize-space(.)='{c['name']}']]"))).click()
+        d.find_element(By.ID, "dial-call").click()
+        assert heard("called Dial") == f"called Dial {c['number']}"
+        text_shown("Sound on")
+        banner_button("Hang up").click()
+        heard("called Hangup")
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
+        # The keypad types a number, Backspace takes the last digit off.
+        d.find_element(By.XPATH, "//button[@aria-label='Delete the last digit']").click()
+        for k in "5550134":
+            d.find_element(By.CSS_SELECTOR, f"[data-key='dial-{k}']").click()
+        d.find_element(By.XPATH, "//button[@aria-label='Delete the last digit']").click()
+        assert d.find_element(By.ID, "dial-input").get_attribute("value") == "555013"
+    check("dial a contact from the Calls page", dial_from_calls_page)
+
+    def call_window():
+        main = d.current_window_handle
+        tell("ring +15550123")
+        banner_button("Answer").click()
+        heard("called Answer")
+        text_shown("Sound on")
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#call-root [data-key=pop-out]"))).click()
+        wait.until(lambda _: len(d.window_handles) == 2)
+        # The main window's card steps aside while the small window shows the call.
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
+        d.switch_to.window([h for h in d.window_handles if h != main][0])
+        try:
+            wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".cw-timer"))
+            assert d.find_elements(By.XPATH, "//button[normalize-space(.)='Hang up']")
+            d.save_screenshot(str(SHOTS / "call-window.png"))
+            d.find_element(By.XPATH, "//button[.//span[normalize-space(.)='Mute']]").click()
+            wait.until(lambda _: mic_state() == "1")
+            d.find_element(By.XPATH, "//button[normalize-space(.)='Hang up']").click()
+            heard("called Hangup")
+            text_shown("Call ended")
+        finally:
+            d.switch_to.window(main)
+        # It closes itself a moment later, and the main window has no call left to show.
+        wait.until(lambda _: len(d.window_handles) == 1)
+        assert not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card")
+        wait.until(lambda _: mic_state() == "0")
+    check("the small call window: pop out, mute, hang up, closes itself", call_window)
+
     def dark_banner():
         tell("ring +15550123")
         banner_button("Answer")
@@ -256,4 +324,4 @@ finally:
 if failures:
     print(f"{len(failures)} failed: {', '.join(failures)}")
     sys.exit(1)
-print("PASSED: calls setup, settings, answer, sound here, mute, keypad, hang up, decline, dial, far-end hang up, call waiting, link dropped, missed-call text, decline with a text")
+print("PASSED: calls setup, settings, answer, sound here, mute, keypad, hang up, decline, dial, far-end hang up, call waiting, link dropped, missed-call text, decline with a text, Calls page history and dialer, call window")

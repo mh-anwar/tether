@@ -183,6 +183,36 @@ pub struct Service {
     inner: Arc<Inner>,
 }
 
+/// Where one phone's contact pictures live; None for an id that could escape the folder.
+fn contact_photo_dir(config: &Config, id: &str) -> Option<PathBuf> {
+    identity::is_valid_device_id(id).then(|| config.data_dir.join("contact-photos").join(id))
+}
+
+/// Writes the pictures not on disk yet and deletes the ones no contact uses any more.
+fn save_contact_photos(
+    dir: &Path,
+    new: &[(String, Vec<u8>)],
+    keep: &std::collections::HashSet<String>,
+) -> Result<()> {
+    if new.is_empty() && !dir.exists() {
+        return Ok(());
+    }
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(dir)?;
+    for (name, bytes) in new {
+        let path = dir.join(name);
+        if keep.contains(name) && !path.exists() {
+            crate::cert::write_private(&path, bytes)?;
+        }
+    }
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if !keep.contains(entry.file_name().to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 fn now_secs() -> i64 {
     crate::packet::now_millis() / 1000
 }
@@ -374,12 +404,36 @@ impl Service {
         Ok(sms::search(&d.data, query, limit))
     }
 
-    pub fn contacts(&self, id: &str) -> Result<Vec<(String, String)>> {
+    /// The folder of `contacts`' picture files for this phone.
+    pub fn contact_photo_dir(&self, id: &str) -> Option<PathBuf> {
+        contact_photo_dir(&self.inner.config, id)
+    }
+
+    pub fn contacts(&self, id: &str) -> Result<Vec<(String, String, Option<String>)>> {
         let devs = self.inner.lock();
         let d = devs
             .get(id)
             .ok_or_else(|| Error::UnknownDevice(id.into()))?;
         Ok(d.data.contacts.all())
+    }
+
+    /// A call that went through this computer (Bluetooth) is over: it goes into the history of
+    /// every connected phone, merged with the phone's own report of it when there is one.
+    pub fn record_call(&self, rec: plugins::telephony::CallRecord) {
+        let mut devs = self.inner.lock();
+        for d in devs
+            .values_mut()
+            .filter(|d| matches!(d.pair, Pair::Paired) && d.link.is_some())
+        {
+            plugins::telephony::log_call(&mut d.data.call_log, rec.clone());
+            d.cache_dirty = true;
+            self.inner.emit(Event::Update {
+                device_id: d.identity.device_id.clone(),
+                update: Update::CallLog {
+                    calls: d.data.call_log.clone(),
+                },
+            });
+        }
     }
 
     pub fn contact_name(&self, id: &str, number: &str) -> Option<String> {
@@ -746,6 +800,13 @@ impl Inner {
         d.cache_dirty = false;
         if let Err(e) = self.cache.remove(&d.identity.device_id) {
             warn!("could not delete cached texts: {e}");
+        }
+        if let Some(dir) = contact_photo_dir(&self.config, &d.identity.device_id) {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warn!("could not delete contact pictures: {e}");
+                }
+            }
         }
     }
 
@@ -1140,11 +1201,25 @@ impl Inner {
             }
         }
 
-        let out = plugins::handle(&mut d.data, &p);
+        let mut out = plugins::handle(&mut d.data, &p);
+        // Contact pictures are written once the lock is released; packets from one phone are
+        // handled in order, so a later card list never prunes a picture an earlier one wrote.
+        let photos = (p.kind == plugins::contacts::RESPONSE_VCARDS
+            || p.kind == plugins::contacts::RESPONSE_UIDS)
+            .then(|| {
+                (
+                    std::mem::take(&mut out.contact_photos),
+                    d.data.contacts.photo_files(),
+                )
+            });
         // A uid list can forget deleted contacts, so it changes the cache as much as new cards.
         if p.kind == plugins::sms::MESSAGES
             || p.kind == plugins::contacts::RESPONSE_VCARDS
             || p.kind == plugins::contacts::RESPONSE_UIDS
+            || out
+                .updates
+                .iter()
+                .any(|u| matches!(u, Update::CallLog { .. }))
         {
             d.cache_dirty = true;
         }
@@ -1202,6 +1277,11 @@ impl Inner {
             });
         }
         drop(devs);
+        if let (Some((new, keep)), Some(dir)) = (photos, contact_photo_dir(&self.config, id)) {
+            if let Err(e) = save_contact_photos(&dir, &new, &keep) {
+                warn!("could not save contact pictures: {e}");
+            }
+        }
     }
 
     fn on_pair_packet(&self, d: &mut Dev, p: &Packet) {

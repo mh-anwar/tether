@@ -141,6 +141,10 @@ pub struct DeviceData {
     #[serde(skip)]
     pub threads: BTreeMap<i64, BTreeMap<i64, Message>>,
     pub call: Option<Call>,
+    /// Finished calls, newest first (telephony::MAX_LOG at most).
+    pub call_log: Vec<telephony::CallRecord>,
+    #[serde(skip)]
+    pub call_open: Option<telephony::OpenCall>,
     #[serde(skip)]
     pub contacts: contacts::Contacts,
     /// Media players on the phone, by name.
@@ -173,6 +177,10 @@ pub enum Update {
     },
     Call(Call),
     CallEnded,
+    /// The call history changed; the whole list, newest first.
+    CallLog {
+        calls: Vec<telephony::CallRecord>,
+    },
     Ping {
         message: Option<String>,
     },
@@ -243,6 +251,8 @@ pub fn on_connected() -> Vec<Packet> {
 pub struct Outcome {
     pub updates: Vec<Update>,
     pub replies: Vec<Packet>,
+    /// Contact pictures from vCards, (file name, bytes), for the service to save.
+    pub contact_photos: Vec<(String, Vec<u8>)>,
 }
 
 /// Handles packets that carry no payload work. Payload-bearing packets (shared files, icons,

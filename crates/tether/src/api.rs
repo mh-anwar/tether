@@ -449,11 +449,17 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                             limit as usize,
                         )?)?)
                     }
-                    "contacts" => Ok(json!(svc
-                        .contacts(dev)?
-                        .into_iter()
-                        .map(|(name, number)| json!({"name": name, "number": number}))
-                        .collect::<Vec<_>>())),
+                    "contacts" => {
+                        let dir = svc.contact_photo_dir(dev);
+                        Ok(json!(svc
+                            .contacts(dev)?
+                            .into_iter()
+                            .map(|(name, number, photo)| {
+                                let photo = photo.zip(dir.as_ref()).map(|(f, d)| d.join(f));
+                                json!({"name": name, "number": number, "photo": photo})
+                            })
+                            .collect::<Vec<_>>()))
+                    }
                     "contact_name" => Ok(json!(svc.contact_name(dev, s(p, "number")?))),
                     "request_thread" => {
                         let before = p.get("before").and_then(Value::as_i64);

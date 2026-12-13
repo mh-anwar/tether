@@ -136,25 +136,32 @@ function flushRender() {
 const PHONE_ADDRESS_HINT = "It is in the phone's Wi-Fi settings, under the network's details.";
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
-// Names by full number and by the last 9 digits, rebuilt when the contact list is replaced. Looking
-// through the whole list for every row made one incoming text cost a quarter second on a big phone.
-const contactIndex = { src: null, exact: new Map(), tail: new Map() };
-function nameFor(number) {
+// Names and pictures by full number and by the last 9 digits ('~' + tail), rebuilt when the contact
+// list is replaced. Looking through the whole list for every row made one incoming text cost a
+// quarter second on a big phone.
+const contactIndex = { src: null, names: new Map(), photos: new Map() };
+function lookupContact(map, number) {
   const d = digits(number);
-  if (!d) return number;
+  if (!d) return undefined;
   if (contactIndex.src !== state.contacts) {
     contactIndex.src = state.contacts;
-    contactIndex.exact.clear(); contactIndex.tail.clear();
+    contactIndex.names.clear(); contactIndex.photos.clear();
     for (const c of state.contacts) {
-      if (!contactIndex.exact.has(c.number)) contactIndex.exact.set(c.number, c.name);
-      const t = c.number.slice(-9);
-      if (!contactIndex.tail.has(t)) contactIndex.tail.set(t, c.name);
+      for (const key of [c.number, `~${c.number.slice(-9)}`]) {
+        if (!contactIndex.names.has(key)) contactIndex.names.set(key, c.name);
+        if (c.photo && !contactIndex.photos.has(key)) contactIndex.photos.set(key, c.photo);
+      }
     }
   }
   const tail = d.slice(-9);
-  const hit = contactIndex.exact.get(d) ?? (tail.length >= 7 ? contactIndex.tail.get(tail) : undefined);
-  return hit ?? prettyNumber(number);
+  return map.get(d) ?? (tail.length >= 7 ? map.get(`~${tail}`) : undefined);
 }
+function nameFor(number) {
+  if (!digits(number)) return number;
+  return lookupContact(contactIndex.names, number) ?? prettyNumber(number);
+}
+/** The contact's picture file from the phone's vCards, if it has one. */
+const photoFor = (number) => lookupContact(contactIndex.photos, number) || null;
 
 function prettyNumber(n) {
   const d = digits(n);
@@ -176,12 +183,15 @@ function initials(title) {
   return (words[0][0] + (words[1] ? words[1][0] : '')).toUpperCase();
 }
 
-function avatar(title, group, size = '') {
+/** The contact's photo when the phone sent one (over the initials, which show if it fails to load). */
+function avatar(title, group, size = '', number = null) {
   let hash = 0;
   for (const ch of title) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
   const hue = hash % 360;
-  return h('div', { class: `avatar ${group ? 'group' : ''} ${size}`, style: `background:hsl(${hue} 45% 46%)`, 'aria-hidden': 'true' },
-    group ? icon('message', 'sm') : initials(title));
+  const photo = !group && number ? photoFor(number) : null;
+  return h('div', { class: `avatar ${group ? 'group' : ''} ${size}`, style: `--hue:${hue}`, 'aria-hidden': 'true' },
+    group ? icon('message', 'sm') : initials(title),
+    photo ? h('img', { src: T.core.convertFileSrc(photo), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null);
 }
 
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
@@ -321,6 +331,7 @@ async function loadDevice() {
     state.notifications = data.notifications || {};
     for (const [nid, n] of liveNotes) { if (n) state.notifications[nid] = n; else delete state.notifications[nid]; }
     state.call = data.call;
+    state.callLog = data.call_log || [];
     state.media = data.media || {};
     state.keyboardActive = data.keyboard_active;
     state.contacts = contacts;
@@ -346,9 +357,10 @@ function render() {
   }
   if (!state.deviceId) return renderPairPage(app);
   if (!$('.rail', app)) buildLayout(app);
-  app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''}`;
+  app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''}`;
   renderRail();
   if (state.view === 'apps') renderApps();
+  else if (state.view === 'calls') renderCalls();
   else if (state.view === 'photos') renderPhotos();
   else if (state.view === 'settings') renderSettings();
   else if (['files', 'contacts', 'keyboard', 'devices'].includes(state.view)) renderTools();
@@ -371,6 +383,7 @@ function buildLayout(app) {
       h('div', { class: 'threads', role: 'listbox', 'aria-label': 'Conversations', onkeydown: listKeys, onscroll: listScroll })),
     h('main', { class: 'thread' }),
     h('main', { class: 'apps-page', 'aria-label': 'Phone apps' }),
+    h('main', { class: 'calls-page', 'aria-label': 'Calls' }),
     h('main', { class: 'photos-page', 'aria-label': 'Phone photos' }),
     h('main', { class: 'tools-page', 'aria-label': 'Phone tools' }),
     h('main', { class: 'settings-page', 'aria-label': 'Settings' }),
@@ -487,6 +500,7 @@ function renderRail() {
     // Every button has its name as a label too: narrow windows hide the words and show only icons.
     h('nav', { class: 'nav', 'aria-label': 'Pages' },
       navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
+      navButton('calls', 'Calls', 'call', missedCalls() ? `${missedCalls()} missed` : ''),
       navButton('apps', 'Apps', 'apps'),
       navButton('photos', 'Photos', 'image'),
       navButton('files', 'Files', 'folder'),
@@ -629,7 +643,7 @@ function threadRow(m, title, preview, time, unread, selected) {
     class: `thread-item ${unread ? 'unread' : ''}`, role: 'option', 'data-key': `t${m.thread_id}`,
     'aria-selected': selected ? 'true' : 'false', onclick: () => selectThread(m.thread_id),
   },
-  avatar(title, m.addresses.length > 1),
+  avatar(title, m.addresses.length > 1, '', m.addresses[0]?.address),
   h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', dir: 'auto', text: preview })),
   h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot' }, h('span', { class: 'sr-only', text: 'Unread' })) : null));
 }
@@ -692,7 +706,7 @@ function renderThreadPane(rebuild) {
   const addrs = msgs[0]?.addresses || [];
   const title = threadTitle(addrs);
   swap(head, () => [
-    avatar(title, addrs.length > 1),
+    avatar(title, addrs.length > 1, '', addrs[0]?.address),
     h('div', { class: 'title' }, h('b', { dir: 'auto', text: title }), subtitle(title, addrs)),
     h('div', { class: 'actions' },
       addrs.length === 1 ? callButton(addrs[0].address, title) : null,
@@ -1445,6 +1459,7 @@ function showView(view) {
   if (view === 'files') loadFiles(files.device === state.deviceId ? files.path : '');
   render();
   if (view === 'messages') $('#filter')?.focus();
+  if (view === 'calls') $('#dial-input')?.focus();
 }
 
 async function pollApps() {
@@ -2154,6 +2169,7 @@ function commands() {
   cmds.unshift(...activeCallCommands());
   cmds.push({ label: 'Show phone apps', icon: 'apps', run: () => showView('apps') });
   cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos') });
+  cmds.push({ label: 'Show calls', sub: 'Recent calls and the dialer', icon: 'call', run: () => showView('calls') });
   // After the everyday commands: the palette shows nine before anything is typed.
   if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto });
   for (const [view, label, glyph] of [['files', 'Browse phone files', 'folder'], ['contacts', 'Show contacts', 'user'], ['keyboard', 'Type on the phone', 'keyboard'], ['devices', 'Show devices', 'phone']])
@@ -2339,6 +2355,7 @@ function onEvent(ev) {
       break;
     case 'call': state.call = u.state === 'missed' ? null : u; renderRail(); break;
     case 'call_ended': state.call = null; renderRail(); break;
+    case 'call_log': onCallLog(u.calls); break;
     case 'ping': toast(u.message ? `Phone: ${u.message}` : 'Ping from your phone'); break;
     case 'clipboard': phoneClipboard(u.content); break;
     case 'shared_text': toast('Text from your phone copied'); break;
@@ -2524,7 +2541,7 @@ function renderTools() {
         h('label', { class: 'search' }, icon('search', 'sm'), h('input', { type: 'search', 'data-key': 'contacts-search', 'aria-label': 'Search contacts', placeholder: 'Search names or numbers', value: contactsQuery, oninput: (e) => { contactsQuery = e.target.value; renderTools(); } })),
         !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
           !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
-          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card' }, h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
+          [...groups].map(([name, numbers]) => h('article', { class: 'contact-card person' }, avatar(name, false, '', numbers[0]?.number), h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
             h('div', { class: 'row' }, h('span', { class: 'grow', text: prettyNumber(c.number) }), toolButton('Text', () => openNew(c)), toolButton('Call', () => dialNumber(c.number, c.name)), toolButton('Copy number', () => copy(c.number, 'Number copied'))))))) ]);
   } else if (state.view === 'keyboard') {
     swap(page, () => [toolHead('Keyboard', 'Type into the text field selected on your phone.'),
@@ -2654,6 +2671,7 @@ function onCalls(status) {
     if (b.id === null ? status.audio_here : (!now || !was || now.state !== was.state)) calls.busy = null;
   }
   renderCallBanner();
+  syncCallWindow();
   if ($('.rail')) renderRail();
   // Settings, Calls shows whether calls are ready; keep it current (only when that changed).
   if (state.view === 'settings' && settings.tab === 'calls' && (prev?.blocker !== status.blocker || prev?.can_mute !== status.can_mute)) renderSettings();
@@ -2783,9 +2801,10 @@ function callCard(c) {
         onclick: () => toggleKeypad(c) }, icon('dialpad', 'sm'), calls.keypad === c.id ? 'Hide keypad' : 'Keypad') : null,
       h('button', { class: 'btn hangup', onclick: () => callAction(c, 'call_hangup', 'Hanging up') }, icon('hangup', 'sm'), 'Hang up')];
   return h('section', { class: 'call-card', 'aria-label': `${callStateText(c) || 'Call'}: ${title}` },
-    h('div', { class: 'who' }, avatar(title, false),
+    h('div', { class: 'who' }, avatar(title, false, '', c.number),
       h('div', { class: 'grow' }, h('b', { dir: 'auto', text: title }),
-        h('div', { class: 'sub' }, sub, c.name && c.number ? h('span', { text: prettyNumber(c.number) }) : null, where, mutedNote))),
+        h('div', { class: 'sub' }, sub, c.name && c.number ? h('span', { text: prettyNumber(c.number) }) : null, where, mutedNote)),
+      popOutButton()),
     active && calls.keypad === c.id && !busy ? keypad() : null,
     h('div', { class: 'acts' }, actions));
 }
@@ -2798,7 +2817,8 @@ function renderCallBanner() {
   }
   // The keypad belongs to its call: it closes when that call ends or is no longer active.
   if (calls.keypad && !liveCalls().some((c) => c.id === calls.keypad && c.state === 'active')) { calls.keypad = null; calls.keyed = ''; }
-  swap(root, () => liveCalls().map(callCard));
+  // The call window (calls.js) shows the calls while it is open.
+  swap(root, () => (callWin.open ? [] : liveCalls().map(callCard)));
   const ticking = liveCalls().some((c) => c.state === 'active' && c.since);
   if (ticking && !calls.timer) {
     calls.timer = setInterval(() => {
