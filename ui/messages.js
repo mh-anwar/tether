@@ -144,7 +144,10 @@ function closeMenu(refocus) {
   if (!menu.el) return;
   menu.el.remove();
   menu.el = null;
-  if (refocus && menu.opener?.isConnected) menu.opener.focus();
+  // The opener may have been redrawn while the menu was open (the sidebar is, on every update).
+  const key = menu.opener?.dataset?.key;
+  const opener = menu.opener?.isConnected ? menu.opener : key ? document.querySelector(`[data-key="${CSS.escape(key)}"]`) : null;
+  if (refocus && opener) opener.focus();
   menu.opener = null;
 }
 
@@ -335,12 +338,12 @@ function showCard(slot, p, live) {
   slot.dataset.state = 'ready';
   const big = p.image && p.width >= 280 && p.width / p.height >= 1.3;
   const host = linkHost(slot.dataset.url);
-  const card = h('a', { class: `link-card ${big ? 'big' : ''}`, href: slot.dataset.url, 'data-kind': 'url', tabindex: '-1', title: slot.dataset.url },
+  // A small card: picture, title and site. The description goes into the tooltip.
+  const card = h('a', { class: `link-card ${big ? 'big' : ''}`, href: slot.dataset.url, 'data-kind': 'url', tabindex: '-1', title: p.description ? `${p.description}\n${slot.dataset.url}` : slot.dataset.url },
     p.image ? h('img', { src: T.core.convertFileSrc(p.image), alt: '', width: p.width, height: p.height, decoding: 'async' }) : null,
     h('span', { class: 'lc-text' },
-      h('span', { class: 'lc-host', text: host }),
       p.title ? h('span', { class: 'lc-title', dir: 'auto', text: p.title }) : null,
-      p.description ? h('span', { class: 'lc-desc', dir: 'auto', text: p.description }) : null));
+      h('span', { class: 'lc-host', text: host })));
   if (live) changeHeight(slot, () => slot.replaceChildren(card));
   else slot.replaceChildren(card);
 }

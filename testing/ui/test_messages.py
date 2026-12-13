@@ -173,7 +173,9 @@ try:
     def previews_from_a_contact():
         card = wait.until(EC.visibility_of_element_located((By.XPATH, "//a[contains(@class,'link-card')][.//*[text()='Lakeside loop trail guide']]")))
         shown = card.get_attribute("textContent")
-        assert "Twelve kilometres" in shown and "127.0.0.1" in shown, shown
+        assert "127.0.0.1" in shown, shown
+        # The card shows title and site; the description is in its tooltip.
+        assert "Twelve kilometres" in card.get_attribute("title"), card.get_attribute("title")
         img = card.find_element(By.CSS_SELECTOR, "img")
         wait.until(lambda _: d.execute_script("return arguments[0].complete && arguments[0].naturalWidth", img) > 0)
         # A redirect is followed to the page it points at.

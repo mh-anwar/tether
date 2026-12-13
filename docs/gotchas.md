@@ -169,6 +169,12 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **A window test says a new page's function doesn't exist ("Can't find variable")**: `tether-app` embeds
   `ui/` when it compiles, and with a target folder copied from another checkout cargo kept the old binary.
   `touch crates/tether-app/build.rs` before building.
+- **One window check fails, then a run of later ones time out on `click("Settings")` with the view stuck on
+  "messages"**: the first failure left a dialog open (the photo viewer, say) and its backdrop takes every
+  later click. `check()` now closes dialogs, menus and the drawer after a failure; read the first failure.
+- **A waiting message ("Take the photo on ...") is never seen**: the stand-in phone answers at once unless
+  `FAKE_PHONE_DELAY=1`, so the text is replaced before WebDriver's next poll. Record it with a
+  `MutationObserver` set up before the click, as `take_photo` does.
 
 ## Updates
 - **Restart after an update starts nothing**: once a running binary's file is replaced, Linux reports its
@@ -405,3 +411,12 @@ Traps that already cost time. Add new ones here with the symptom first.
   our announcement while the phone is connected. The phone dials back on every UDP announcement and the
   new link silently replaces the old one (our `link_lost` ignores the replaced link), so it looks like a
   reconnect without a loss. Before 1.3.1 our own 2-minute broadcast did this (`announce_interval`).
+- **A click on a sidebar button does nothing while a popover is open**: closing the popover on
+  `pointerdown` redraws the sidebar (`swap` rebuilds its buttons), and a button replaced between press and
+  release never gets its `click`. Close on `click` in the capture phase instead (the notifications drawer
+  does); the click still reaches the old button's handler.
+- **A window test runs the UI of another checkout**: with one shared `target/`, `target/debug/tether-app`
+  is whichever checkout built last, and cargo sometimes doesn't refresh it after building yours. Copy the
+  binary cargo reports for your build (`--message-format=json`, the artifact's `executable`) to a folder of
+  your own and point `CARGO_TARGET_DIR` at it for `wd.sh`. Give `wd.sh` its own `TETHER_UI_DIR`,
+  `WD_DISPLAY` and ports too, and never run two at once with the same ones.

@@ -38,7 +38,7 @@ const state = {
   loadingThread: null,
   call: null,
   media: {}, // player name -> what it plays, from the phone
-  feedOpen: loadPref('tether.feedOpen', false), // the Notifications column; closed unless the person opens it
+  feedOpen: false, // the notifications drawer; it opens over any page from the bell in the sidebar
   newTo: [],
   seen: loadSeen(),
   view: 'messages', // or 'apps'
@@ -357,16 +357,17 @@ function render() {
   }
   if (!state.deviceId) return renderPairPage(app);
   if (!viewAllowed(state.view)) state.view = homeView();
+  if (SETTINGS_VIEWS.includes(state.view)) { settings.tab = state.view; state.view = 'settings'; loadSettings(); }
   if (!featureOn('notifications')) state.feedOpen = false;
   if (!$('.rail', app)) buildLayout(app);
-  app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''} ${state.view === 'codes' ? 'view-codes' : ''}`;
+  app.className = `app ${['files', 'contacts'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : ''} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''} ${state.view === 'codes' ? 'view-codes' : ''}`;
   renderRail();
   if (state.view === 'apps') renderApps();
   else if (state.view === 'calls') renderCalls();
   else if (state.view === 'photos') renderPhotos();
   else if (state.view === 'settings') renderSettings();
   else if (state.view === 'codes') renderCodes();
-  else if (['files', 'contacts', 'keyboard', 'devices'].includes(state.view)) renderTools();
+  else if (['files', 'contacts'].includes(state.view)) renderTools();
   else { renderList(); renderThreadPane(false); }
   renderFeed();
 }
@@ -379,8 +380,8 @@ function buildLayout(app) {
         h('div', { class: 'row' },
           h('h1', { text: 'Messages' }),
           h('button', { class: 'btn ghost icon-only', title: 'New message (Ctrl+N)', 'aria-label': 'New message', onclick: () => openNew() }, icon('plus'))),
-        h('label', { class: 'search' }, icon('search', 'sm'),
-          h('input', { id: 'filter', type: 'search', placeholder: 'Search conversations and texts', 'aria-label': 'Search conversations and texts',
+        h('label', { class: 'search list-search' },
+          h('input', { id: 'filter', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations and texts', title: 'Search conversations and texts',
             oninput: (e) => { state.filter = e.target.value; listLimit = LIST_STEP; renderList(); },
             onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); $('.thread-item')?.focus(); } } }))),
       h('div', { class: 'threads', role: 'listbox', 'aria-label': 'Conversations', onkeydown: listKeys, onscroll: listScroll })),
@@ -391,17 +392,17 @@ function buildLayout(app) {
     h('main', { class: 'codes-page', 'aria-label': 'Two-factor codes' }),
     h('main', { class: 'tools-page', 'aria-label': 'Phone tools' }),
     h('main', { class: 'settings-page', 'aria-label': 'Settings' }),
-    h('aside', { class: 'feed', 'aria-label': 'Notifications' }),
+    // A drawer over the right edge rather than a fourth column: it opens from the bell on any page.
+    h('aside', { class: 'feed', id: 'feed', 'aria-label': 'Notifications', tabindex: '-1' }),
     resizer('rail', 'Resize the sidebar'),
     resizer('list', 'Resize the conversation list'),
-    resizer('feed', 'Resize the notifications panel'),
   );
   applyWidths();
 }
 
 // ---------- column widths ----------
 // Dragging a handle sets a CSS variable; the grid and the handles' positions both read it.
-const WIDTHS = { rail: [232, 180, 360], list: [300, 220, 520], feed: [320, 260, 520] }; // default, min, max
+const WIDTHS = { rail: [220, 180, 360], list: [300, 220, 520] }; // default, min, max
 const widths = loadPref('tether.widths', {});
 const clampWidth = (part, px) => Math.round(Math.min(WIDTHS[part][2], Math.max(WIDTHS[part][1], px)));
 function applyWidths() {
@@ -426,14 +427,12 @@ function resetWidths() {
 const currentWidth = (part) => clampWidth(part, Number(widths[part]) || WIDTHS[part][0]);
 function resizer(part, label) {
   const [, min, max] = WIDTHS[part];
-  // The feed sits on the right, so dragging left makes it wider.
-  const dir = part === 'feed' ? -1 : 1;
   return h('div', { class: 'resizer', 'data-part': part, role: 'separator', tabindex: '0', 'aria-orientation': 'vertical',
     'aria-label': label, title: `${label}. Double-click to reset.`, 'aria-valuemin': String(min), 'aria-valuemax': String(max),
     ondblclick: () => setWidth(part, null),
     onkeydown: (e) => {
       const step = e.shiftKey ? 48 : 16;
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setWidth(part, currentWidth(part) + (e.key === 'ArrowRight' ? step : -step) * dir); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setWidth(part, currentWidth(part) + (e.key === 'ArrowRight' ? step : -step)); }
       else if (e.key === 'Home') { e.preventDefault(); setWidth(part, null); }
     },
     onpointerdown: (e) => {
@@ -443,7 +442,7 @@ function resizer(part, label) {
       handle.setPointerCapture(e.pointerId);
       document.body.classList.add('resizing');
       const move = (ev) => {
-        widths[part] = clampWidth(part, start + (ev.clientX - startX) * dir);
+        widths[part] = clampWidth(part, start + (ev.clientX - startX));
         applyWidths();
       };
       const up = () => {
@@ -470,23 +469,53 @@ function navButton(view, label, glyph, count = '') {
     icon(glyph), h('span', { class: 'label', text: label }), count ? h('span', { class: 'count label', text: count.split(' ')[0] }) : null);
 }
 
+// The phone's state in one short line under its name. The dot's colour is backed by words: the
+// visible line for sighted readers, the full sentence for screen readers and the tooltip.
+function phoneStatus(d) {
+  const live = !!(d && d.connected);
+  const b = state.battery, signal = Object.values(state.signal)[0];
+  const parts = live ? [b && `${b.charge}%${b.charging ? ' charging' : ''}${lowBattery() ? ' low' : ''}`, signal && signal.network_type].filter(Boolean)
+    : [d?.last_seen ? `${lastSeen(d.last_seen)}, reconnecting` : 'Reconnecting'];
+  const said = live ? [`Connected${d.address ? ' over network' : ''}`, b && `battery ${b.charge}%${b.charging ? ', charging' : ''}${lowBattery() ? ', low' : ''}`, signal && `${signal.network_type} signal`].filter(Boolean).join(', ')
+    : (d?.last_seen ? `Out of reach, ${lastSeen(d.last_seen).toLowerCase()}. Reconnecting` : 'Out of reach. Reconnecting');
+  return h('div', { class: `status ${live && lowBattery() ? 'low' : ''}`, title: said, 'data-key': 'phone-status' },
+    h('span', { class: `dot ${live ? 'on' : 'wait'}`, 'aria-hidden': 'true' }),
+    h('span', { 'aria-hidden': 'true', text: parts.join(' · ') || 'Connected' }),
+    h('span', { class: 'sr-only', text: said }));
+}
+
+function phoneMenuItems(d) {
+  const live = !!(d && d.connected);
+  return [
+    live && { label: 'Ring my phone', icon: 'ring', run: ringPhone },
+    live && { label: 'Ping my phone', icon: 'bolt', run: () => quick('ping', 'Ping sent') },
+    live && { label: 'Send text or link', icon: 'send', run: sendTextOrLink },
+    !live && { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true, 'progress') },
+    { label: 'Devices', icon: 'phone', run: () => showView('devices') },
+    { label: 'All commands (Ctrl+K)', icon: 'command', run: openPalette },
+  ];
+}
+
+function bellButton() {
+  if (!featureOn('notifications')) return null;
+  const n = Object.keys(state.notifications).length;
+  return h('button', { class: 'btn ghost icon-only bell', 'data-key': 'bell', 'aria-label': n ? `Notifications, ${n} new` : 'Notifications',
+    title: state.feedOpen ? 'Hide notifications' : 'Notifications', 'aria-expanded': String(state.feedOpen), 'aria-controls': 'feed', onclick: () => toggleFeed() },
+  icon('bell'), n ? h('span', { class: 'badge', 'aria-hidden': 'true', text: n > 99 ? '99+' : String(n) }) : null);
+}
+
 function renderRail() {
   const d = device();
   const rail = $('.rail');
   const unread = heads().filter(isUnread).length;
-  const notes = Object.keys(state.notifications).length;
   swap(rail, () => [
     h('div', { class: 'phone-card' },
-      h('div', { class: 'name' }, icon('phone'), h('span', { dir: 'auto', text: d ? d.name : 'Phone' })),
-      d && d.connected ? h('div', { class: 'stats' },
-        state.battery && h('span', { title: 'Battery', class: lowBattery() ? 'low' : '' }, batteryIcon(state.battery.charge, state.battery.charging), `${state.battery.charge}%${state.battery.charging ? ' · Charging' : ''}${lowBattery() ? ' · Low battery' : ''}`),
-        ...Object.values(state.signal).slice(0, 1).map((s) => h('span', { title: 'Signal' }, signalIcon(s.strength), s.network_type))) : null,
-      h('div', { class: 'conn' },
-        h('span', { class: `dot ${d && d.connected ? 'on' : 'wait'}` }),
-        d && d.connected ? `Connected${d.address ? ' over network' : ''}` : (d?.last_seen ? `${lastSeen(d.last_seen)} · Reconnecting` : 'Out of reach · Reconnecting')),
-      h('div', { class: 'card-actions' },
-        h('button', { class: 'btn', disabled: !(d && d.connected), onclick: ringPhone, title: 'Ring the phone at full volume' }, icon('ring', 'sm'), 'Ring'),
-        h('button', { class: 'btn', disabled: !(d && d.connected), onclick: () => quick('ping', 'Ping sent'), title: 'Send a ping' }, icon('bolt', 'sm'), 'Ping'))),
+      icon('phone'),
+      h('div', { class: 'who' }, h('b', { dir: 'auto', title: d ? d.name : 'Phone', text: d ? d.name : 'Phone' }), phoneStatus(d)),
+      h('div', { class: 'phone-acts' },
+        bellButton(),
+        h('button', { class: 'btn ghost icon-only', 'data-key': 'phone-more', 'aria-label': 'More for this phone', title: 'Ring, ping and more', 'aria-haspopup': 'menu',
+          onclick: (e) => popMenu(e.currentTarget, phoneMenuItems(device()), 'More for this phone') }, icon('more')))),
     state.call && state.call.state === 'ringing' && !btCallsLive() ? h('div', { class: 'call' },
       icon('call', 'pulse'),
       h('div', {}, h('b', { text: state.call.name || prettyNumber(state.call.number || '') || 'Unknown caller' }), h('span', { text: 'Incoming call' })),
@@ -500,26 +529,20 @@ function renderRail() {
       icon('ring', 'pulse'),
       h('b', { text: 'Your phone is finding this computer' }),
       h('button', { class: 'btn primary small', onclick: () => api('computer_ring_stop').catch((e) => toast(String(e), 'error')) }, 'Stop')) : null,
-    mediaCard(),
     // Every button has its name as a label too: narrow windows hide the words and show only icons.
+    // Contacts, Keyboard and Devices live elsewhere (Messages and Calls; Settings), so the list stays short.
     h('nav', { class: 'nav', 'aria-label': 'Pages' },
       featureOn('messages') && navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
       featureOn('calls') && navButton('calls', 'Calls', 'call', missedCalls() ? `${missedCalls()} missed` : ''),
       featureOn('apps') && navButton('apps', 'Apps', 'apps'),
       featureOn('files') && navButton('photos', 'Photos', 'image'),
-      featureOn('codes') && navButton('codes', 'Codes', 'key'),
       featureOn('files') && navButton('files', 'Files', 'folder'),
-      navButton('contacts', 'Contacts', 'user'),
-      navButton('keyboard', 'Keyboard', 'keyboard'),
-      navButton('devices', 'Devices', 'phone'),
-      featureOn('notifications') && h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), 'aria-label': notes ? `Notifications, ${notes}` : 'Notifications',
-        title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
-        notes ? h('span', { class: 'count label', text: String(notes) }) : null),
+      featureOn('codes') && navButton('codes', 'Codes', 'key'),
+      h('div', { class: 'nav-sep', 'aria-hidden': 'true' }),
       navButton('settings', 'Settings', 'settings')),
     h('div', { class: 'spacer' }),
     updateCard(),
-    h('div', { class: 'hint' }, icon('upload', 'sm'), 'Drop files anywhere to send'),
-    h('div', { class: 'hint' }, h('kbd', { text: 'Ctrl' }), h('kbd', { text: 'K' }), 'Commands'),
+    mediaCard(),
   ]);
 }
 
@@ -650,7 +673,8 @@ function threadRow(m, title, preview, time, unread, selected) {
   },
   avatar(title, m.addresses.length > 1, '', m.addresses[0]?.address),
   h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', dir: 'auto', text: preview })),
-  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'unread-dot' }, h('span', { class: 'sr-only', text: 'Unread' })) : null));
+  // Unread rows are set in bold; the word is there for screen readers.
+  h('div', { class: 'meta' }, h('time', { text: time }), unread ? h('span', { class: 'sr-only', text: 'Unread' }) : null));
 }
 
 function listKeys(e) {
@@ -714,8 +738,7 @@ function renderThreadPane(rebuild) {
     avatar(title, addrs.length > 1, '', addrs[0]?.address),
     h('div', { class: 'title' }, h('b', { dir: 'auto', text: title }), subtitle(title, addrs)),
     h('div', { class: 'actions' },
-      addrs.length === 1 ? callButton(addrs[0].address, title) : null,
-      h('button', { class: 'btn ghost icon-only feed-toggle', title: 'Notifications', 'aria-label': 'Notifications', onclick: toggleFeed }, icon('bell'))),
+      addrs.length === 1 ? callButton(addrs[0].address, title) : null),
   ]);
   drawThread(box, id, msgs, rebuild);
 }
@@ -793,7 +816,9 @@ function sendingThumb(f) {
 
 function buildComposer() {
   const d = device();
+  // How it is sent and how to break a line, kept out of sight: a tooltip, and read out with the field.
   const ta = h('textarea', { rows: 1, 'data-key': 'composer', placeholder: d && d.connected ? 'Text message' : 'Your phone is out of reach', 'aria-label': 'Message',
+    title: 'Sent as a text from your phone. Shift+Enter for a new line.', 'aria-describedby': 'composer-help',
     disabled: !(d && d.connected),
     oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(ta); } } });
@@ -804,7 +829,7 @@ function buildComposer() {
       h('button', { class: 'btn ghost icon-only', 'aria-label': 'Add a picture', title: 'Add a picture', 'data-key': 'attach', disabled: !(d && d.connected), onclick: pickAttachments }, icon('paperclip')),
       laterButton(ta, d),
       h('button', { class: 'btn primary icon-only', 'aria-label': 'Send', title: 'Send (Enter)', onclick: () => send(ta), disabled: !(d && d.connected) }, icon('send'))),
-    h('div', { class: 'note' }, h('span', { text: 'Sent as a text from your phone' }), h('span', { text: 'Shift+Enter for a new line' })));
+    h('span', { id: 'composer-help', class: 'sr-only', text: 'Sent as a text from your phone. Shift+Enter for a new line.' }));
 }
 
 async function send(ta) {
@@ -880,7 +905,8 @@ function renderNew(head, box) {
           else if (digits(v).length >= 3) addRecipient(v);
         } })),
     state.newTo.length ? h('div', { class: 'chips' }, state.newTo.map((n) => h('button', { class: 'chip', onclick: () => { state.newTo = state.newTo.filter((x) => x !== n); renderNew(head, box); }, title: 'Remove', 'aria-label': `Remove ${nameFor(n)}` }, h('span', { dir: 'auto', text: nameFor(n) }), icon('x', 'sm')))) : null,
-    !state.contacts.length ? h('p', { class: 'hint', text: 'Contacts load from your phone once it is connected. You can type a number meanwhile.' }) : null,
+    !state.contacts.length ? h('p', { class: 'hint', text: 'Contacts load from your phone once it is connected. You can type a number meanwhile.' })
+      : h('button', { class: 'btn ghost all-contacts', 'data-key': 'all-contacts', onclick: () => showView('contacts') }, icon('user', 'sm'), 'All contacts'),
     ...matches.map((c) => h('button', { class: 'thread-item', onclick: () => addRecipient(c.number) },
       avatar(c.name, false, 'sm'), h('div', {}, h('div', { class: 'who', dir: 'auto', text: c.name }), h('div', { class: 'preview', text: prettyNumber(c.number) })), '')),
   ));
@@ -916,29 +942,36 @@ function mediaAction(p, action) {
   api('media_action', { device: state.deviceId, player: p.name, action }).catch((e) => toast(String(e), 'error'));
 }
 
+// One row at the foot of the sidebar while the phone has something loaded in a player. Clicking
+// the title (or Enter on it) unfolds the position bar and previous/next.
+let mediaOpen = false;
 function mediaCard() {
   const d = device();
   const p = activePlayer();
   if (!p || !(d && d.connected)) return null;
   const pos = mediaPosition(p);
   const by = p.artist || p.album || '';
-  return h('section', { class: 'media', 'aria-label': 'Playing on your phone' },
+  const toggle = () => { mediaOpen = !mediaOpen; renderRail(); $('[data-key="media-more"]')?.focus(); };
+  return h('section', { class: `media ${mediaOpen ? 'open' : ''}`, 'aria-label': 'Playing on your phone' },
+    mediaOpen ? h('div', { class: 'media-more' },
+      p.length_ms > 0 ? h('div', { class: 'progress' },
+        h('input', {
+          type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos), 'data-key': 'media-seek',
+          disabled: !p.can_seek, 'aria-label': 'Position in the song', 'aria-valuetext': `${clock(pos)} of ${clock(p.length_ms)}`,
+          oninput: (e) => { const t = $('.media .pos'); if (t) t.textContent = clock(+e.target.value); },
+          onchange: (e) => api('media_seek', { device: state.deviceId, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')),
+        }),
+        h('div', { class: 'times' }, h('span', { class: 'pos', text: clock(pos) }), h('span', { text: clock(p.length_ms) }))) : null,
+      h('div', { class: 'media-controls' },
+        h('button', { class: 'btn ghost icon-only', 'data-key': 'media-prev', disabled: !p.can_go_previous, title: 'Previous', 'aria-label': 'Previous', onclick: () => mediaAction(p, 'Previous') }, icon('prev')),
+        h('button', { class: 'btn ghost icon-only', 'data-key': 'media-next', disabled: !p.can_go_next, title: 'Next', 'aria-label': 'Next', onclick: () => mediaAction(p, 'Next') }, icon('next')))) : null,
     h('div', { class: 'media-top' },
+      h('button', { class: 'media-meta', 'data-key': 'media-more', 'aria-expanded': String(mediaOpen),
+        title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}. ${mediaOpen ? 'Hide' : 'Show'} previous, next and position.`, onclick: toggle },
       p.art_path ? h('img', { class: 'art', src: T.core.convertFileSrc(p.art_path), alt: '' })
-        : h('div', { class: 'art placeholder' }, icon('music')),
-      h('div', { class: 'meta', title: `${p.title}${by ? ` by ${by}` : ''}, on ${p.name}` }, h('b', { dir: 'auto', text: p.title }), h('span', { dir: 'auto', text: by }))),
-    p.length_ms > 0 ? h('div', { class: 'progress' },
-      h('input', {
-        type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos),
-        disabled: !p.can_seek, 'aria-label': 'Position in the song', 'aria-valuetext': `${clock(pos)} of ${clock(p.length_ms)}`,
-        oninput: (e) => { const t = $('.media .pos'); if (t) t.textContent = clock(+e.target.value); },
-        onchange: (e) => api('media_seek', { device: state.deviceId, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')),
-      }),
-      h('div', { class: 'times' }, h('span', { class: 'pos', text: clock(pos) }), h('span', { text: clock(p.length_ms) }))) : null,
-    h('div', { class: 'media-controls' },
-      h('button', { class: 'btn ghost icon-only', disabled: !p.can_go_previous, title: 'Previous', 'aria-label': 'Previous', onclick: () => mediaAction(p, 'Previous') }, icon('prev')),
-      h('button', { class: 'btn primary icon-only play', disabled: !(p.is_playing ? p.can_pause : p.can_play), title: p.is_playing ? 'Pause' : 'Play', 'aria-label': p.is_playing ? 'Pause' : 'Play', onclick: () => mediaAction(p, 'PlayPause') }, icon(p.is_playing ? 'pause' : 'play')),
-      h('button', { class: 'btn ghost icon-only', disabled: !p.can_go_next, title: 'Next', 'aria-label': 'Next', onclick: () => mediaAction(p, 'Next') }, icon('next'))));
+        : h('span', { class: 'art placeholder' }, icon('music', 'sm')),
+      h('span', { class: 'meta' }, h('b', { dir: 'auto', text: p.title }), by ? h('span', { dir: 'auto', text: by }) : null)),
+      h('button', { class: 'btn ghost icon-only play', 'data-key': 'media-play', disabled: !(p.is_playing ? p.can_pause : p.can_play), title: p.is_playing ? 'Pause' : 'Play', 'aria-label': p.is_playing ? 'Pause' : 'Play', onclick: () => mediaAction(p, 'PlayPause') }, icon(p.is_playing ? 'pause' : 'play'))));
 }
 
 // Move the position along without rebuilding the card (which would interrupt a drag).
@@ -1115,8 +1148,10 @@ function commandsEditor(commands, flatpak) {
     commands.length ? commands.map(row) : h('p', { class: 'none', text: 'No commands yet.' }), row({ name: '', command: '' }, -1));
 }
 
-const SETTINGS_TABS = [['general', 'General'], ['notifications', 'Notifications'], ['calls', 'Calls'],
-  ['access', 'Phone access'], ['files', 'Sharing'], ['connection', 'Connection'], ['features', 'Features'], ['agents', 'Agents']];
+const SETTINGS_TABS = [['general', 'General'], ['devices', 'Devices'], ['notifications', 'Notifications'], ['calls', 'Calls'],
+  ['access', 'Phone access'], ['keyboard', 'Keyboard'], ['files', 'Sharing'], ['connection', 'Connection'], ['features', 'Features'], ['agents', 'Agents']];
+// Pages that became Settings tabs; showView('devices') still works and opens the tab.
+const SETTINGS_VIEWS = ['devices', 'keyboard'];
 function settingsTabs() {
   const pick = (id, focus) => {
     settings.tab = id; savePref('tether.settingsTab', id); renderSettings();
@@ -1177,6 +1212,8 @@ async function quitTether() {
 function settingsPanel(s, d, flatpak) {
   const addr = h('input', { type: 'text', 'data-key': 'set-address', placeholder: '192.168.1.20', 'aria-label': "Phone's address" });
   switch (settings.tab) {
+    case 'devices': return [devicesBody()];
+    case 'keyboard': return [keyboardBody()];
     case 'features': return featuresPanel(s);
     case 'notifications': return [
       !featureOn('notifications') ? featureOffNote('notifications') : group('From your phone', '',
@@ -1263,8 +1300,9 @@ function renderSettings() {
     const head = h('div', { class: 'apps-head settings-head' }, h('div', {}, h('h1', { text: 'Settings' })), s && !settings.error ? settingsTabs() : null);
     if (settings.error) return [head, h('div', { class: 'empty' }, icon('alert'), h('p', { text: settings.error }),
       h('button', { class: 'btn', onclick: loadSettings }, icon('refresh', 'sm'), 'Try again'))];
-    if (!s) return [head, h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Loading settings' }))];
-    return [head, h('div', { class: 'settings-body', id: 'settings-panel', role: 'tabpanel', 'aria-labelledby': `tab-${settings.tab}` },
+    // Devices and Keyboard need nothing from the settings file, so they show at once.
+    if (!s && !SETTINGS_VIEWS.includes(settings.tab)) return [head, h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Loading settings' }))];
+    return [h('div', { class: 'apps-head settings-head' }, h('div', {}, h('h1', { text: 'Settings' })), settingsTabs()), h('div', { class: 'settings-body', id: 'settings-panel', role: 'tabpanel', 'aria-labelledby': `tab-${settings.tab}` },
       ...settingsPanel(s, d, !!state.me?.flatpak))];
   });
 }
@@ -1463,6 +1501,7 @@ const apps = {
 
 function showView(view) {
   state.view = viewAllowed(view) ? view : homeView();
+  if (SETTINGS_VIEWS.includes(state.view)) { settings.tab = state.view; state.view = 'settings'; }
   view = state.view;
   clearTimeout(apps.timer);
   if (view === 'apps') pollApps();
@@ -1858,13 +1897,24 @@ function openWindows(st) {
 }
 
 // ---------- notifications ----------
-function toggleFeed() {
+// The drawer opens over whatever page is showing. Focus goes into it, and back to the bell when it
+// closes from the keyboard or its close button; a click elsewhere leaves focus where it landed.
+function toggleFeed(refocus = true) {
   state.feedOpen = !state.feedOpen;
-  savePref('tether.feedOpen', state.feedOpen);
   render();
-  if (state.feedOpen) $('.feed button, .feed input')?.focus();
-  else $('.nav [data-key="nav-notifications"]')?.focus();
+  if (state.feedOpen) ($('.feed-body button, .feed-body input') || $('.feed button') || $('.feed'))?.focus();
+  else if (refocus) $('[data-key="bell"]')?.focus();
 }
+
+// On the click, not the press: closing redraws the sidebar, and a nav button replaced between press
+// and release never gets its click. The click still reaches what was clicked, so one click both
+// closes the drawer and opens the page.
+document.addEventListener('click', (e) => {
+  if (!state.feedOpen || !(e.target instanceof Element) || !e.target.isConnected) return;
+  // Menus, dialogs and toasts opened from inside the drawer float outside it.
+  if (e.target.closest('.feed, [data-key="bell"], .msg-menu, .palette-backdrop, dialog, .toasts')) return;
+  toggleFeed(false);
+}, true);
 
 function recentCode() {
   const cutoff = Date.now() - 10 * 60e3;
@@ -1883,7 +1933,7 @@ function renderFeed() {
     h('div', { class: 'feed-head' }, h('h2', { text: 'Notifications' }),
       h('div', {},
         clearable.length ? h('button', { class: 'btn ghost', onclick: () => clearable.forEach((n) => dismiss(n)) }, 'Clear all') : null,
-        h('button', { class: 'btn ghost icon-only', 'data-key': 'feed-close', 'aria-label': 'Close notifications', title: 'Close notifications', onclick: toggleFeed }, icon('x')))),
+        h('button', { class: 'btn ghost icon-only', 'data-key': 'feed-close', 'aria-label': 'Close notifications', title: 'Close notifications (Escape)', onclick: () => toggleFeed() }, icon('x')))),
     h('div', { class: 'feed-body' },
       code ? h('div', { class: 'code-card' },
         h('div', { class: 'from' }, icon('key', 'sm'), `Code from ${code.from}`),
@@ -2190,7 +2240,7 @@ function commands() {
     live && player && player.can_go_next && { feature: 'media', label: 'Next song', sub: player.name, icon: 'next', run: () => mediaAction(player, 'Next') },
     state.call?.state === 'ringing' && { feature: 'calls', label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
     { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true, 'progress') },
-    { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: toggleFeed, feature: 'notifications' },
+    { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: () => toggleFeed(), feature: 'notifications' },
     { label: 'Check for updates', icon: 'download', run: checkForUpdates },
     recentCode() && { label: `Copy code ${recentCode().code}`, sub: recentCode().from, icon: 'key', run: () => copy(recentCode().code, 'Code copied') },
   ].filter(Boolean);
@@ -2263,7 +2313,7 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'p')) { e.preventDefault(); openPalette(); }
   else if (mod && e.key === 'n' && state.deviceId && featureOn('messages')) { e.preventDefault(); openNew(); }
-  else if (e.key === 'Escape' && state.feedOpen && window.innerWidth <= 1180) toggleFeed();
+  else if (e.key === 'Escape' && state.feedOpen && !e.defaultPrevented && !document.querySelector('.palette-backdrop, .msg-menu')) { e.preventDefault(); toggleFeed(); }
 });
 
 // ---------- drag and drop ----------
@@ -2350,14 +2400,14 @@ function onEvent(ev) {
     if (becamePaired && !state.deviceId) { state.deviceId = ev.id; loadDevice().then(render); }
     else if (cameBack) loadDevice().then(render);
     if (!state.deviceId || !$('.rail')) return render();
-    renderRail(); renderBanners(); if (['devices', 'keyboard'].includes(state.view)) renderTools();
+    renderRail(); renderBanners(); if (state.view === 'settings' && SETTINGS_VIEWS.includes(settings.tab)) renderSettings();
     if (cameBack || !ev.connected) renderThreadPane(true);
     return;
   }
   if (ev.event !== 'update' || ev.device_id !== state.deviceId) return;
   const u = ev.update;
   switch (u.kind) {
-    case 'keyboard_state': state.keyboardActive = u.active; if (state.view === 'keyboard') renderTools(); break;
+    case 'keyboard_state': state.keyboardActive = u.active; if (state.view === 'settings' && settings.tab === 'keyboard') renderSettings(); break;
     case 'keyboard_echo': if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Received by your phone'; break;
     case 'battery': state.battery = u; renderRail(); break;
     case 'attachment': waitingAttachments.get(u.unique_identifier)?.resolve(u.path); waitingAttachments.delete(u.unique_identifier); break;
@@ -2556,7 +2606,7 @@ function phoneChecklist(d) {
 
 function renderTools() {
   const page = $('.tools-page');
-  if (!page || !['files', 'contacts', 'keyboard', 'devices'].includes(state.view)) return;
+  if (!page || !['files', 'contacts'].includes(state.view)) return;
   if (state.view === 'files') return renderFiles(page);
   if (state.view === 'contacts') {
     const query = contactsQuery.toLowerCase(), groups = new Map();
@@ -2572,9 +2622,12 @@ function renderTools() {
           !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
           [...groups].map(([name, numbers]) => h('article', { class: 'contact-card person' }, avatar(name, false, '', numbers[0]?.number), h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
             h('div', { class: 'row' }, h('span', { class: 'grow', text: prettyNumber(c.number) }), toolButton('Text', () => openNew(c)), toolButton('Call', () => dialNumber(c.number, c.name)), toolButton('Copy number', () => copy(c.number, 'Number copied'))))))) ]);
-  } else if (state.view === 'keyboard') {
-    swap(page, () => [toolHead('Keyboard', 'Type into the text field selected on your phone.'),
-      h('div', { class: 'tools-body keyboard-body' }, readinessHint('keyboard'),
+  }
+}
+
+// Settings > Keyboard.
+function keyboardBody() {
+  return h('div', { class: 'tools-body keyboard-body' }, h('p', { class: 'sub', text: 'Type into the text field selected on your phone.' }), readinessHint('keyboard'),
         h('p', { class: 'banner', text: state.keyboardActive ? 'Your phone is ready. Select a text field on it, then type below.' : 'Pick KDE Connect Remote Keyboard as the keyboard on your phone.' }),
         !state.keyboardActive ? h('ol', { class: 'steps' }, h('li', { text: `On the phone, open KDE Connect > ${state.me?.deviceName || 'this computer'} > Plugin settings and turn on Remote keyboard.` }), h('li', { text: 'In Android keyboard settings, turn on KDE Connect Remote Keyboard. Open a text field and pick it from the keyboard switcher.' })) : null,
         h('label', { for: 'keyboard-box', text: 'Type here to send keys' }),
@@ -2584,10 +2637,14 @@ function renderTools() {
           oncompositionend: (e) => { if (e.data) sendKey({ key: e.data }); e.target.value = ''; },
           onpaste: (e) => { e.preventDefault(); const text = e.clipboardData.getData('text'); if (text) sendKey({ key: text }); } }),
         h('p', { id: 'keyboard-status', role: 'status', text: device()?.connected ? 'Keys are sent only while this box has focus. Tab leaves the box.' : 'Your phone is out of reach.' }),
-        h('div', { class: 'row' }, toolButton('Send Tab', () => sendKey({ specialKey: 2 })), toolButton('Send Enter', () => sendKey({ specialKey: 12 })), toolButton('Send Escape', () => sendKey({ specialKey: 14 }))))]);
-  } else {
-    swap(page, () => [toolHead('Devices', 'Pair, switch or forget a phone.', toolButton('Connect by address', connectByAddress)),
-      h('div', { class: 'tools-body' }, state.devices.map((d) => d.pair === 'paired' ? h('article', { class: 'contact-card device-card' },
+        h('div', { class: 'row' }, toolButton('Send Tab', () => sendKey({ specialKey: 2 })), toolButton('Send Enter', () => sendKey({ specialKey: 12 })), toolButton('Send Escape', () => sendKey({ specialKey: 14 }))));
+}
+
+// Settings > Devices.
+function devicesBody() {
+  return h('div', { class: 'tools-body' },
+        h('div', { class: 'row devices-intro' }, h('p', { class: 'sub grow', text: 'Pair, switch or forget a phone.' }), toolButton('Connect by address', connectByAddress)),
+        state.devices.map((d) => d.pair === 'paired' ? h('article', { class: 'contact-card device-card' },
         h('div', { class: 'device-head' },
           h('div', { class: 'device-title' }, icon('phone'),
             h('div', {}, h('h2', { dir: 'auto', text: d.name }),
@@ -2597,8 +2654,7 @@ function renderTools() {
             toolButton('Forget phone', () => askFile(`Forget ${d.name}?`, '', () => pairAction('unpair', d.id),
               { text: 'Its texts and notifications leave this computer, and you pair again to bring it back.', action: 'Forget this phone' })))),
         phoneChecklist(d)) : pairRow(d)),
-      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true, 'progress')))]);
-  }
+      toolButton('Look for phones', () => quick('refresh', 'Looking for phones', true, 'progress')));
 }
 function renderFiles(page) {
   const entries = [...files.entries].sort((a, b) => Number(b.directory) - Number(a.directory) ||
@@ -3095,6 +3151,5 @@ function quietCommand() {
 
 // A click on the quiet mode summary pop-up.
 function showNotifications() {
-  if (state.view !== 'messages') showView('messages');
   if (!state.feedOpen) toggleFeed();
 }
