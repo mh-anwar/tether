@@ -22,8 +22,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   the signed `tether-android.apk` (android.yml) and publishes the Flatpak repository update. Waits on the
   owner's go-ahead.
 - Q49 **Defaults to confirm** (2026-12-12), each with the current choice: a phone can only lock this
-  computer, never unlock it; agents never see texts that look like sign-in codes (their codes tool asks the
-  phone each time instead); agents may text by exact contact name; link previews fetch only for saved contacts and your own
+  computer, never unlock it; agents read sign-in codes in texts like any other text (owner's call); the
+  authenticator's codes still need the phone's yes each time; agents may text by exact contact name; link previews fetch only for saved contacts and your own
   texts; Messages is on by default; turning Clipboard sync off also blocks `tether clip`; a feature switch
   restarts the service; the Codes item shows before the phone app is set up; the Flatpak repository's
   signing key lives only in a GitHub secret (an offline backup would need a new key).
