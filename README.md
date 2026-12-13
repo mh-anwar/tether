@@ -1,12 +1,85 @@
 # Tether
 
-Tether connects an Android phone to a Linux desktop. It uses the KDE Connect protocol, so the phone runs
-the normal KDE Connect app from Google Play or F-Droid, and Tether replaces KDE Connect or Valent on the
-computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
+Your Android phone on your Linux desktop: texts, notifications, calls, two-factor codes and phone apps,
+and your AI agent can use it too. Works with the KDE Connect app on the phone, on any desktop.
 
-![The Tether window](docs/screenshots/messages.png)
+<a href="docs/screenshots/readme/messages.png"><img src="docs/screenshots/readme/messages.png" alt="Texts in the Tether window, with a photo and a link preview"></a>
 
-## Features
+<table>
+<tr>
+<td width="33%"><a href="docs/screenshots/readme/codes.png"><img src="docs/screenshots/readme/codes.png" alt="Two-factor codes from the phone"></a></td>
+<td width="33%"><a href="docs/screenshots/readme/calls.png"><img src="docs/screenshots/readme/calls.png" alt="Calls page with history and a dialer"></a></td>
+<td width="33%"><a href="docs/screenshots/readme/apps.png"><img src="docs/screenshots/readme/apps.png" alt="Phone apps, each opens in its own window"></a></td>
+</tr>
+<tr>
+<td width="33%"><a href="docs/screenshots/readme/agents.png"><img src="docs/screenshots/readme/agents.png" alt="Settings for what AI agents may do"></a></td>
+<td width="33%"><a href="docs/screenshots/readme/messages-dark.png"><img src="docs/screenshots/readme/messages-dark.png" alt="Texts in the dark theme"></a></td>
+<td width="33%"><a href="docs/screenshots/readme/call-window.png"><img src="docs/screenshots/readme/call-window.png" alt="The small call window"></a></td>
+</tr>
+</table>
+
+Click a picture to see it full size.
+
+## Highlights
+
+- **Your AI agent can use your phone.** Claude Code, Codex, Cursor and other agents can read your texts,
+  send one (you approve each), find a contact, send a file or fetch a sign-in code, only as far as you
+  allow in Settings.
+- **Texts on the computer**, with photos, link previews, search and names from your contacts.
+- **Two-factor codes** from your phone with Ctrl+K. The secrets never leave the phone; imports Aegis,
+  2FAS, Google Authenticator and more.
+- **Calls through the computer**: answer, talk on your speakers and microphone, dial.
+- **Phone apps in windows** on the desktop, used with your mouse and keyboard.
+- **Everything else you expect**: notifications you can reply to, files and links both ways, a shared
+  clipboard, music controls, find my phone.
+
+## Install
+
+Paste this to your agent (Claude Code, Codex, Cursor or any other):
+
+```text
+Install Tether on this computer by following https://github.com/mh-anwar/tether/blob/main/INSTALL.md
+and pair it with my phone. Tell me what I need to do on the phone.
+```
+
+It installs Tether, starts it, pairs your phone and tells you the few taps needed on the phone.
+
+<details>
+<summary>Install it yourself</summary>
+
+The easiest way, with updates through GNOME Software or KDE Discover: open
+[tether.flatpakref](https://mh-anwar.github.io/tether/tether.flatpakref) from Tether's own Flatpak
+repository, or run `flatpak install --user https://mh-anwar.github.io/tether/tether.flatpakref`.
+The repository is built and signed by the release workflow ([details](docs/flatpak-repo.md)).
+
+Or download a package from the [Releases page](../../releases/latest) (x86_64):
+
+- Ubuntu, Debian, Mint, Pop!_OS: `sudo apt install ./Tether_*.deb`
+- Fedora, openSUSE: `sudo dnf install ./Tether-*.rpm`
+- Other distributions: `chmod +x Tether_*.AppImage` and run it.
+- Flatpak file: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime; it
+  doesn't update by itself, so the repository above is the better choice).
+- Without admin rights: unpack the `.tar.gz` and run `./install.sh` (installs into `~/.local`;
+  `./install.sh --remove` uninstalls). This needs WebKitGTK 4.1 from your distribution.
+
+Open Tether from the app menu. It starts at login from then on; you can turn that off in Settings.
+Tether checks for updates once a day. The AppImage and the `.tar.gz` install update themselves; for
+`.deb` and `.rpm` the window offers to download the new package. The Flatpak from the repository
+updates through your software store or `flatpak update`.
+
+### Pairing
+
+1. Install KDE Connect on the phone and open it. The phone and computer must be on the same network.
+2. Open Tether and click Pair next to your phone.
+3. Accept on the phone. Both screens show the same code.
+
+Then open the Devices page in Tether. It lists each feature and what to enable for it in the KDE Connect
+app (for example notification access, SMS and contacts permissions, or "Filesystem expose" for the Files
+page).
+
+</details>
+
+## Everything it does
 
 - Read and send texts with names from the phone's contacts. Picture messages from the phone show in the
   thread and can be saved. Send pictures from the computer too: photos are made smaller to fit.
@@ -39,39 +112,10 @@ computer. It works on GNOME, KDE, Xfce, i3, Sway and other desktops.
 - AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
   as far as you allow in Settings > Agents. See [docs/agents.md](docs/agents.md).
 
-## Install
+## Command line (for agents and scripts)
 
-The easiest way, with updates through GNOME Software or KDE Discover: open
-[tether.flatpakref](https://mh-anwar.github.io/tether/tether.flatpakref) from Tether's own Flatpak
-repository, or run `flatpak install --user https://mh-anwar.github.io/tether/tether.flatpakref`.
-The repository is built and signed by the release workflow ([details](docs/flatpak-repo.md)).
-
-Or download a package from the [Releases page](../../releases/latest) (x86_64):
-
-- Ubuntu, Debian, Mint, Pop!_OS: `sudo apt install ./Tether_*.deb`
-- Fedora, openSUSE: `sudo dnf install ./Tether-*.rpm`
-- Other distributions: `chmod +x Tether_*.AppImage` and run it.
-- Flatpak file: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime; it
-  doesn't update by itself, so the repository above is the better choice).
-- Without admin rights: unpack the `.tar.gz` and run `./install.sh` (installs into `~/.local`;
-  `./install.sh --remove` uninstalls). This needs WebKitGTK 4.1 from your distribution.
-
-Open Tether from the app menu. It starts at login from then on; you can turn that off in Settings.
-Tether checks for updates once a day. The AppImage and the `.tar.gz` install update themselves; for
-`.deb` and `.rpm` the window offers to download the new package. The Flatpak from the repository
-updates through your software store or `flatpak update`.
-
-## Pairing
-
-1. Install KDE Connect on the phone and open it. The phone and computer must be on the same network.
-2. Open Tether and click Pair next to your phone.
-3. Accept on the phone. Both screens show the same code.
-
-Then open the Devices page in Tether. It lists each feature and what to enable for it in the KDE Connect
-app (for example notification access, SMS and contacts permissions, or "Filesystem expose" for the Files
-page).
-
-## Command line
+Agents use these through the shell, or the same features as tools through `tether mcp`
+([docs/agents.md](docs/agents.md)).
 
 ```sh
 tether status                         # battery, signal, notifications

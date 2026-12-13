@@ -15,18 +15,27 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   docs/flathub-submission.md): Flathub forbids agent-written manifests and agent-opened or agent-answered
   submission PRs, wants AI-generated parts disclosed, everything built from source, and a longer public
   history. 2026-12-12: the app side is ready (a build without adb and scrcpy works through the Tether app
-  on the phone; metainfo complete). Recommendation: submit personally after a few months of public
-  releases; until then the own repository covers installs and updates.
-- Q48 **Release 1.3.0** (2026-12-12): everything merged on 2026-12-12 (Codes, the Tether app on the
-  phone, agents, Messages links, new look and Calls page, feature switches, speed). The release attaches
-  the signed `tether-android.apk` (android.yml) and publishes the Flatpak repository update. Waits on the
-  owner's go-ahead.
-- Q49 **Defaults to confirm** (2026-12-12), each with the current choice: a phone can only lock this
-  computer, never unlock it; agents read sign-in codes in texts like any other text (owner's call); the
-  authenticator's codes still need the phone's yes each time; agents may text by exact contact name; link previews fetch only for saved contacts and your own
-  texts; Messages is on by default; turning Clipboard sync off also blocks `tether clip`; a feature switch
-  restarts the service; the Codes item shows before the phone app is set up; the Flatpak repository's
-  signing key lives only in a GitHub secret (an offline backup would need a new key).
+  on the phone; metainfo complete). The owner wants to submit soon, after 1.3.0 is tagged, following
+  docs/flathub-submission.md personally; expect questions on history and AI use.
+- Q48 **Release 1.3.0**: approved by the owner 2026-12-12; goes out once the owner's settings PR merges.
+- Q49 **Owner's decisions, 2026-12-12**: agents get authenticator codes without asking by default (a switch,
+  plus "ask on my phone first", off); the phone can unlock this computer (a switch, on); link previews
+  for every link with one switch, as Google Messages does; the Flatpak repository key was replaced so an
+  offline backup exists. Kept as built: a phone lock request only locks when the unlock switch is off;
+  agents read sign-in codes in texts; agents may text by exact contact name; Messages on by default;
+  Clipboard sync off also blocks `tether clip`; a feature switch restarts the service; Codes shows before
+  the phone app is set up.
+- Q62 **Agent codes on the emulator**: ask the Tether app for a code as an agent with "Ask on my phone
+  before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
+  by unit tests and the stand-in phone only.
+- Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
+  made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
+  account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
+  Play allows only with a declaration, an in-app disclosure and consent, and review can refuse it; a Play
+  build with codes only (no accessibility) is the low-risk first listing. Internal testing gets the
+  owner's own phone on Play within minutes. Also needed: privacy policy URL, data safety form, foreground
+  service declarations. KDE Connect from the Play Store stays the base for everything else, so Tether
+  works fully without our app being on Play. Waits on the owner: create the developer account.
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
@@ -34,7 +43,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid submission (draft recipe in
   docs/companion-app.md) after that check.
-- Q40 **Logo**: "Links" is applied; "Orbit" and "Leash" are in docs/logo/ (sheet.png). Owner to confirm.
+- Q40 **Logo**: the owner keeps "Links" (2026-12-12) and may switch to "Orbit" later; both are in
+  docs/logo/ (sheet.png, gen.py regenerates).
 
 ## Needs a real phone
 
@@ -112,10 +122,10 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q56 **Lighter still** (docs/performance.md): the core's 5 s maintenance tick to netlink (network
   changes) and logind PrepareForSleep (suspend); Wayland clipboard without the 1 s check (data-control
   protocol where offered); hide Flatpak portal shortcuts while Phone apps is off.
-- [ ] Q57 **Flaky tests**: `edge_e2e::announcement_from_a_connected_phone_redials` timed out once in CI
-  (passes locally every time; three greetings in its log suggest an extra redial), and
-  `phone_cancels_mid_request_then_pairs` timed out once in 14 runs on a busy machine. Done when: each
-  passes 20 runs in a row under load or its race is fixed.
+- [ ] Q57 **Flaky tests**: the mDNS test is fixed (#38). `edge_e2e::announcement_from_a_connected_phone_redials`
+  is half-fixed: it now pings until the new link is up, but 2 of 40 heavily loaded runs still timed out
+  after 8 s; next step is keeping the service's log from a failing run. `phone_cancels_mid_request_then_pairs`
+  didn't fail in 104 loaded runs. Done when: each passes 20 runs in a row under load or its race is fixed.
 
 ## Later
 
@@ -144,7 +154,7 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   buttons, and with calls on two phones "Use this computer" moves the sound of the first call listed.
   Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop.
   Done when: each is fixed or dropped with a reason.
-- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): scheduled texts to a phone without the SMS
+- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): Settings > Agents, Recent activity: an entry from an earlier day reads "Yesterday 6:56 PM" and wraps onto two lines in the narrow time column; scheduled texts to a phone without the SMS
   plugin retry every 5 s (needs a "blocked" state); scheduled texts to a new recipient can't be seen or
   cancelled in the window; clipboard sync doesn't reconnect after the display goes away; X11 remote input
   types nothing for newlines and is slow for non-Latin text; desktop players muted for a call stay muted

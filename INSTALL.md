@@ -1,0 +1,151 @@
+# Installing Tether for your user
+
+This page is written for AI agents (Claude Code, Codex, Cursor and others) that install Tether on a
+person's Linux computer. A person can follow it too. Work through it top to bottom; each step says how
+to check it worked. Do the computer side yourself and give your user only the steps on their phone.
+
+Tether is a desktop app and a background service (`tether`, `tether-app`). The phone runs the KDE
+Connect app from Google Play or F-Droid; the Tether app for Android is optional and adds two-factor
+codes and phone apps in windows.
+
+## 1. Check the computer
+
+```sh
+uname -m                                   # x86_64 or aarch64
+. /etc/os-release && echo "$ID $VERSION_ID"
+command -v flatpak; command -v apt dnf zypper pacman
+sudo -n true 2>/dev/null && echo "sudo without a password"
+pgrep -a 'kdeconnectd|valent|gsconnect' || true
+```
+
+- Tether needs a graphical session (X11 or Wayland) for its window; the `tether` command works without one.
+- KDE Connect, Valent and GSConnect use the same ports. If one runs, tell your user Tether replaces it
+  and ask before you stop it and turn off its start at login (KDE Connect: its autostart entry in
+  `/etc/xdg/autostart` or `~/.config/autostart`; GSConnect: `gnome-extensions disable
+  gsconnect@andyholmes.github.io`).
+
+## 2. Install
+
+Pick the first that fits.
+
+**A. Flatpak (best: updates itself through the software store, no admin rights, x86_64 and aarch64)**
+
+```sh
+flatpak install --user -y https://mh-anwar.github.io/tether/tether.flatpakref
+```
+
+The command is then `flatpak run --command=tether io.github.mh_anwar.Tether` instead of `tether`. Make
+it easier for your user and yourself:
+
+```sh
+mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec flatpak run --command=tether io.github.mh_anwar.Tether "$@"\n' > ~/.local/bin/tether && chmod +x ~/.local/bin/tether
+```
+
+The Flatpak has no adb or scrcpy; phone apps go through the Tether app on the phone, which is the normal
+way anyway.
+
+**B. A package, x86_64 only (needs sudo)**
+
+```sh
+url=$(curl -fsSL https://api.github.com/repos/mh-anwar/tether/releases/latest | jq -r '.assets[].browser_download_url' | grep -E '\.deb$')   # use '\.rpm$' on Fedora and openSUSE
+cd "$(mktemp -d)" && curl -fsSLO "$url" && curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+sudo apt install -y ./Tether_*.deb          # or: sudo dnf install -y ./Tether-*.rpm
+```
+
+**C. No admin rights and no Flatpak, x86_64 only (installs into ~/.local)**
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/tether-linux-x86_64.tar.gz
+curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf tether-linux-x86_64.tar.gz && ./install.sh
+```
+
+`install.sh` says if WebKitGTK 4.1 is missing (the window needs it; the command works without it). It
+installs into `~/.local/bin`, which must be on `PATH`. Arch Linux: use A or C.
+
+Check: `tether --version` prints the version.
+
+## 3. Start it
+
+```sh
+setsid -f tether-app >/dev/null 2>&1        # the window; it starts the service. Flatpak: setsid -f flatpak run io.github.mh_anwar.Tether
+tether autostart on                         # start at every login (the window turns this on too)
+tether devices                              # the service answers; nearby phones are listed
+```
+
+If `tether devices` says Tether isn't running, start it again and read `tether log`.
+
+With a firewall, the phone can't find the computer until ports 1714 to 1764 are open (TCP and UDP). Ask
+your user before you change it:
+
+```sh
+sudo ufw allow 1714:1764/tcp && sudo ufw allow 1714:1764/udp                       # ufw
+sudo firewall-cmd --permanent --add-service=kdeconnect && sudo firewall-cmd --reload  # firewalld
+```
+
+## 4. Pair the phone (your user does the phone side)
+
+Give your user these steps, then pair from the computer:
+
+1. On the phone, install **KDE Connect** from Google Play or F-Droid and open it.
+2. Make sure the phone is on the same Wi-Fi as this computer.
+
+```sh
+tether devices                              # wait until the phone shows up as available
+tether pair                                 # the phone asks to accept
+```
+
+3. Your user taps Accept on the phone. The code on the phone matches the one Tether shows.
+
+Check: `tether status` shows the phone's battery. If the phone never shows up (VPN, guest Wi-Fi), get the
+phone's IP address from your user (the phone's Wi-Fi settings, the connected network's details) and run
+`tether connect 192.168.x.y`.
+
+Then the Devices page in the window lists which phone permissions are still off. Read them to your user
+as phone steps (in KDE Connect on the phone: tap this computer's name, then the three dots, then
+Plugin settings).
+
+## 5. The Tether app on the phone (optional)
+
+For two-factor codes on the computer and phone apps in windows. Android 10 or newer.
+
+```sh
+cd "$(mktemp -d)" && curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/tether-android.apk
+tether share tether-android.apk             # lands in the phone's Downloads
+```
+
+Then your user, on the phone: open the file from the notification, allow installing from this source,
+install, open Tether, and follow its setup. The window's Apps and Codes pages say what's still missing.
+
+## 6. Let yourself use the phone (optional)
+
+Tether has an MCP server for agents. Register it with your own agent:
+
+```sh
+claude mcp add tether -- "$(command -v tether)" mcp      # Claude Code
+codex mcp add tether -- "$(command -v tether)" mcp       # Codex
+```
+
+Other apps take `{ "mcpServers": { "tether": { "command": "/path/to/tether", "args": ["mcp"] } } }`.
+
+Access is off until your user turns on "Let agents use my phone" in the window under Settings > Agents.
+Below it: reading messages and notifications, sending texts (with a pop-up for each text), files and
+clipboard (these three start off), and two-factor codes from the Tether app (starts on). Don't change these settings for your user; tell them which switch a
+task needs. A refused call says which one. Details: [docs/agents.md](docs/agents.md).
+
+## Updating and removing
+
+- Flatpak: `flatpak update --user -y io.github.mh_anwar.Tether`.
+- Package or `install.sh`: `tether update` (also offered once a day in the window).
+- Remove: `flatpak uninstall --user io.github.mh_anwar.Tether`, `sudo apt remove tether`, `sudo dnf remove Tether`, or `./install.sh
+  --remove` from the unpacked folder. Pairing and messages stay in `~/.local/share/tether` until you
+  delete that folder.
+
+## When something doesn't work
+
+`tether log` prints where the service's log is. The README's
+[Troubleshooting](README.md#troubleshooting) covers phones that don't show up, features that do nothing
+and Bluetooth calls. `tether apps doctor` explains what blocks phone apps.

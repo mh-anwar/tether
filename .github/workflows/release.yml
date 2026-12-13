@@ -179,8 +179,28 @@ jobs:
           name: tether-release
           path: dist/*
 
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/release-notes-agents.md
+          sparse-checkout-cone-mode: false
+          path: src
+
       - name: Attach to GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+
+      # Most installs are done by an agent for its user, so every release says how to hand it over.
+      # Added below the notes written by hand, and only once, so re-running the job doesn't repeat it.
+      - name: Add install steps for agents to the release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          body=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body)
+          case "$body" in *"## Installing with an agent"*) exit 0;; esac
+          printf '%s\n' "$body" > notes.md
+          cat src/packaging/release-notes-agents.md >> notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
