@@ -169,6 +169,12 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **A window test says a new page's function doesn't exist ("Can't find variable")**: `tether-app` embeds
   `ui/` when it compiles, and with a target folder copied from another checkout cargo kept the old binary.
   `touch crates/tether-app/build.rs` before building.
+- **One window check fails, then a run of later ones time out on `click("Settings")` with the view stuck on
+  "messages"**: the first failure left a dialog open (the photo viewer, say) and its backdrop takes every
+  later click. `check()` now closes dialogs, menus and the drawer after a failure; read the first failure.
+- **A waiting message ("Take the photo on ...") is never seen**: the stand-in phone answers at once unless
+  `FAKE_PHONE_DELAY=1`, so the text is replaced before WebDriver's next poll. Record it with a
+  `MutationObserver` set up before the click, as `take_photo` does.
 
 ## Updates
 - **Restart after an update starts nothing**: once a running binary's file is replaced, Linux reports its

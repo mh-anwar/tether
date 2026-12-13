@@ -50,6 +50,14 @@ def check(name, fn):
                 " devices: state.devices.map((x) => [x.name, x.pair, x.connected])})"))
         except Exception as dump_error:  # the window may be gone; the failure above is what matters
             print("      no window state:", type(dump_error).__name__)
+        # A dialog, menu or drawer a failed step left open would block every later step's clicks,
+        # so close them and go back to Messages: one failure stays one failure.
+        try:
+            d.execute_script(
+                "closeModal(); closeMenu(false);"
+                " if (state.feedOpen) toggleFeed(false); showView('messages');")
+        except Exception:
+            pass
 
 
 def button(text):
@@ -596,11 +604,18 @@ try:
 
     def take_photo():
         import json
+        # The stand-in phone answers at once, so the waiting text can be gone before a poll sees it:
+        # record it the moment the viewer shows it.
+        d.execute_script(
+            "window.photoWaitShown = false; const root = document.querySelector('#palette-root');"
+            "new MutationObserver((_, o) => { const p = root.querySelector('.viewer-body p');"
+            " if (p && p.textContent.startsWith('Take the photo on ')) { window.photoWaitShown = true; o.disconnect(); } })"
+            ".observe(root, { childList: true, subtree: true });")
         d.find_element(By.TAG_NAME, "body").send_keys(Keys.CONTROL, "k")
         d.switch_to.active_element.send_keys("photo")
         wait.until(EC.element_to_be_clickable(
             (By.XPATH, "//*[contains(@class, 'palette')]//*[normalize-space(.)='Take a photo']"))).click()
-        text_shown("Take the photo on")
+        wait.until(lambda _: d.execute_script("return window.photoWaitShown"))
         wait.until(lambda _: d.execute_script(
             "const i = document.querySelector('.viewer img'); return !!(i && i.complete && i.naturalWidth > 0)"))
         # The drawer's received-files row has the same button; take the viewer's.
