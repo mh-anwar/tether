@@ -48,7 +48,8 @@ pub struct Config {
     /// on the emulator (decisions.md).
     pub screen_companion: bool,
     /// AI agents (MCP clients) may use the phone through `tether mcp`; the switches below narrow
-    /// what they may do. All off by default; see agents.rs and docs/agents.md.
+    /// what they may do. Off by default, as are the switches below except codes; see agents.rs and
+    /// docs/agents.md.
     pub agents_enabled: bool,
     pub agents_read: bool,
     pub agents_send: bool,
