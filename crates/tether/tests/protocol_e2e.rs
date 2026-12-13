@@ -33,6 +33,18 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
     api.device_call(&sim, "pair", json!({})).await?;
     sim.accept().await?;
     api.pair_state(&sim, "paired").await?;
+    // The phone dialed us without a `tcpPort`, as the real app does; its address must still be
+    // saved, or a restart can only find it again by broadcast.
+    let devices = api.dir.join("data/tether/devices");
+    let saved: Vec<Value> = std::fs::read_dir(&devices)?
+        .filter_map(|e| std::fs::read(e.ok()?.path()).ok())
+        .filter_map(|b| serde_json::from_slice(&b).ok())
+        .collect();
+    assert!(
+        saved.iter().any(|d| d["last_address"].is_string()),
+        "no saved address in {}",
+        devices.display()
+    );
     sim.disconnect();
     api.until("devices", json!({}), |v| v[0]["connected"] == false)
         .await?;

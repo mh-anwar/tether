@@ -153,7 +153,24 @@ fn print_json(v: &Value) -> Result<()> {
 }
 
 pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
-    let mut c = Client::connect().await?;
+    let mut c = match Client::connect().await {
+        Ok(c) => c,
+        // The service does the download and install, so an update starts it rather than asking
+        // the person (or agent) to start it first.
+        Err(_) if matches!(cmd, Cmd::Update) => {
+            crate::autostart::start_service()?;
+            let mut started = Client::connect().await;
+            for _ in 0..50 {
+                if started.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                started = Client::connect().await;
+            }
+            started?
+        }
+        Err(e) => return Err(e),
+    };
     match cmd {
         Cmd::Daemon | Cmd::Autostart { .. } | Cmd::Log | Cmd::Mcp => {
             unreachable!("handled in main")
