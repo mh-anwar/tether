@@ -72,6 +72,12 @@ def banner_button(text):
         (By.XPATH, f"//*[@id='call-root']//button[normalize-space(.)='{text}']")))
 
 
+def click(by, value):
+    # Finds and clicks in one step, retried: the call window redraws on every state push, so an
+    # element found a moment earlier can already be gone by the time it is clicked.
+    wait.until(lambda _: d.find_element(by, value).click() or True)
+
+
 def mic_state():
     try:
         return Path(os.environ["FAKE_WPCTL_STATE"]).read_text().strip()
@@ -304,9 +310,9 @@ try:
             wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".cw-timer"))
             assert d.find_elements(By.XPATH, "//button[normalize-space(.)='Hang up']")
             shot("call-window.png")
-            d.find_element(By.XPATH, "//button[.//span[normalize-space(.)='Mute']]").click()
+            click(By.XPATH, "//button[.//span[normalize-space(.)='Mute']]")
             wait.until(lambda _: mic_state() == "1")
-            d.find_element(By.XPATH, "//button[normalize-space(.)='Hang up']").click()
+            click(By.XPATH, "//button[normalize-space(.)='Hang up']")
             heard("called Hangup")
             text_shown("Call ended")
         finally:
