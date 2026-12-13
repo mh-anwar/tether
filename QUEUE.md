@@ -15,18 +15,24 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   docs/flathub-submission.md): Flathub forbids agent-written manifests and agent-opened or agent-answered
   submission PRs, wants AI-generated parts disclosed, everything built from source, and a longer public
   history. 2026-12-12: the app side is ready (a build without adb and scrcpy works through the Tether app
-  on the phone; metainfo complete). Recommendation: submit personally after a few months of public
-  releases; until then the own repository covers installs and updates.
-- Q48 **Release 1.3.0** (2026-12-12): everything merged on 2026-12-12 (Codes, the Tether app on the
-  phone, agents, Messages links, new look and Calls page, feature switches, speed). The release attaches
-  the signed `tether-android.apk` (android.yml) and publishes the Flatpak repository update. Waits on the
-  owner's go-ahead.
-- Q49 **Defaults to confirm** (2026-12-12), each with the current choice: a phone can only lock this
-  computer, never unlock it; agents read sign-in codes in texts like any other text (owner's call); the
-  authenticator's codes still need the phone's yes each time; agents may text by exact contact name; link previews fetch only for saved contacts and your own
-  texts; Messages is on by default; turning Clipboard sync off also blocks `tether clip`; a feature switch
-  restarts the service; the Codes item shows before the phone app is set up; the Flatpak repository's
-  signing key lives only in a GitHub secret (an offline backup would need a new key).
+  on the phone; metainfo complete). The owner wants to submit soon, after 1.3.0 is tagged, following
+  docs/flathub-submission.md personally; expect questions on history and AI use.
+- Q48 **Release 1.3.0**: approved by the owner 2026-12-12; goes out once the owner's settings PR merges.
+- Q49 **Owner's decisions, 2026-12-12**: agents get authenticator codes without asking by default (a switch,
+  plus "ask on my phone first", off); the phone can unlock this computer (a switch, on); link previews
+  for every link with one switch, as Google Messages does; the Flatpak repository key was replaced so an
+  offline backup exists. Kept as built: a phone lock request only locks when the unlock switch is off;
+  agents read sign-in codes in texts; agents may text by exact contact name; Messages on by default;
+  Clipboard sync off also blocks `tether clip`; a feature switch restarts the service; Codes shows before
+  the phone app is set up.
+- Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
+  made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
+  account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
+  Play allows only with a declaration, an in-app disclosure and consent, and review can refuse it; a Play
+  build with codes only (no accessibility) is the low-risk first listing. Internal testing gets the
+  owner's own phone on Play within minutes. Also needed: privacy policy URL, data safety form, foreground
+  service declarations. KDE Connect from the Play Store stays the base for everything else, so Tether
+  works fully without our app being on Play. Waits on the owner: create the developer account.
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
@@ -34,7 +40,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid submission (draft recipe in
   docs/companion-app.md) after that check.
-- Q40 **Logo**: "Links" is applied; "Orbit" and "Leash" are in docs/logo/ (sheet.png). Owner to confirm.
+- Q40 **Logo**: the owner keeps "Links" (2026-12-12) and may switch to "Orbit" later; both are in
+  docs/logo/ (sheet.png, gen.py regenerates).
 
 ## Needs a real phone
 

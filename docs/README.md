@@ -19,6 +19,7 @@ when you learn something (one line on why is enough). The task list is `../QUEUE
 | [flatpak-repo.md](flatpak-repo.md) | Our own signed Flatpak repository on GitHub Pages: how CI builds it, the signing key |
 | [logo/](logo/README.md) | The app icon, tray and panel icons: the three concepts, where each file lives, how to regenerate |
 | [agents.md](agents.md) | AI agents (Claude Code, Codex, other MCP apps) using the phone through `tether mcp`: tools, permissions, setup |
+| [../INSTALL.md](../INSTALL.md) | Installing Tether for a user, written for the agent doing it: checks after each step, what to hand the user |
 | [gotchas.md](gotchas.md) | Traps that cost time once; check before debugging something odd |
 
 What still needs a real phone: `../QUEUE.md` and [real-phone-checklist.md](real-phone-checklist.md). History of what was done and why: the merged pull requests

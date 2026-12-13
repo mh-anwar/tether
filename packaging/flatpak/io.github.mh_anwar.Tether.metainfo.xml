@@ -65,6 +65,11 @@
     <color type="primary" scheme_preference="dark">#1f2a40</color>
   </branding>
   <releases>
+    <release version="1.3.0" date="2026-12-13">
+      <description>
+        <p>Two-factor codes: keep your authenticator codes in the Tether app on your phone and copy them on the computer, imported from Aegis, 2FAS, Google Authenticator and others. AI agents such as Claude Code and Codex can use your phone through Tether, as far as Settings allows. Texts show clickable links with previews, and search finds text in every conversation. A new look in light and dark, a Calls page with history and a dialer, and a small call window. The Tether app on your phone is the way to use phone apps on the computer, with no developer settings. Turn off features you don't use, and Tether stops that work; it also wakes far less often in the background. Your phone can also unlock this computer; a switch in Settings turns that off.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-06">
       <description>
         <p>Calls through the computer: answer, decline, mute, use the keypad and switch between calls from the desktop, with the call's sound here (Bluetooth hands-free). Texts can be scheduled to send later, and picture messages can be sent from the window. Quiet mode gathers phone notifications into one summary, and pop-ups show the phone app's buttons. The window has resizable columns and a new logo. The Flatpak now carries everything phone apps need, so nothing is downloaded on first use.</p>

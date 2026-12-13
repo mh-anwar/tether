@@ -217,3 +217,13 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   every redirect checked, size and time caps, pictures re-encoded. The window only decides which links to ask
   for; `open_url` refuses everything but http, https and mailto, so a text can't open a file or a handler.
 
+## Installs are written for agents (owner's direction, 2026-12-12)
+
+- **Most people will have an agent install Tether**, so `INSTALL.md` is written for agents: what to check,
+  which install fits, a check after each step, and which steps are the user's (only the phone side). The
+  README leads with pictures, a few highlights and one line to paste to an agent; the long feature list,
+  the manual install (in a collapsed block) and the command line come after.
+- **Every release ends with the same install block** (`packaging/release-notes-agents.md`, added by
+  `release.yml` once per release), so an agent reading the release page knows what to do.
+- **Agents don't grant themselves access**: INSTALL.md tells them to register `tether mcp` but leave
+  Settings > Agents to the user and name the switch a task needs.
