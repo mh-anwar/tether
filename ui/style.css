@@ -428,9 +428,11 @@ h2 { font-size: 14px; }
 .note-card:hover .app-row time, .note-card:focus-within .app-row time { visibility: hidden; }
 /* Actions show on the card being pointed at or focused, so the list reads cleanly. Faded, not removed:
    they keep their place (no jump on hover) and stay in the Tab order. Touch screens always show them. */
-.note-card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; opacity: 0; transition: opacity .12s; }
-.note-card:hover .acts, .note-card:focus-within .acts { opacity: 1; }
-@media (hover: none) { .note-card .acts { opacity: 1; } }
+/* Hidden actions take no room, so a card without hover or focus has no blank band. Tab still reaches them:
+   focusing one opens the row through :focus-within. */
+.note-card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 0; max-height: 0; overflow: hidden; opacity: 0; transition: opacity .12s; }
+.note-card:hover .acts, .note-card:focus-within .acts { margin-top: 4px; max-height: 120px; overflow: visible; opacity: 1; }
+@media (hover: none) { .note-card .acts { margin-top: 4px; max-height: none; overflow: visible; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .note-card .acts { transition: none; } }
 .received-panel { display: grid; gap: 6px; }
 .received-panel h3 { margin: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--text-3); }

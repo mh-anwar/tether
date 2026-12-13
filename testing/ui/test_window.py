@@ -335,6 +335,11 @@ try:
                 d.save_screenshot(str(output / f"{name}{'-dark' if theme == 'dark' else ''}.png"))
                 if view == "devices":
                     d.save_screenshot(str(output / ("readiness-dark.png" if theme == "dark" else "readiness.png")))
+            # The notifications drawer over Messages: cards without hover show no empty action row.
+            d.execute_script("showView('messages'); if (!state.feedOpen) toggleFeed(false)")
+            wait.until(lambda _: d.execute_script("return state.feedOpen"))
+            d.save_screenshot(str(output / f"notifications{'-dark' if theme == 'dark' else ''}.png"))
+            d.execute_script("toggleFeed(false)")
         d.execute_script("delete document.documentElement.dataset.theme")
         d.set_window_size(1200, 780)
     if SHOTS_WANTED:
@@ -798,7 +803,8 @@ try:
         def open_reply(_):
             # A notification arriving redraws the panel between finding the card and clicking it.
             button = d.find_element(By.XPATH, "//article[contains(@class,'note-card')]//button[normalize-space(.)='Reply']")
-            ActionChains(d).move_to_element(button).perform()
+            # Hidden actions take no room until the card is hovered, so hover the card, not the button.
+            ActionChains(d).move_to_element(button.find_element(By.XPATH, "./ancestor::article[1]")).perform()
             button.click()
             return True
         wait.until(open_reply)
