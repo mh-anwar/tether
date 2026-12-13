@@ -49,8 +49,6 @@ class ScreenService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    fun serverError(): String? = Server.error
-
     fun displaySize(): Point {
         val wm = getSystemService(WindowManager::class.java)
         return if (Build.VERSION.SDK_INT >= 30) {

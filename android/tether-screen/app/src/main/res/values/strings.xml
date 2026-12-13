@@ -9,7 +9,7 @@
 
     <!-- Step: pair -->
     <string name="pair_step_title">Pair with your computer</string>
-    <string name="pair_step_body">On your computer, open Tether, go to Apps and choose Send pairing link. KDE Connect on this phone shows a notification: tap it, then tap Allow.</string>
+    <string name="pair_step_body">On your computer, open Tether, go to Apps or Codes and choose Send pairing link. KDE Connect on this phone shows a notification: tap it, then tap Allow.</string>
     <string name="pair_step_waiting">Waiting for the pairing link. Nothing arrived? Check that KDE Connect on this phone is connected to the computer.</string>
 
     <!-- Step: accessibility -->

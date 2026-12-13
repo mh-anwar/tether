@@ -6,7 +6,17 @@
 
     <string name="codes_title">Two-factor codes</string>
     <string name="codes_open">Open two-factor codes</string>
-    <string name="codes_main_intro">Your two-factor sign-in codes, on this phone and on your computer.</string>
+    <string name="codes_main_intro">No accounts yet.</string>
+    <plurals name="codes_count">
+        <item quantity="one">%1$d account on this phone.</item>
+        <item quantity="other">%1$d accounts on this phone.</item>
+    </plurals>
+    <string name="codes_computer_on">Your computer can ask for a code; agents on it need your yes here each time.</string>
+    <string name="codes_step_hint">They work on this phone before setup is finished.</string>
+    <string name="codes_computer_off">Your computer can\'t ask for codes right now: it\'s turned off in Two-factor codes.</string>
+    <string name="codes_access_skip">Only here for two-factor codes? They work without this step. You can turn it on later from this screen.</string>
+    <string name="codes_ready_body">Your computer is paired. Phone apps on it need screen sharing, below.</string>
+    <string name="codes_share_off">Off. Phone apps on your computer need Tether turned on in Accessibility settings.</string>
     <string name="codes_locked">Codes are locked.</string>
     <string name="codes_unlock">Unlock</string>
     <string name="codes_lock_prompt">Unlock to see your codes</string>

@@ -87,7 +87,8 @@ object Setup {
 
     fun done(ctx: Context, step: Step): Boolean = when (step) {
         Step.PAIR -> Store.desktops(ctx).isNotEmpty()
-        Step.ACCESS -> accessibilityOn(ctx) && ScreenService.instance != null
+        // Skippable: two-factor codes work without it (docs/authenticator.md).
+        Step.ACCESS -> (accessibilityOn(ctx) && ScreenService.instance != null) || skipped(ctx, step)
         Step.NOTIFICATIONS -> notificationsAllowed(ctx) || skipped(ctx, step)
         Step.BATTERY -> backgroundAllowed(ctx) || skipped(ctx, step)
     }
@@ -152,6 +153,14 @@ object Setup {
 
     private fun step(a: Activity, body: LinearLayout, step: Step, refresh: () -> Unit) {
         body.addView(Ui.label(a, a.getString(R.string.step_of, step.ordinal + 1, Step.values().size)))
+        stepBody(a, body, step, refresh)
+        // Codes don't wait for setup: they work on this phone alone, and with a paired computer.
+        body.addView(Ui.heading(a, a.getString(R.string.codes_title)))
+        body.addView(Ui.text(a, a.getString(R.string.codes_step_hint)))
+        body.addView(Ui.secondary(a, a.getString(R.string.codes_open)) { openCodes(a) })
+    }
+
+    private fun stepBody(a: Activity, body: LinearLayout, step: Step, refresh: () -> Unit) {
         when (step) {
             Step.PAIR -> {
                 body.addView(Ui.title(a, a.getString(R.string.pair_step_title)))
@@ -159,7 +168,11 @@ object Setup {
                 body.addView(Ui.text(a, a.getString(R.string.pair_step_body)))
                 body.addView(Ui.text(a, a.getString(R.string.pair_step_waiting)))
             }
-            Step.ACCESS -> access(a, body)
+            Step.ACCESS -> {
+                access(a, body)
+                body.addView(Ui.text(a, a.getString(R.string.codes_access_skip)))
+                body.addView(Ui.secondary(a, a.getString(R.string.skip)) { skip(a, step); refresh() })
+            }
             Step.NOTIFICATIONS -> {
                 body.addView(Ui.title(a, a.getString(R.string.notif_step_title)))
                 body.addView(Ui.text(a, a.getString(R.string.notif_step_body)))
@@ -205,13 +218,46 @@ object Setup {
         }
     }
 
+    fun openCodes(a: Activity) = a.startActivity(Intent(a, CodesActivity::class.java))
+
     private fun ready(a: Activity, body: LinearLayout, refresh: () -> Unit) {
         val start = startWord(a)
+        val sharing = accessibilityOn(a) && ScreenService.instance != null
         body.addView(Ui.title(a, a.getString(R.string.ready_title)))
-        body.addView(Ui.text(a, a.getString(R.string.ready_body, start)))
+        body.addView(Ui.text(a, if (sharing) a.getString(R.string.ready_body, start) else a.getString(R.string.codes_ready_body)))
+        Server.error?.let { body.addView(Ui.text(a, it)) }
+
+        codes(a, body)
 
         body.addView(Ui.heading(a, a.getString(R.string.share_title)))
-        ScreenService.instance?.serverError()?.let { body.addView(Ui.text(a, it)) }
+        if (!sharing) {
+            // The accessibility step was skipped, or Android turned the service off since.
+            body.addView(Ui.text(a, a.getString(R.string.codes_share_off)))
+            body.addView(Ui.secondary(a, a.getString(R.string.open_accessibility)) { openAccessibility(a) })
+        } else {
+            share(a, body, start)
+        }
+        pairedAndSettings(a, body, refresh)
+    }
+
+    private fun codes(a: Activity, body: LinearLayout) {
+        body.addView(Ui.heading(a, a.getString(R.string.codes_title)))
+        val count = try {
+            Vault.accounts(a).size
+        } catch (e: Exception) {
+            Log.d(TAG, "vault: $e")
+            -1
+        }
+        body.addView(Ui.text(a, when {
+            count < 0 -> a.getString(R.string.codes_vault_broken)
+            count == 0 -> a.getString(R.string.codes_main_intro)
+            else -> a.resources.getQuantityString(R.plurals.codes_count, count, count)
+        }))
+        body.addView(Ui.text(a, a.getString(if (Vault.enabled(a)) R.string.codes_computer_on else R.string.codes_computer_off)))
+        body.addView(Ui.secondary(a, a.getString(R.string.codes_open)) { openCodes(a) })
+    }
+
+    private fun share(a: Activity, body: LinearLayout, start: String) {
         val connected = Hub.connectedNames()
         val who = connected.firstOrNull()
         body.addView(Ui.text(a, when {
@@ -226,7 +272,9 @@ object Setup {
         } else if (who != null) {
             body.addView(Ui.text(a, a.getString(R.string.connected_to, connected.joinToString(", "))))
         }
+    }
 
+    private fun pairedAndSettings(a: Activity, body: LinearLayout, refresh: () -> Unit) {
         body.addView(Ui.heading(a, a.getString(R.string.pair_step_title)))
         for (d in Store.desktops(a)) {
             body.addView(Ui.row(a,
@@ -244,7 +292,7 @@ object Setup {
         body.addView(Ui.text(a, a.getString(R.string.pair_another)))
 
         body.addView(Ui.heading(a, a.getString(R.string.phone_settings_title)))
-        body.addView(Ui.text(a, a.getString(R.string.row_access_on)))
+        if (accessibilityOn(a)) body.addView(Ui.text(a, a.getString(R.string.row_access_on)))
         if (!notificationsAllowed(a)) {
             body.addView(Ui.text(a, a.getString(R.string.row_notifications_off)))
             body.addView(Ui.secondary(a, a.getString(R.string.allow_notifications)) { askNotifications(a) })
