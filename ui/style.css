@@ -115,7 +115,7 @@ button { cursor: pointer; }
 .app.no-feed .resizer[data-part="feed"] { display: none; }
 .app.view-apps .resizer[data-part="list"], .app.view-photos .resizer[data-part="list"],
 .app.view-settings .resizer[data-part="list"], .app.view-tools .resizer[data-part="list"],
-.app.view-calls .resizer[data-part="list"] { display: none; }
+.app.view-calls .resizer[data-part="list"], .app.view-codes .resizer[data-part="list"] { display: none; }
 body.resizing { cursor: col-resize; user-select: none; }
 .app.single { display: flex; }
 
@@ -486,7 +486,7 @@ h2 { font-size: 14px; }
 
 .thread-head .feed-toggle { display: none; }
 /* Pages that take the place of the list and the conversation: one card on the canvas. */
-.apps-page, .photos-page, .settings-page, .tools-page, .calls-page {
+.apps-page, .photos-page, .settings-page, .tools-page, .calls-page, .codes-page {
   background: var(--bg-raised); margin: var(--gutter) var(--gutter) var(--gutter) 0;
   border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-1);
 }

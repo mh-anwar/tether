@@ -1,5 +1,5 @@
 // ---------- two-factor codes (docs/authenticator.md) ----------
-// The accounts and their secrets live on the phone, in Tether Screen. This page asks the service for
+// The accounts and their secrets live on the phone, in the Tether app. This page asks the service for
 // the list and the current codes and keeps them in memory only, never in localStorage. Copying goes
 // through the service, which clears the clipboard after 30 s and keeps the code out of clipboard sync.
 
@@ -148,15 +148,15 @@ function renderCodes() {
     if (st.failed) return codesProblem(st.failed);
     if (!st.paired) return codesSetup();
     if (st.outdated) {
-      return h('div', { class: 'empty', 'data-key': 'codes-outdated' }, icon('alert'), h('h2', { text: 'Update Tether Screen on your phone' }),
-        h('p', { text: 'The Tether Screen app on your phone is from before two-factor codes. Install the newest version.' }),
+      return h('div', { class: 'empty', 'data-key': 'codes-outdated' }, icon('alert'), h('h2', { text: 'Update the Tether app on your phone' }),
+        h('p', { text: 'The Tether app on your phone is from before two-factor codes. Install the newest version.' }),
         h('button', { class: 'btn primary', 'data-key': 'codes-download', onclick: () => codesSendLink('download') }, icon('send', 'sm'), 'Send download page to phone'));
     }
     if (!st.connected) {
       if (!st.phoneConnected) {
         return codesProblem('Your phone is out of reach. Codes show up again when it is connected.', false);
       }
-      return codesProblem(st.error || 'Waiting for Tether Screen on your phone', true);
+      return codesProblem(st.error || 'Waiting for the Tether app on your phone', true);
     }
     if (codes.error) return codesProblem(codes.error, true);
     if (!codes.list) return h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Getting your codes from the phone' }));
@@ -169,30 +169,31 @@ function codesProblem(text, offerApp = false) {
     h('p', { role: 'alert', 'data-key': 'codes-error', text }),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', 'data-key': 'codes-retry', onclick: () => { codes.error = null; codes.list = null; pollCodes(); } }, icon('refresh', 'sm'), 'Try again'),
-      offerApp ? h('button', { class: 'btn', 'data-key': 'codes-download', onclick: () => codesSendLink('download') }, icon('send', 'sm'), 'Get Tether Screen') : null));
+      offerApp ? h('button', { class: 'btn', 'data-key': 'codes-download', onclick: () => codesSendLink('download') }, icon('send', 'sm'), 'Get the Tether app') : null));
 }
 
 function codesSetup() {
   const d = device();
   return h('div', { class: 'apps-setup narrow', 'data-key': 'codes-setup' },
     h('div', { class: 'apps-intro' }, h('h1', { text: 'Your two-factor codes on this computer' }),
-      h('p', { text: 'Sign-in codes stay on your phone, in the Tether Screen app. This computer shows them and copies them when you need one.' })),
+      h('p', { text: 'Sign-in codes stay on your phone, in the Tether app. This computer shows them and copies them when you need one.' })),
     !d?.connected ? h('p', { class: 'note error', role: 'alert' }, icon('alert', 'sm'), 'Connect your phone first.') : null,
     h('ol', { class: 'steps' },
-      h('li', {}, h('b', { text: 'Install Tether Screen on your phone. ' }), 'Open the download page on the phone and install the app file. If Android asks, allow your browser to install apps.',
+      h('li', {}, h('b', { text: 'Install the Tether app on your phone. ' }), 'Open the download page on the phone and install the app file. If Android asks, allow your browser to install apps.',
         h('div', { class: 'row' }, h('button', { class: 'btn', 'data-key': 'codes-download', disabled: !d?.connected, onclick: () => codesSendLink('download') }, icon('send', 'sm'), 'Send download page to phone'))),
       h('li', {}, h('b', { text: 'Pair it with this computer. ' }), 'Send the pairing link, tap the notification on your phone, then tap Allow.',
         h('div', { class: 'row' }, h('button', { class: 'btn primary', 'data-key': 'codes-pair', disabled: !d?.connected, onclick: () => codesSendLink('pair') }, icon('link', 'sm'), codes.pairSent ? 'Send a new pairing link' : 'Send pairing link'))),
-      h('li', {}, h('b', { text: 'Let it run in the background. ' }), 'In Tether Screen, open Two-factor codes and tap Allow background use, so this computer can reach it while the phone sleeps.')),
+      h('li', {}, h('b', { text: 'Finish on the phone. ' }), 'Open Tether there and follow its steps; allow notifications and background use so codes reach this computer while the phone sleeps. Screen sharing is optional for codes: tap Skip on that step if you only want codes.')),
     codes.pairSent ? h('div', { class: 'row' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), h('span', { class: 'hint', text: 'Waiting for you to tap Allow on your phone' })) : null);
 }
 
 function codesList() {
   const q = codes.filter.trim().toLowerCase();
   const shown = codes.list.filter((a) => !q || `${a.issuer} ${a.name}`.toLowerCase().includes(q));
-  const head = h('div', { class: 'codes-head' },
+  const d = device();
+  const head = h('header', { class: 'codes-head' },
     h('div', { class: 'row' },
-      h('h1', { text: 'Codes' }),
+      h('div', {}, h('h1', { text: 'Codes' }), h('p', { class: 'sub', text: `Two-factor codes kept on ${d?.name || 'your phone'}` })),
       h('button', { class: 'btn', 'data-key': 'codes-add', onclick: openAddCodes }, icon('plus', 'sm'), 'Add accounts')),
     codes.list.length ? h('label', { class: 'search' }, icon('search', 'sm'),
       h('input', { type: 'search', 'data-key': 'codes-filter', placeholder: 'Search accounts', 'aria-label': 'Search accounts', value: codes.filter,
@@ -205,7 +206,7 @@ function codesList() {
     codes.confirm ? h('p', { class: 'note', 'data-key': 'codes-confirm-note' }, icon('phone', 'sm'), 'Your phone asks before it sends each code. Choose an account to ask.') : null);
   if (!codes.list.length) {
     return [head, h('div', { class: 'empty', 'data-key': 'codes-empty' }, icon('key'), h('h2', { text: 'No accounts yet' }),
-      h('p', { text: 'When a website turns on two-factor sign-in it shows a QR code. Scan it with Tether Screen on your phone, or add it here: scan it on this screen, paste its setup link, or import an export from Aegis, 2FAS, Google Authenticator or another app.' }),
+      h('p', { text: 'When a website turns on two-factor sign-in it shows a QR code. Scan it with the Tether app on your phone, or add it here: scan it on this screen, paste its setup link, or import an export from Aegis, 2FAS, Google Authenticator or another app.' }),
       h('button', { class: 'btn primary', 'data-key': 'codes-add-empty', onclick: openAddCodes }, icon('plus', 'sm'), 'Add accounts'))];
   }
   if (!shown.length) return [head, h('div', { class: 'empty' }, h('p', { text: `No accounts match "${codes.filter.trim()}"` }))];
@@ -214,6 +215,7 @@ function codesList() {
 
 function codeRow(a) {
   const row = h('button', { class: 'code-row', type: 'button', 'data-key': `code-${a.id}`, 'data-code-row': a.id, onclick: () => copyCode(a) },
+    avatar(a.issuer || a.name || '?', false),
     h('span', { class: 'who' }, h('b', { dir: 'auto', text: a.issuer || a.name }), a.issuer && a.name ? h('span', { dir: 'auto', text: a.name }) : null),
     h('span', { class: 'digits' }),
     h('span', { class: 'time' }));
@@ -289,7 +291,7 @@ function openAddCodes() {
       if (r.needsPassword) { s.step = 'password'; s.wrong = !!r.wrongPassword; s.format = r.format; }
       else { s.step = 'preview'; s.preview = r; }
     } catch (e) {
-      s.step = s.source.token || s.source.path ? 'start' : 'start';
+      s.step = 'start';
       s.error = String(e);
     }
     draw();
