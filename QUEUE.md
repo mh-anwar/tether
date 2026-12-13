@@ -29,15 +29,12 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 - Q62 **Agent codes on the emulator**: ask the Tether app for a code as an agent with "Ask on my phone
   before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
   by unit tests and the stand-in phone only.
-- [~] Q63 **Battery, signal and notifications missing after the service restarts**: seen on the owner's
-  laptop with 1.3.1: the phone reconnects at once but sends nothing for 6+ minutes. Cause found and fixed
-  on `t3/restart-state` (#44): the phone took the new connection as a replacement for the old one and kept
-  its plugins running, so battery and signal never came again (protocol.md 8, "A replaced link"); Tether
-  now waits 1.5 s after start and reconnects once if no battery comes. Checked on the emulator with the
-  stock app. The emulator answered the notification request on the reused link, so the report's 0
-  notifications wasn't reproduced. Done when: three restarts in a row on the owner's laptop each show
-  battery, signal and notifications within ~5 s; if not, capture `journalctl --user -u tether` at debug
-  and `adb logcat | grep -E "LanLink|KDE/"` from the phone.
+- [~] Q63 **Phone slow or blank after the service restarts**: battery and signal now return on every new
+  connection (#44, 1.3.2), and the phone reconnects within seconds because its address is saved when it
+  dials us and Tether dials it back with quick retries (#49, 1.3.3; protocol.md trap 15). 2026-12-13 on the
+  owner's laptop with 1.3.3: 6 restarts, each connected with battery, signal and notifications in 1-2.6 s
+  (before: 2 of 6 took 17 s, one 37 s). Left: the same with the phone's screen locked (needs wireless
+  debugging on for adb). Done when: 2 locked-screen restarts also come back within ~5 s.
 - Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
   made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
   account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
@@ -112,7 +109,11 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   light and dark, Calls page with history and dialer, call window, contact pictures). Next: a bolder second
   pass on the window and a design pass on the phone app's screens (they are plain), aiming clearly past
   Phone Link. 2026-12-13: the phone app's main screen redone in the desktop look (cards, light and dark);
-  the setup steps wait on the owner's verdict on it. Done when: the owner is happy with it on their laptop and phone.
+  the setup steps wait on the owner's verdict on it. 2026-12-13: the owner liked the phone main screen (#47) and
+  approved a calmer window (three columns, notifications behind a bell, 7-item menu, Ring/Ping in a menu, a
+  one-line player); the Messages screen is being built first. Then: the other pages, the phone app's setup
+  steps, and new store/Flathub screenshots (at most 1000x700, with the window shadow). Done when: the owner is
+  happy with it on their laptop and phone.
 - [~] Q4 **Calls on the PC**: Bluetooth hands-free (BlueZ + PipeWire HFP, the computer as the headset) for
   audio, answer, decline, hang up and dial; call banner in the window. KDE Connect only reports calls, so
   this is a separate channel (see docs/decisions.md). Done when: a call to the phone is answered and heard
