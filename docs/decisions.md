@@ -164,11 +164,11 @@
   `get_phone_clipboard` is kept in memory only.
 - **The phone's clipboard is what it last shared.** KDE Connect has no "read the phone's clipboard"
   request, and Android 10+ only sends it on the person's tap, so the tool says that when it has nothing.
-- **Sign-in codes are hidden from the reading tools, room left for a two-factor code tool.** A text or
-  notification that looks like a sign-in code (`notify::has_code`, the same test quiet mode uses) comes
-  back as "(A sign-in code. Tether doesn't show these to agents.)". Otherwise "Read messages" would hand
-  out every code and a later code switch would mean nothing. That later tool gets its own switch
-  (`agents_codes`, off by default) and its own pop-up; `Perm` in agents.rs marks the place.
+- **Sign-in codes in texts and notifications are readable by agents** (owner's decision, 2026-12-12;
+  first built hidden). The owner doesn't treat one-time codes sent by text as sensitive, and agents
+  signing in on the owner's behalf need them. "Read messages and notifications" covers them like any
+  other text. The authenticator's codes still go through their own switch (`agents_codes`, off by
+  default) and the phone's yes for each one: those come from secrets kept on the phone.
 
 ## Calls: what PipeWire's telephony service does (read from PipeWire master, `spa/plugins/bluez5/backend-native.c`, 2026-11)
 Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the unit-test fake) depend on it.

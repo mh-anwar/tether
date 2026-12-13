@@ -455,7 +455,7 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
             list.sort_by_key(|n| std::cmp::Reverse(n.time));
             list.truncate(limit(a, 20)?);
             Ok(json!({"notifications": list.iter().map(|n| json!({
-                "app": n.app, "title": hide_codes(&n.title), "text": hide_codes(&n.text), "time": iso_time(n.time),
+                "app": n.app, "title": n.title, "text": n.text, "time": iso_time(n.time),
             })).collect::<Vec<_>>()}))
         }
         "list_conversations" => {
@@ -704,19 +704,6 @@ fn phone_status(svc: &Service) -> Value {
     json!({"phones": phones})
 }
 
-/// Sign-in codes stay out of what the reading tools return: a code is worth more than the messages
-/// around it. Even with "Two-factor codes" on they stay hidden, because that switch promises the
-/// phone's yes before each code, and a code in a text would skip it.
-fn hide_codes(text: &str) -> String {
-    if crate::notify::has_code(text) {
-        CODE_HIDDEN.into()
-    } else {
-        text.into()
-    }
-}
-
-const CODE_HIDDEN: &str = "(A sign-in code. Tether doesn't show these to agents.)";
-
 fn from_me(m: &sms::Message) -> bool {
     // Android's message types: 1 received, 2 sent, 4 outbox, 5 failed, 6 queued.
     matches!(m.kind, 2 | 4 | 5 | 6)
@@ -733,7 +720,7 @@ fn people(svc: &Service, dev: &str, m: &sms::Message) -> Vec<Value> {
 fn message(svc: &Service, dev: &str, m: &sms::Message, group: bool) -> Value {
     let mut v = json!({
         "from_me": from_me(m),
-        "text": hide_codes(&m.body),
+        "text": m.body,
         "time": iso_time(m.date),
     });
     if group && !from_me(m) {
@@ -1168,12 +1155,6 @@ mod tests {
         cfg.agents_send = true;
         assert!(Perm::Send.allowed(&cfg) && !Perm::Read.allowed(&cfg));
         assert!(Perm::Basic.allowed(&cfg));
-    }
-
-    #[test]
-    fn sign_in_codes_are_hidden() {
-        assert_eq!(hide_codes("Your verification code is 482913"), CODE_HIDDEN);
-        assert_eq!(hide_codes("See you at 7"), "See you at 7");
     }
 
     #[test]

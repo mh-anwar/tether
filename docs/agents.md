@@ -21,9 +21,8 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | `send_file_to_phone`, `send_link_to_phone` | A file to the phone's Downloads, a link to its browser | Files and clipboard |
 | `get_two_factor_code` | A code from the authenticator in the Tether app on the phone, by part of the service or account name | Two-factor codes (+ the phone's yes, every time) |
 
-Texts and notifications that look like sign-in codes come back hidden ("A sign-in code. Tether doesn't
-show these to agents."), even with Two-factor codes on: that switch promises the phone's yes before each
-code, and a code in a text would skip it. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
+Sign-in codes that arrive in texts and notifications are read like any other text under "Read messages and
+notifications"; only the authenticator's codes go through Two-factor codes and the phone's yes. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
 paired phone, or the only connected one, is used. The tool annotations say which only read
 (`readOnlyHint`), which replace something (`destructiveHint`: the clipboard) and which reach other people
 (`openWorldHint`: texts).

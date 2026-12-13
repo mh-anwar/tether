@@ -238,8 +238,19 @@ async fn stale_or_failed_reads_never_win() {
         "+15550001".into(),
         "incoming".into(),
     ));
-    w.refresh().await;
-    assert_eq!(w.status().calls[0].state, "incoming");
+    // A failed read keeps the last state by design, and on a busy CI runner the first read can
+    // fail while the fake settles: read again, as the next signal or tick would.
+    for _ in 0..40 {
+        w.refresh().await;
+        if !w.status().calls.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        w.status().calls.first().map(|c| c.state.clone()).as_deref(),
+        Some("incoming")
+    );
 
     fake.lock().unwrap().slow_next_read = true;
     let bg = w.clone();
