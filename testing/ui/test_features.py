@@ -24,6 +24,7 @@ d = webdriver.Remote(command_executor=os.environ["WD_URL"], options=opts)
 w = WebDriverWait(d, 30, ignored_exceptions=(StaleElementReferenceException, ElementClickInterceptedException))
 cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "tether/config.json"
 shots = Path(os.environ["XDG_CONFIG_HOME"]).parent
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
 
 
 def nav_labels():
@@ -73,7 +74,8 @@ try:
     keys = [r.get_attribute("data-key") for r in rows]
     for key in ["messages", "notifications", "clipboard", "media", "files", "calls", "apps", "codes"]:
         assert f"feature-{key}" in keys, keys
-    d.save_screenshot(str(shots / "features.png"))
+    if SHOTS_WANTED:
+        d.save_screenshot(str(shots / "features.png"))
 
     set_feature("messages", False)
     w.until(lambda _: json.loads(cfg.read_text()).get("features", {}).get("messages") is False)
@@ -98,7 +100,8 @@ try:
     features_tab()
     click((By.CSS_SELECTOR, "[role=tab][data-tab=access]"))
     assert not d.find_elements(By.CSS_SELECTOR, "[data-key=set-screen_companion]")
-    d.save_screenshot(str(shots / "features-off.png"))
+    if SHOTS_WANTED:
+        d.save_screenshot(str(shots / "features-off.png"))
 
     features_tab()
     set_feature("messages", True)
@@ -126,7 +129,8 @@ try:
     w.until(click_keep)
     w.until(lambda _: json.loads(cfg.read_text()).get("keep_running") is False)
     w.until(lambda _: "quits Tether" in d.find_element(By.XPATH, "//label[.//input[@data-key='set-keep_running']]").text)
-    d.save_screenshot(str(shots / "keep-running.png"))
+    if SHOTS_WANTED:
+        d.save_screenshot(str(shots / "keep-running.png"))
     w.until(click_keep)
     w.until(lambda _: json.loads(cfg.read_text()).get("keep_running") is True)
     print("PASSED: Features tab, Messages, Phone apps and Two-factor codes off and on (pages, Ctrl+K, settings), keep running switch")

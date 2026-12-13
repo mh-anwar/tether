@@ -70,12 +70,12 @@ async fn fails(d: &Daemon, args: &[&str]) -> Result<String> {
 
 /// Retries a command until its output passes, for data the phone sends a moment after pairing.
 async fn until_out(d: &Daemon, args: &[&str], check: impl Fn(&str) -> bool) -> Result<String> {
-    for _ in 0..40 {
+    for _ in 0..200 {
         let o = cli(d, args).await?;
         if o.ok && check(&o.stdout) {
             return Ok(o.stdout);
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
     Err(format!("`tether {}` never gave the expected output", args.join(" ")).into())
 }

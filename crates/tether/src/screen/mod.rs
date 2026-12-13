@@ -292,10 +292,23 @@ pub(crate) async fn link(svc: &Service) -> Result<Arc<Link>> {
 /// Starts a connection attempt in the background unless one ran in the last few seconds, so the
 /// Apps page's polling notices the phone app without waiting on it.
 pub(crate) fn poke(svc: &Service) {
+    let cooldown = if std::env::var_os("TETHER_SCREEN_ADDR").is_some() {
+        std::env::var("TETHER_TEST_SCREEN_POKE_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(4))
+    } else if load(svc).is_some_and(|p| p.phone_fp.is_none()) {
+        // Waiting for the user to tap the pairing notification on the phone.
+        Duration::from_secs(1)
+    } else {
+        Duration::from_secs(4)
+    };
     if current().is_some()
         || lock(&STATE)
             .last_try
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+            .is_some_and(|t| t.elapsed() < cooldown)
         || CONNECTING.try_lock().is_err()
     {
         return;

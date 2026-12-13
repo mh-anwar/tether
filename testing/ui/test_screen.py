@@ -22,7 +22,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 HERE = Path(__file__).parent
 SHOTS = Path(os.environ.get("TETHER_SHOTS", Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots"))
-SHOTS.mkdir(parents=True, exist_ok=True)
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+if SHOTS_WANTED:
+    SHOTS.mkdir(parents=True, exist_ok=True)
 INPUT_LOG = Path(os.environ["FAKE_SCREEN_LOG"])
 
 opts = ArgOptions()
@@ -64,7 +66,14 @@ def text_shown(text):
     wait.until(EC.visibility_of_element_located((By.XPATH, f"//*[text()[contains(normalize-space(.), \"{text}\")]]")))
 
 
+def shot(name):
+    if SHOTS_WANTED:
+        d.save_screenshot(str(SHOTS / name))
+
+
 def desktop_shot(name):
+    if not SHOTS_WANTED:
+        return
     subprocess.run(["uv", "run", "-q", "--no-project", "--with", "pillow", "python", str(HERE / "shot.py"),
                     os.environ["DISPLAY"], str(SHOTS / name)], check=True, capture_output=True)
 
@@ -95,7 +104,7 @@ try:
         text_shown("Allow restricted settings")
         # Not the wireless-debugging steps.
         assert not d.find_elements(By.XPATH, "//*[contains(text(), 'Build number')]")
-        d.save_screenshot(str(SHOTS / "screen-setup.png"))
+        shot("screen-setup.png")
     check("Apps page shows the Tether Screen setup", setup_steps)
 
     def pair():
@@ -103,7 +112,7 @@ try:
         # The fake phone opens the link it got through KDE Connect, like tapping the notification.
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key='app-org.example.maps']")))
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=apps-screen-note]")))
-        d.save_screenshot(str(SHOTS / "screen-apps.png"))
+        shot("screen-apps.png")
         # WebKit's WebDriver returns empty .text for these labels; read them from the page.
         names = d.execute_script("return [...document.querySelectorAll('.app-tile .name')].map((e) => e.textContent)")
         assert "Maps" in names, names
@@ -114,8 +123,9 @@ try:
         text_shown("Phone screen window")
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=close-screen]")))
         wait.until(lambda _: phone_window())
-        time.sleep(2)  # first frames
-        desktop_shot("screen-window.png")
+        if SHOTS_WANTED:
+            time.sleep(2)  # first frames
+            desktop_shot("screen-window.png")
     check("an app opens in the Phone screen window", open_app)
 
     def tap_reaches_phone():
@@ -124,16 +134,17 @@ try:
         geo = subprocess.run(["xdotool", "getwindowgeometry", "--shell", wid], capture_output=True, text=True).stdout
         g = dict(line.split("=", 1) for line in geo.split() if "=" in line)
         x, y = int(g["X"]) + int(g["WIDTH"]) // 2, int(g["Y"]) + int(g["HEIGHT"]) // 3
-        subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
         deadline = time.time() + 10
         while time.time() < deadline:
+            # Input reaches the phone once the first frame is live; retry the click until it lands.
+            subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
+            time.sleep(0.25)
             lines = INPUT_LOG.read_text().splitlines() if INPUT_LOG.exists() else []
             taps = [json.loads(l) for l in lines if '"tap"' in l]
             if taps:
                 t = taps[-1]
                 assert 0.3 < t["x"] < 0.7 and 0.15 < t["y"] < 0.5, t
                 return
-            time.sleep(0.2)
         raise AssertionError("no tap reached the phone")
     check("a click in the Phone screen window is a tap on the phone", tap_reaches_phone)
 

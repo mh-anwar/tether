@@ -26,6 +26,18 @@ use crate::{
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+fn handshake_timeout() -> Duration {
+    if std::env::var_os("TETHER_PORT").is_none() {
+        return HANDSHAKE_TIMEOUT;
+    }
+    std::env::var("TETHER_TEST_HANDSHAKE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(HANDSHAKE_TIMEOUT)
+}
 /// Applies to the plain identity and the one inside TLS alike; a real phone's is a few KiB
 /// (kdeconnect-android caps it at 512 KiB, `LanLinkProvider.MAX_IDENTITY_PACKET_SIZE`).
 const MAX_IDENTITY_LEN: usize = 64 * 1024;
@@ -65,7 +77,7 @@ pub async fn connect_to(
             .body
             .insert("targetProtocolVersion".into(), PROTOCOL_VERSION.into());
     }
-    timeout(HANDSHAKE_TIMEOUT, async {
+    timeout(handshake_timeout(), async {
         // A LAN or VPN peer answers in well under a second; an address that went nowhere
         // (a stale or made-up announcement) shouldn't hold a dial slot for the full handshake.
         let mut tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await??;
@@ -94,7 +106,7 @@ pub(crate) async fn accept_with_slot(
     tls: &TlsContext,
     _slot: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Link> {
-    timeout(HANDSHAKE_TIMEOUT, async {
+    timeout(handshake_timeout(), async {
         configure(&tcp);
         let line = read_plain_line(&mut tcp).await?;
         let hello = Packet::from_line(&line)?;
@@ -399,5 +411,10 @@ mod tests {
         assert!(results[0].is_err());
         assert_eq!(results[1].as_ref().ok(), Some(&ida));
         Ok(())
+    }
+
+    #[test]
+    fn handshake_timeout_default_is_ten_seconds() {
+        assert_eq!(HANDSHAKE_TIMEOUT, Duration::from_secs(10));
     }
 }

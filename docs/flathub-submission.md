@@ -119,8 +119,25 @@ sending this computer's notifications to the phone; decided against on 2026-12-0
 `--device=all`.
 
 Reviewers may ask why notifications don't use the notification portal: Flathub's rule is that a portal
-must be used where a suitable one exists. The honest answer is the inline reply and in-place updates
-above. Whether today's notification portal covers them on GNOME and KDE hasn't been checked yet.
+must be used where a suitable one exists. Checked 2026-12-13:
+
+- Inline reply: the portal spec (v2) defines a button purpose `im.reply-with-text`, but neither backend
+  implements it. GNOME Shell ignores button purposes (`js/ui/notificationDaemon.js`); KDE's portal backend
+  (now in plasma-workspace, `libnotificationmanager/portalnotificationsmodel.cpp`) reports version 1, with
+  v2 reply support still a TODO.
+- The portal has no `app_name` and drops custom hints, so notifications would show as Tether rather than
+  the phone app, and the `x-kdeconnect-source-device` hint that stops KDE Connect, GSConnect and Valent
+  from sending mirrored notifications back to the phone would be lost.
+- Updating in place, action buttons and icons do work through the portal (icons as a themed name or a
+  sealed file descriptor, not a path).
+- Other Flathub messaging apps still use `--talk-name=org.freedesktop.Notifications` (Telegram, Delta
+  Chat, Dino, Slack); Fractal, Signal and Element use the portal. Flathub marks apps with this permission
+  "potentially unsafe, uses non-portal services".
+
+Sources: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html,
+https://invent.kde.org/plasma/plasma-workspace, https://gitlab.gnome.org/GNOME/gnome-shell,
+https://docs.flathub.org/docs/for-app-authors/requirements. Moving to the portal makes sense once both
+backends support reply.
 
 ## What the AI disclosure must say
 

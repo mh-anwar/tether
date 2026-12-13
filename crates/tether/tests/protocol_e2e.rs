@@ -66,7 +66,16 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
 
 #[tokio::test]
 async fn discovery_and_pair_timeout() -> Result<()> {
-    let api = start_daemon().await?;
+    // Production default (30 s, upstream PAIR_TIMEOUT) is locked by a unit test in service.rs;
+    // shorten it here so the real expiration path is verified without waiting 30 s per run.
+    let api = support::start_daemon_with(
+        false,
+        &[
+            ("TETHER_TEST_PAIR_TIMEOUT_MS", "500".as_ref()),
+            ("TETHER_TEST_TICK_MS", "100".as_ref()),
+        ],
+    )
+    .await?;
     let identity = api.call("identity", json!({})).await?;
     assert_eq!(identity["tcpPort"], api.port);
     assert_eq!(identity["discoveryListening"], true);
@@ -77,16 +86,11 @@ async fn discovery_and_pair_timeout() -> Result<()> {
     api.pair_state(&sim, "unpaired").await?;
     api.device_call(&sim, "pair", json!({})).await?;
     api.pair_state(&sim, "requested_by_us").await?;
-    // The real 30-second timeout (service.rs PAIR_TIMEOUT, as upstream): waited for rather than
-    // slept past, and it must not fire early.
     let asked = std::time::Instant::now();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        while api.pair_state(&sim, "unpaired").await.is_err() {}
-    })
-    .await?;
+    api.pair_state(&sim, "unpaired").await?;
     assert!(
-        asked.elapsed() >= std::time::Duration::from_secs(29),
-        "pairing timed out after {:?}",
+        asked.elapsed() >= std::time::Duration::from_millis(450),
+        "pairing timed out early after {:?}",
         asked.elapsed()
     );
     // connect asks the remote peer to dial us by sending our identity over UDP.
@@ -539,20 +543,26 @@ async fn mdns_discovery_uses_tls_and_pairing() -> Result<()> {
 #[tokio::test]
 async fn unauthenticated_connections_are_limited_and_expire() -> Result<()> {
     use tokio::io::AsyncReadExt;
-    let api = start_daemon().await?;
+    // Production default (10 s) is locked by a unit test in link.rs; shorten here to verify slot
+    // exhaustion and deadline expiry quickly.
+    let api = support::start_daemon_with(
+        false,
+        &[("TETHER_TEST_HANDSHAKE_TIMEOUT_MS", "400".as_ref())],
+    )
+    .await?;
     let mut held = Vec::new();
     for _ in 0..8 {
         held.push(tokio::net::TcpStream::connect(("127.0.0.1", api.port)).await?);
     }
     // An accepted connection keeps its slot throughout plaintext identity, TLS and secure identity.
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
     let mut extra = tokio::net::TcpStream::connect(("127.0.0.1", api.port)).await?;
     let mut b = [0];
     assert_eq!(tokio::time::timeout(WAIT, extra.read(&mut b)).await??, 0);
-    // All eight stalled identity exchanges must close at the ten-second deadline.
+    // All eight stalled identity exchanges must close at the handshake deadline.
     for tcp in &mut held {
         assert_eq!(
-            tokio::time::timeout(std::time::Duration::from_secs(12), tcp.read(&mut b)).await??,
+            tokio::time::timeout(std::time::Duration::from_secs(3), tcp.read(&mut b)).await??,
             0
         );
     }

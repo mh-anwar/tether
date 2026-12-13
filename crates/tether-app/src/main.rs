@@ -69,10 +69,13 @@ async fn connection_loop(app: tauri::AppHandle) {
                     start_daemon();
                 }
                 let _ = app.emit("daemon", json!({"connected": false}));
-                tokio::time::sleep(Duration::from_millis(700)).await;
+                tokio::time::sleep(Duration::from_millis(250)).await;
                 continue;
             }
         };
+        // A clean connection resets the failed-start throttle so an intentional restart
+        // (such as toggling a feature in Settings) comes back immediately instead of waiting 10 s.
+        last_start = None;
         let service_pid = stream.peer_cred().ok().and_then(|c| c.pid());
         let (rd, wr) = stream.into_split();
         let state = app.state::<Daemon>();
@@ -116,7 +119,7 @@ async fn connection_loop(app: tauri::AppHandle) {
             let _ = tx.send(json!({"error": "Tether's background service stopped"}));
         }
         let _ = app.emit("daemon", json!({"connected": false}));
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 

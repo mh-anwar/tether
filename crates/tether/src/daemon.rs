@@ -161,9 +161,13 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogFile {
 /// Logs to stderr (for a terminal or a login service's journal) and to the log file. RUST_LOG
 /// still picks the level; info by default, which leaves message and notification text out.
 pub fn init_logging() {
-    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
-    let filter =
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    use tracing_subscriber::{
+        filter::Targets, layer::SubscriberExt, util::SubscriberInitExt, Layer,
+    };
+    let filter: Targets = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
     let file = log_path().and_then(|p| match LogFile::open(p.clone()) {
         Ok(f) => Some(f),
         Err(e) => {

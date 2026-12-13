@@ -124,12 +124,13 @@ try:
     assert any("Phone status" in r and "Allowed" in r and "WebDriver agent" in r for r in rows[:2]), rows
     assert "Agents are off" in rows[2] and "Denied" in rows[2], rows
 
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    d.execute_script("document.querySelectorAll('#toasts > *').forEach((t) => t.remove())")
-    d.execute_script("document.querySelector('.settings-body').scrollTop = 0")
-    d.save_screenshot(str(SHOTS / "agents.png"))
-    d.execute_script("document.querySelector('.agent-activity').scrollIntoView({block:'end'})")
-    d.save_screenshot(str(SHOTS / "agents-activity.png"))
+    if os.environ.get("WD_SHOTS", "1") != "0":
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        d.execute_script("document.querySelectorAll('#toasts > *').forEach((t) => t.remove())")
+        d.execute_script("document.querySelector('.settings-body').scrollTop = 0")
+        d.save_screenshot(str(SHOTS / "agents.png"))
+        d.execute_script("document.querySelector('.agent-activity').scrollIntoView({block:'end'})")
+        d.save_screenshot(str(SHOTS / "agents-activity.png"))
     print("PASSED: Agents tab switches, setup lines, keyboard reach, live activity list")
 finally:
     for k in KEYS:
