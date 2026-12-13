@@ -28,11 +28,11 @@ export DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
 # The stand-in tray first, so the service finds it on its first look.
 env -u RUST_LOG PYTHONUNBUFFERED=1 uv run -q --no-project --with dbus-next \
   python "$ROOT/testing/ui/sniwatcher.py" --check "$W/fc/received.jsonl" > "$W/watcher.log" 2>&1 & watcher=$!
-sleep 3
+for _ in $(seq 100); do grep -q 'watcher ready' "$W/watcher.log" 2>/dev/null && break; sleep 0.05; done
 "$BIN/tether" daemon > "$W/daemon.log" 2>&1 & daemon=$!; pids+=($daemon)
-sleep 1
+for _ in $(seq 100); do [ -S "$W/run/tether/tether.sock" ] && break; sleep 0.05; done
 FAKE_COMPUTER_DIR=$W/fc "$BIN/examples/fake_phone" "127.0.0.1:$PORT" "$W/phone" > "$W/phone.log" 2>&1 & pids+=($!)
-for _ in $(seq 50); do grep -q 'asked to pair' "$W/phone.log" && break; sleep 0.2; done
+for _ in $(seq 100); do grep -q 'asked to pair' "$W/phone.log" 2>/dev/null && break; sleep 0.05; done
 "$BIN/tether" accept >/dev/null
 
 status=0

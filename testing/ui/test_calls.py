@@ -22,6 +22,12 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 HERE = Path(__file__).parent
 SHOTS = Path(os.environ.get("TETHER_SHOTS", Path(os.environ["XDG_CONFIG_HOME"]).parent))
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+
+
+def shot(name):
+    if SHOTS_WANTED:
+        d.save_screenshot(str(SHOTS / name))
 phone = subprocess.Popen(
     ["uv", "run", "-q", "--no-project", "--with", "dbus-fast", "python", str(HERE / "fake_telephony.py")],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -95,7 +101,7 @@ try:
         c = d.execute_script("return state.contacts[0]")
         d.execute_script("dialNumber(arguments[0].number, arguments[0].name)", c)
         text_shown("Calls through this computer")
-        d.save_screenshot(str(SHOTS / "call-setup.png"))
+        shot("call-setup.png")
         assert d.find_elements(By.CSS_SELECTOR, ".call-dialog ol.steps li")
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".call-dialog"))
@@ -118,7 +124,7 @@ try:
         # Settings, Calls (still open) turns to Ready on its own.
         text_shown("Ready")
         assert d.find_elements(By.XPATH, "//button[normalize-space(.)='Call a number']")
-        d.save_screenshot(str(SHOTS / "call-settings-ready.png"))
+        shot("call-settings-ready.png")
         d.execute_script("showView('messages')")
         c = d.execute_script("return state.contacts[0]")
         tell(f"ring {c['number']}")
@@ -127,7 +133,7 @@ try:
         text_shown(c["name"])
         text_shown("Incoming call")
         assert not d.find_elements(By.CSS_SELECTOR, ".rail .call:not(.finding)"), "rail banner duplicated"
-        d.save_screenshot(str(SHOTS / "call-incoming.png"))
+        shot("call-incoming.png")
         banner_button("Answer").click()
         heard("called Answer")
         text_shown("Sound on your phone")
@@ -135,14 +141,14 @@ try:
         heard("called Activate")
         text_shown("Sound on this computer")
         wait.until(lambda _: d.find_element(By.CSS_SELECTOR, ".call-timer").text not in ("", "00:00"))
-        d.save_screenshot(str(SHOTS / "call-active.png"))
+        shot("call-active.png")
         # Mute turns off this computer's microphone and says so in words, not only by colour.
         banner_button("Mute").click()
         wait.until(lambda _: mic_state() == "1")
         unmute = banner_button("Unmute")
         assert unmute.get_attribute("aria-pressed") == "true"
         text_shown("Microphone off")
-        d.save_screenshot(str(SHOTS / "call-muted.png"))
+        shot("call-muted.png")
         # And from the keyboard, through Ctrl+K.
         d.find_element(By.TAG_NAME, "body").send_keys(Keys.CONTROL, "k")
         field = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='Command']")))
@@ -157,7 +163,7 @@ try:
         d.switch_to.active_element.send_keys("#")
         assert heard("called SendTones") == "called SendTones #"
         text_shown("1#")
-        d.save_screenshot(str(SHOTS / "call-keypad.png"))
+        shot("call-keypad.png")
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
         banner_button("Keypad")
         banner_button("Hang up").click()
@@ -192,7 +198,7 @@ try:
         tell("ring +15550177")
         banner_button("Text").click()
         text_shown("Decline and text")
-        d.save_screenshot(str(SHOTS / "call-decline-text.png"))
+        shot("call-decline-text.png")
         wait.until(EC.element_to_be_clickable((By.XPATH, "//*[@aria-label='Quick replies']//button[normalize-space(.)='On my way.']"))).click()
         heard("called Hangup")
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "#call-root .call-card"))
@@ -218,7 +224,7 @@ try:
         banner_button("Answer").click()
         heard("called HoldAndAnswer")
         text_shown("On hold")
-        d.save_screenshot(str(SHOTS / "call-two.png"))
+        shot("call-two.png")
         # Only the call being talked on offers Mute.
         assert len(d.find_elements(By.XPATH, "//*[@id='call-root']//button[normalize-space(.)='Mute']")) == 1
         banner_button("Switch to this call").click()
@@ -260,7 +266,7 @@ try:
         wait.until(lambda _: not row(c["name"], "Incoming"))
         assert row("+15550199", "Declined")
         d.find_element(By.XPATH, "//*[@role='tab' and normalize-space(.)='All']").click()
-        d.save_screenshot(str(SHOTS / "calls-page.png"))
+        shot("calls-page.png")
     check("Calls page lists answered, declined and dialed calls", history)
 
     def dial_from_calls_page():
@@ -297,7 +303,7 @@ try:
         try:
             wait.until(lambda _: d.find_elements(By.CSS_SELECTOR, ".cw-timer"))
             assert d.find_elements(By.XPATH, "//button[normalize-space(.)='Hang up']")
-            d.save_screenshot(str(SHOTS / "call-window.png"))
+            shot("call-window.png")
             d.find_element(By.XPATH, "//button[.//span[normalize-space(.)='Mute']]").click()
             wait.until(lambda _: mic_state() == "1")
             d.find_element(By.XPATH, "//button[normalize-space(.)='Hang up']").click()

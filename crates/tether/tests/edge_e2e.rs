@@ -194,7 +194,18 @@ async fn second_link_with_same_certificate_replaces_the_first() -> Result<()> {
 async fn restart_gets_battery_and_signal_again() -> Result<()> {
     let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
     let announce_to = udp.local_addr()?.to_string();
-    let mut api = start_daemon_configured(false, &[], json!({"addresses": [announce_to]})).await?;
+    // Keep PHONE_LETS_GO above the simulator's 300 ms replace window so the first restart still
+    // lets the phone start fresh, while shortening the second restart's silent-link detection.
+    let mut api = start_daemon_configured(
+        false,
+        &[
+            ("TETHER_TEST_PHONE_LETS_GO_MS", "450".as_ref()),
+            ("TETHER_TEST_FRESH_LINK_WAIT_MS", "400".as_ref()),
+            ("TETHER_TEST_TICK_MS", "100".as_ref()),
+        ],
+        json!({"addresses": [announce_to]}),
+    )
+    .await?;
     let sim = api.paired().await?;
     greeted(&api, &sim).await?;
     sim.answer_announcements(udp);
@@ -424,7 +435,7 @@ async fn own_announcement_is_ignored() -> Result<()> {
     for _ in 0..3 {
         udp.send_to(&line, ("127.0.0.1", api.port)).await?;
     }
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
     let devices = api.call("devices", json!({})).await?;
     assert_eq!(devices.as_array().map(Vec::len), Some(0), "{devices}");
     Ok(())
@@ -447,7 +458,7 @@ async fn protocol_seven_is_refused() -> Result<()> {
         tcp_port: None,
     };
     let _ = tether_core::link::connect(([127, 0, 0, 1], api.port).into(), &old, &tls).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let devices = api.call("devices", json!({})).await?;
     assert_eq!(devices.as_array().map(Vec::len), Some(0), "{devices}");
     Ok(())

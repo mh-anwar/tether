@@ -44,6 +44,10 @@ PY
 # Link previews: test_messages.py serves the linked pages on 127.0.0.1. Only with this may the service
 # fetch a preview from loopback; real use refuses every local and private address.
 export TETHER_PREVIEW_ALLOW_LOOPBACK=1
+# Speed up stand-in timers for automated window runs without changing production defaults.
+export TETHER_TEST_SCRCPY_WAIT_MS=${TETHER_TEST_SCRCPY_WAIT_MS:-200}
+export TETHER_TEST_SCREEN_POKE_MS=${TETHER_TEST_SCREEN_POKE_MS:-150}
+export FAKE_PHONE_FAST=${FAKE_PHONE_FAST:-1}
 # Call mute goes through a stand-in wpctl; the microphone starts unmuted.
 export TETHER_WPCTL=$ROOT/testing/calls/wpctl FAKE_WPCTL_STATE=$W/mic-muted
 rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"
@@ -64,8 +68,8 @@ export DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
 "$BIN/tether" daemon > "$W/daemon.log" 2>&1 & pids+=($!)
 # Ready once its API socket is up (opened after every listener); a short margin for the tasks it
 # starts alongside, so the hermetic check below sees all their sockets.
-for _ in $(seq 100); do [ -S "$W/run/tether/tether.sock" ] && break; sleep 0.1; done
-sleep 0.5
+for _ in $(seq 100); do [ -S "$W/run/tether/tether.sock" ] && break; sleep 0.05; done
+sleep 0.1
 DAEMON_PORT=$(sed -n 's/.* on tcp \([0-9]*\).*/\1/p' "$W/daemon.log" | head -1)
 # Proof that nothing outside this machine can reach it (fails the run if it could).
 "$ROOT/testing/ui/assert_hermetic.sh" "${pids[1]}" "$DAEMON_PORT"
@@ -89,4 +93,4 @@ fi
 for _ in $(seq 100); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
 # RUST_LOG changes uv's own logging; keep it out.
 env -u RUST_LOG PYTHONUNBUFFERED=1 WD_URL="http://127.0.0.1:$PORT" TETHER_APP="$BIN/tether-app" \
-  uv run -q --no-project --with selenium python "$TEST"
+  uv run -q --no-project --with selenium --with python-xlib python "$TEST"

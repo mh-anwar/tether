@@ -11,9 +11,12 @@ plugins {
 // One version for Tether on the computer and on the phone. CI passes the release tag
 // (TETHER_VERSION=v1.3.0); any other build reads the workspace's Cargo.toml, which every release
 // tag also carries, so a build from a tag's source gives the same version with or without CI.
-val tetherVersion: String = System.getenv("TETHER_VERSION")?.trim()?.removePrefix("v")?.ifEmpty { null }
+// Read through Gradle providers so the configuration cache tracks these inputs cleanly.
+val cargoTomlText = providers.fileContents(rootProject.layout.projectDirectory.file("../../Cargo.toml")).asText
+val tetherVersion: String = providers.environmentVariable("TETHER_VERSION").orNull
+    ?.trim()?.removePrefix("v")?.ifEmpty { null }
     ?: Regex("""(?m)^version\s*=\s*"([^"]+)"""")
-        .find(rootDir.resolve("../../Cargo.toml").readText())?.groupValues?.get(1)
+        .find(cargoTomlText.get())?.groupValues?.get(1)
     ?: error("No version: set TETHER_VERSION or build inside the Tether repository")
 
 /** 1.2.3 -> 10203; a pre-release (1.3.0-rc1) shares its release's code, so it never outranks it. */
@@ -39,13 +42,13 @@ android {
     signingConfigs {
         // CI signs releases with a key from its secrets when they are set; otherwise the release
         // APK is left unsigned and the debug APK is the one to install.
-        val store = System.getenv("TETHER_SCREEN_KEYSTORE")
+        val store = providers.environmentVariable("TETHER_SCREEN_KEYSTORE").orNull
         if (!store.isNullOrEmpty() && file(store).exists()) {
             create("release") {
                 storeFile = file(store)
-                storePassword = System.getenv("TETHER_SCREEN_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("TETHER_SCREEN_KEY_ALIAS")
-                keyPassword = System.getenv("TETHER_SCREEN_KEY_PASSWORD")
+                storePassword = providers.environmentVariable("TETHER_SCREEN_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("TETHER_SCREEN_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("TETHER_SCREEN_KEY_PASSWORD").orNull
             }
         }
     }

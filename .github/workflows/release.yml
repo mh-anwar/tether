@@ -12,24 +12,28 @@ jobs:
   linux:
     # Oldest supported Ubuntu, so the binaries link against an older glibc and run on more distros.
     runs-on: ubuntu-22.04
+    env:
+      # Override .cargo/config.toml's jobs = 2 (meant for the shared dev box) on 4-core runners.
+      CARGO_BUILD_JOBS: 4
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev patchelf rpm pkg-config
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev patchelf rpm pkg-config lld
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test
-        run: cargo test --workspace
-
+      # Tags are cut from main after ci.yml has already run fmt, clippy, all Rust tests and all
+      # window tests, so skip compiling a separate debug/test target here and build release once
+      # with custom-protocol enabled (reused directly by `tauri bundle` below).
       - name: Build release binaries
-        run: cargo build --release -p tether -p tether-app
+        run: cargo build --release --locked -p tether -p tether-app --features tether-app/custom-protocol
 
       - name: Stage daemon as Tauri sidecar
         run: |
@@ -43,9 +47,10 @@ jobs:
       - name: Build installers
         working-directory: crates/tether-app
         # linuxdeploy (AppImage) needs FUSE, which hosted runners lack.
+        # `tauri bundle` packages the already-compiled target/release/tether-app without recompiling.
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: npx --yes @tauri-apps/cli@2 build --config ../../packaging/tauri.release.json --bundles deb,rpm,appimage
+        run: npx --yes @tauri-apps/cli@2 bundle --config ../../packaging/tauri.release.json --bundles deb,rpm,appimage
 
       - name: Build plain tarball
         run: |
@@ -95,7 +100,8 @@ jobs:
       - name: Free disk space
         run: |
           df -h /__w
-          find /hostfree -mindepth 2 -maxdepth 2 -exec rm -rf {} +
+          for d in /hostfree/*; do rm -rf "$d"/* & done
+          wait
           df -h /__w
 
       # When Flathub has a newer SDK than the image, flatpak-builder updates the image's system
@@ -124,18 +130,11 @@ jobs:
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           upload-artifact: false
 
-      # Tether runs these programs; inside the sandbox only the runtime's copies exist. The log says
-      # which are missing, so docs/flathub.md can say which features need work there.
-      - name: Programs in the runtime
-        continue-on-error: true
-        run: |
-          flatpak run --command=sh org.gnome.Platform//51 -c \
-            'for p in pactl paplay pw-play canberra-gtk-play sftp xdg-open loginctl dotool; do
-               command -v "$p" || echo "missing: $p"; done'
-
-      # Flathub's own checks, on the manifest and on the built repo. They don't stop a release, so
-      # read their output here before a Flathub submission (docs/flathub.md).
+      # Flathub's own checks on the manifest and built repo. Run on manual workflow_dispatch runs
+      # when preparing a Flathub submission (docs/flathub.md), rather than spending ~50 s installing
+      # org.flatpak.Builder on every tag release.
       - name: Flathub lint
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo

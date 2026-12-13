@@ -8,13 +8,16 @@ on:
     branches: [main]
     paths: ["android/**", ".github/workflows/android.yml"]
     # release.yml publishes with the workflow token, which starts no other workflow, so follow the
-    # tag rather than the release event. (Path filters don't apply to tag pushes.)
+    # tag directly. (Path filters don't apply to tag pushes; the release event is omitted so a
+    # tagged release doesn't run this workflow twice.)
     tags: ["v*"]
   pull_request:
     paths: ["android/**", ".github/workflows/android.yml"]
-  release:
-    types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,7 +41,7 @@ jobs:
         # The app's version is the release's: from the tag on a release, else from Cargo.toml (which
         # build.gradle.kts reads by itself). A tag that disagrees with Cargo.toml is a release mistake.
         env:
-          TAG: ${{ github.event.release.tag_name || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
+          TAG: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
         run: |
           cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | head -1)
           if [ -n "$TAG" ]; then
@@ -50,6 +53,7 @@ jobs:
       - name: Signing key
         # Releases are signed with the project's key, kept only in the repository's secrets, so
         # every version installs over the last one. Forks without it build unsigned.
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_B64: ${{ secrets.TETHER_SCREEN_KEYSTORE_B64 }}
         run: |
@@ -58,28 +62,41 @@ jobs:
             echo "TETHER_SCREEN_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
       - name: Build, unit tests and lint
+        # PRs build the installable debug APK + unit tests + lint (skipping R8 release and duplicate
+        # lintRelease). Pushes to main, tags and manual runs build the minified release APK + tests +
+        # lintRelease (skipping debug APK and duplicate lintDebug / lintVitalAnalyzeRelease).
         env:
           TETHER_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.TETHER_SCREEN_KEYSTORE_PASSWORD }}
           TETHER_SCREEN_KEY_ALIAS: ${{ secrets.TETHER_SCREEN_KEY_ALIAS }}
           TETHER_SCREEN_KEY_PASSWORD: ${{ secrets.TETHER_SCREEN_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest lintDebug lintRelease
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+          else
+            ./gradlew --no-daemon assembleRelease testDebugUnitTest lintRelease -x lintVitalAnalyzeRelease
+          fi
       - name: Collect
         id: collect
         run: |
           rm -f "$RUNNER_TEMP/release.jks"
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
-          apk=app/build/outputs/apk/release
-          version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          cp app/build/outputs/apk/debug/app-debug.apk "$out/tether-android-$version-debug.apk"
-          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
-          if [ -f "$apk/app-release.apk" ]; then
-            "$apksigner" verify --print-certs "$apk/app-release.apk" | grep -v -i "^warning"
-            cp "$apk/app-release.apk" "$out/tether-android.apk"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            apk=app/build/outputs/apk/debug
+            version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
+            cp "$apk/app-debug.apk" "$out/tether-android-$version-debug.apk"
           else
-            cp "$apk/app-release-unsigned.apk" "$out/tether-android-$version-unsigned.apk"
+            apk=app/build/outputs/apk/release
+            version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
+            apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+            if [ -f "$apk/app-release.apk" ]; then
+              "$apksigner" verify --print-certs "$apk/app-release.apk" | grep -v -i "^warning"
+              cp "$apk/app-release.apk" "$out/tether-android.apk"
+            else
+              cp "$apk/app-release-unsigned.apk" "$out/tether-android-$version-unsigned.apk"
+            fi
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           (cd "$out" && sha256sum *.apk | tee SHA256SUMS-android)
       - uses: actions/upload-artifact@v4
         with:
@@ -89,7 +106,7 @@ jobs:
   attach:
     # Only this job may write to the repository: it adds the signed APK to the release.
     needs: apk
-    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -102,7 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           if [ ! -f out/tether-android.apk ]; then echo "::error::No signed APK: set the TETHER_SCREEN_KEYSTORE secrets"; exit 1; fi
           # release.yml creates the release when its slower build ends; wait for it (40 min at most).

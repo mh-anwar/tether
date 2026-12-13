@@ -2,37 +2,66 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "ui/**"
+      - "testing/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "ui/**"
+      - "testing/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - ".github/workflows/ci.yml"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+
+env:
+  # Override .cargo/config.toml's jobs = 2 (meant for the shared dev box) on 4-core runners.
+  CARGO_BUILD_JOBS: 4
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+
 jobs:
   rust:
+    # Checks tether-core and tether (plus JS unit tests) without GTK/WebKitGTK: tether-app has
+    # zero unit tests and is clippy-checked and built in the window job below.
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install system libraries
+      - name: Install linker
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev patchelf pkg-config
+          sudo apt-get install -y --no-install-recommends lld
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy -p tether-core -p tether --all-targets -- -D warnings
+      - run: cargo nextest run -p tether-core -p tether
       # Link detection in texts (ui/messages.js); plain Node, no window.
       - run: node --test testing/ui/links.test.js
+
   window:
     # Required since 2026-12-05: 36 of 40 runs passed over three weeks, the one failure fixed the same day.
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       TETHER_UI_DIR: /tmp/tether-wd
-      WD_DISPLAY: ':74'
       # Only logs are kept here, so the window tests skip the steps that only take pictures.
       WD_SHOTS: '0'
     steps:
@@ -40,54 +69,26 @@ jobs:
       - name: Install window test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev pkg-config webkit2gtk-driver xvfb openssh-server xdotool
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev pkg-config lld webkit2gtk-driver xvfb openssh-server xdotool
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v6
-      - run: cargo install tauri-driver --locked
-      - run: cargo build -p tether -p tether-app
-      - run: cargo build -p tether-core --example fake_phone
-      # Daemon-level scripts against the stand-in phone: about half a minute together and they reuse the
-      # builds above. Each has its own folder, display and port, apart from the window test below.
-      - name: Stand-in scripts (media, computer controls, calls, tray)
-        env:
-          TETHER_UI_DIR: /tmp/tether-standin
-        run: |
-          python3 testing/media/e2e.py
-          TETHER_UI_DIR=/tmp/tether-standin/computer python3 testing/computer/test_computer.py
-          TETHER_UI_DIR=/tmp/tether-standin/cli python3 testing/calls/cli_e2e.py
-          TETHER_UI_DIR=/tmp/tether-standin/missed python3 testing/calls/missed_e2e.py
-          testing/ui/tray_e2e.sh
-      - name: Pair stand-in phone, then test window
-        run: |
-          mkdir -p "$TETHER_UI_DIR"/{cfg/tether,data,run}
-          export XDG_CONFIG_HOME=$TETHER_UI_DIR/cfg XDG_DATA_HOME=$TETHER_UI_DIR/data XDG_RUNTIME_DIR=$TETHER_UI_DIR/run
-          echo "{\"mirror_notifications\":false,\"clipboard_sync\":false,\"downloads_dir\":\"$TETHER_UI_DIR/dl\"}" > "$XDG_CONFIG_HOME/tether/config.json"
-          target/debug/tether daemon > "$TETHER_UI_DIR/daemon.log" 2>&1 & daemon=$!
-          target/debug/examples/fake_phone 127.0.0.1:1716 "$TETHER_UI_DIR/phone" > "$TETHER_UI_DIR/phone.log" 2>&1 & phone=$!
-          trap 'kill "$daemon" "$phone" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if target/debug/tether accept; then break; fi
-            sleep 1
-          done
-          sleep 1
-          kill "$daemon" "$phone"
-          wait "$daemon" "$phone" || true
-          trap - EXIT
-          dbus-run-session -- testing/ui/wd.sh
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_calls.py
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_screen.py
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_codes.py
-          WD_FLATPAK=1 dbus-run-session -- testing/ui/wd.sh testing/ui/test_flatpak.py
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_agents.py
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_messages.py
-          dbus-run-session -- testing/ui/wd.sh testing/ui/test_features.py
+      - name: Install tauri-driver if not cached
+        run: command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
+      - run: cargo clippy -p tether-app --all-targets -- -D warnings
+      # Build daemon, window and stand-in phone in one invocation so features unify once.
+      - run: cargo build -p tether -p tether-app -p tether-core --bins --example fake_phone
+      - name: Run stand-in and window suites in parallel
+        run: testing/ui/ci_window.sh
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
           name: window-diagnostics
           path: |
+            /tmp/tether-wd/**/*.log
             /tmp/tether-wd/*.log
             /tmp/tether-standin/**/*.log
             /tmp/tm-media-*/*.log

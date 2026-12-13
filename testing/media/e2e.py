@@ -95,9 +95,9 @@ async def main():
         await until(standin_ready,'desktop stand-in ready')
         daemon = spawn([str(BIN/'tether'),'daemon'],'daemon.log')
         await until(lambda:(work/'run/tether/tether.sock').exists(),'daemon ready')
-        # The daemon takes the first free port from 1716, so read the one it got from its log.
-        await until(lambda: bool(re.search(r'on tcp (17\d\d)',(work/'daemon.log').read_text())), 'daemon listening')
-        port = re.search(r'on tcp (17\d\d)',(work/'daemon.log').read_text()).group(1)
+        # Read the port the daemon bound from its log (1716+ by default, or TETHER_PORT).
+        await until(lambda: bool(re.search(r'on tcp (\d+)',(work/'daemon.log').read_text())), 'daemon listening')
+        port = re.search(r'on tcp (\d+)',(work/'daemon.log').read_text()).group(1)
         spawn([str(BIN/'examples/fake_phone'),f'127.0.0.1:{port}',str(work/'phone')],'phone.log')
         await until(lambda: 'asked to pair' in (work/'phone.log').read_text(),'phone pair request')
         subprocess.run([str(BIN/'tether'),'accept'],env=env,check=True,stdout=subprocess.DEVNULL)

@@ -41,9 +41,9 @@ Setup on a new machine: `cargo install tauri-driver --locked`; WebKitWebDriver i
 `webkitgtk-webdriver` on Debian/Ubuntu (`webkit2gtk4.1-devel` ships it on Fedora). Add a check to
 `test_window.py` for every new screen or flow. Screenshots (below) are still how to judge looks.
 Each step prints how long it took (`ok    name (3.2 s)`), so a slow step shows in the CI log. `WD_SHOTS=0`
-skips the steps that only take pictures (the light and dark gallery, the dark call banner, the
-conversation with previews); pictures taken inside other checks are still saved. CI sets it, since it
-keeps only logs. Leave it unset when you want to look at the window.
+skips every non-failure screenshot (including the light and dark gallery, the dark call banner, and in-step
+pictures) so CI saves time while still writing failure screenshots. Leave it unset when you want to look at
+the window.
 
 Hermetic runs: every test daemon is started with `TETHER_BIND=127.0.0.1` (`wd.sh`, `run.sh`, the tray, media,
 computer and calls scripts, and `tests/support` for the Rust e2e suites). That binds its TCP, UDP and payload
@@ -276,8 +276,10 @@ phone can do on this computer" and "Commands your phone can run" the same way.
 independent `/tmp/ts-*` XDG directories, random `TETHER_PORT` TCP/UDP ports, real TLS and real payload
 sockets. No physical phone, display, D-Bus session, or Docker is required. Each daemon is killed and
 reaped even when a test fails. Clipboard sync and desktop notification popups are disabled; incoming
-clipboard content is asserted through API events. The suite includes the real 30-second pairing timeout
-and normally takes around 31 seconds after compilation (the timeout is waited for, not slept past). Run just it with:
+clipboard content is asserted through API events. Production timeout defaults (30 s pairing timeout, 10 s
+handshake timeout, 1.5 s restart wait, 3 s fresh-link wait) are locked by unit tests in `tether-core`; the
+integration tests shorten them via test-only `TETHER_TEST_*` env vars (honored only when `TETHER_PORT` is
+set) so `protocol_e2e` finishes in ~2 s instead of 31 s. Run just it with:
 
 ```sh
 box heavy -- cargo test -p tether --test protocol_e2e -- --nocapture
@@ -346,11 +348,13 @@ api.until("device_data", json!({"device":sim.identity().device_id}),
 Prefer `until`/`wait_for` with an observable assertion over fixed sleeps. Snapshot `received().len()`
 before a command so old packets cannot satisfy a new assertion. Every API call has a deadline.
 
-CI (`.github/workflows/ci.yml`) checks formatting, all-target clippy, and all workspace tests on Ubuntu
-22.04. The `window` job (required) installs tauri-driver/WebKitWebDriver, seeds pairing and
-runs `testing/ui/wd.sh` under Xvfb and a private D-Bus session; its logs are uploaded on failure. Before the
-window tests that job runs the daemon-level stand-in scripts (media `e2e.py`, `test_computer.py`, the two call
-scripts and `tray_e2e.sh`): about 25 s together, they reuse its builds, and 15 runs in a row passed here.
+CI (`.github/workflows/ci.yml`) runs only when Rust, UI, test or Cargo files change (docs-only and
+Android-only PRs skip it). The `rust` job checks formatting, all-target clippy and `cargo nextest` on
+`tether-core` and `tether` (plus `testing/ui/links.test.js`) without installing GTK/WebKitGTK. The `window`
+job (required) installs tauri-driver/WebKitWebDriver, clippy-checks `tether-app`, builds `tether`,
+`tether-app` and `fake_phone` in one command, and runs `testing/ui/ci_window.sh`, which pairs the stand-in
+phone once and runs all 8 WebDriver suites and the 5 stand-in scripts in parallel across 4 isolated workers;
+its logs are uploaded on failure.
 The X tray scripts, `media/window.sh` and the Docker interop run stay manual (a bar or window each, Docker).
 
 The simulator keeps the phone's rule for a new connection while it still holds a link (kdeconnect-android

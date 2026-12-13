@@ -992,7 +992,17 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
             warn!("scrcpy stopped: {}", scrcpy_error(&out));
         }
     });
-    match tokio::time::timeout(Duration::from_secs(4), done_rx).await {
+    let startup_wait = if std::env::var_os("TETHER_SCRCPY").is_some() {
+        std::env::var("TETHER_TEST_SCRCPY_WAIT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(4))
+    } else {
+        Duration::from_secs(4)
+    };
+    match tokio::time::timeout(startup_wait, done_rx).await {
         Ok(Ok((false, out))) => {
             warn!("scrcpy exited: {}", out.lines().last().unwrap_or(""));
             bail!("{}", friendly_open_error(&out));

@@ -13,7 +13,6 @@ tracing.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 rcgen.workspace = true
-x509-parser.workspace = true
 sha2.workspace = true
 # HMAC-SHA1/256/512 for two-factor codes (otp.rs); RustCrypto, the family sha2 comes from.
 hmac = "0.12"

@@ -8,7 +8,6 @@ echo "scrcpy $*" >> "$D/calls.log"
 case " $* " in
   *" --version "*) echo "scrcpy $(cat "$D/version" 2>/dev/null || echo 5.0.1) <https://github.com/Genymobile/scrcpy>" ;;
   *" --list-apps "*)
-    sleep 1
     cat <<'LIST'
 scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
 INFO: ADB device found:

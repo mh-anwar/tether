@@ -100,6 +100,7 @@ async fn daemon(screen: &FakeScreen, win: &Window) -> Result<Daemon> {
         false,
         &[
             ("TETHER_SCREEN_ADDR", addr.as_ref()),
+            ("TETHER_TEST_SCREEN_POKE_MS", "100".as_ref()),
             ("TETHER_APP_BIN", bin.as_os_str()),
             ("FAKE_WINDOW_DIR", win.0.as_os_str()),
             ("TETHER_ADB", none.as_os_str()),
