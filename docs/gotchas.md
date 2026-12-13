@@ -88,6 +88,9 @@ Traps that already cost time. Add new ones here with the symptom first.
   in eight**: the simulator's greeting (battery, player list, the track, the cover) was still arriving after
   the test asked to pair again, and a packet from a device that isn't paired cancels its pairing request
   (as upstream). `paired()` now waits until the whole greeting has been answered.
+- **`announcement_from_a_connected_phone_redials` said "The phone isn't connected" one run in five under
+  load**: on an announcement from a connected phone the daemon drops the old link before the new dial is
+  registered, and a ping in that gap fails. Tests that ping right after a link change ping until one lands.
 
 ## This box
 - **Phones/daemons don't find each other locally**: broadcast UDP doesn't loop back on this host. Use
