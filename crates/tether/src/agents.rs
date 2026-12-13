@@ -275,14 +275,14 @@ pub fn tools() -> Vec<Tool> {
             schema(json!({}), &[]),
         ),
         Tool {
-            // The phone's question waits a minute for the person to unlock and answer.
+            // When the phone asks, the person gets a minute to unlock it and answer.
             wait: Duration::from_secs(90),
             // A counter-based account gives a new code each time.
             idempotent: false,
             ..t(
                 "get_two_factor_code",
                 "Get a two-factor code",
-                "A sign-in code (TOTP or HOTP) from the authenticator in the Tether app on the user's phone, for a service such as GitHub. The user approves each one on the phone; a refused code wasn't sent, so don't ask again unless the user says so. Time-based codes come with the seconds they stay valid.",
+                "A sign-in code (TOTP or HOTP) from the authenticator in the Tether app on the user's phone, for a service such as GitHub. If the user chose to approve codes on the phone, this waits for their answer; a refused code wasn't sent, so don't ask again unless the user says so. Time-based codes come with the seconds they stay valid.",
                 Perm::Codes,
                 Effect::Reads,
                 // No `phone`: codes come from the one phone paired with the Tether app.
@@ -410,8 +410,9 @@ const TIMED_OUT: &str = "No answer in time";
 const NO_POPUPS: &str = "Couldn't show the pop-up";
 const CODE_REFUSED: &str = "Not allowed on the phone";
 
-/// Always asked as an agent, so the phone asks its owner before every code (docs/authenticator.md).
-/// The answer leaves out the next code, which the window shows near the end of a period.
+/// Always asked as an agent: the phone asks its owner first when "Ask on my phone before an agent
+/// gets a code" is on (docs/authenticator.md). The answer leaves out the next code, which the
+/// window shows near the end of a period.
 async fn two_factor_code(svc: &Service, search: &str) -> Result<Value> {
     let list = crate::codes::list(svc, false, "agent").await?;
     let accounts = list["accounts"].as_array().cloned().unwrap_or_default();

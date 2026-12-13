@@ -14,6 +14,9 @@ pub struct Config {
     pub allow_commands: bool,
     pub allow_input: bool,
     pub allow_lock: bool,
+    /// `setLocked: false` from the phone unlocks the session (owner's decision, 2026-12-12). Off:
+    /// it only gets the lock state back. Needs `allow_lock` too.
+    pub allow_unlock: bool,
     pub allow_volume: bool,
     pub allow_ring: bool,
     pub device_name: String,
@@ -50,13 +53,17 @@ pub struct Config {
     pub agents_read: bool,
     pub agents_send: bool,
     pub agents_files: bool,
-    /// Two-factor codes from the phone (docs/authenticator.md); the phone asks before each one.
+    /// Two-factor codes from the phone (docs/authenticator.md). On by default (owner's decision,
+    /// 2026-12-12); agents still need `agents_enabled`.
     pub agents_codes: bool,
+    /// Code requests from agents carry `confirm`, so the phone asks before each one.
+    pub agents_codes_confirm: bool,
     /// A desktop pop-up with Allow and Deny before each text an agent sends.
     pub agents_confirm_send: bool,
-    /// Link previews under texts: "contacts" (from saved contacts and your own texts), "all" or
-    /// "off". Fetching a preview tells the link's server it was opened (docs/decisions.md).
-    pub link_previews: String,
+    /// Link previews under every text with a link, like Google Messages (owner's decision,
+    /// 2026-12-12). Older configs have "contacts", "all" (on) or "off".
+    #[serde(deserialize_with = "link_previews_on")]
+    pub link_previews: bool,
     /// Whole features turned off (Settings > Features). Clipboard sync is `clipboard_sync`.
     pub features: Features,
     /// Closing the window leaves the service running (tray, texts, notifications). Off: closing
@@ -148,6 +155,7 @@ impl Default for Config {
             allow_commands: true,
             allow_input: true,
             allow_lock: true,
+            allow_unlock: true,
             allow_volume: true,
             allow_ring: true,
             device_name: hostname(),
@@ -170,9 +178,10 @@ impl Default for Config {
             agents_read: false,
             agents_send: false,
             agents_files: false,
-            agents_codes: false,
+            agents_codes: true,
+            agents_codes_confirm: false,
             agents_confirm_send: true,
-            link_previews: "contacts".into(),
+            link_previews: true,
             features: Features::default(),
             keep_running: true,
             data_dir: PathBuf::new(),
@@ -295,8 +304,19 @@ fn parse(bytes: &[u8], path: &std::path::Path) -> (Config, Vec<String>) {
 
 /// The summary intervals Settings offers, in minutes.
 pub const QUIET_INTERVALS: [u64; 4] = [30, 60, 120, 240];
-/// When link previews are fetched: from contacts (and your own texts), from everyone, or never.
-pub const LINK_PREVIEWS: [&str; 3] = ["contacts", "all", "off"];
+
+/// `link_previews` was "contacts", "all" or "off" before it became a switch; the first two meant
+/// previews showed (for some links or all), so both read as on.
+fn link_previews_on<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Bool(on) => Ok(on),
+        Value::String(s) if ["contacts", "all"].contains(&s.as_str()) => Ok(true),
+        Value::String(s) if s == "off" => Ok(false),
+        other => Err(serde::de::Error::custom(format!(
+            "link_previews must be on or off, not {other}"
+        ))),
+    }
+}
 
 fn config_path() -> Result<PathBuf> {
     Ok(dirs::config_dir()
@@ -313,6 +333,7 @@ pub fn settings() -> Result<Value> {
         "allow_commands": cfg.allow_commands,
         "allow_input": cfg.allow_input,
         "allow_lock": cfg.allow_lock,
+        "allow_unlock": cfg.allow_unlock,
         "allow_volume": cfg.allow_volume,
         "allow_ring": cfg.allow_ring,
         "device_name": tether_core::identity::sanitize_name(&cfg.device_name),
@@ -340,6 +361,7 @@ pub fn settings() -> Result<Value> {
         "agents_send": cfg.agents_send,
         "agents_files": cfg.agents_files,
         "agents_codes": cfg.agents_codes,
+        "agents_codes_confirm": cfg.agents_codes_confirm,
         "agents_confirm_send": cfg.agents_confirm_send,
         "features": cfg.features,
         "keep_running": cfg.keep_running,
@@ -395,7 +417,8 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                 }
                 json!(commands)
             }
-            "allow_commands" | "allow_input" | "allow_lock" | "allow_volume" | "allow_ring" => {
+            "allow_commands" | "allow_input" | "allow_lock" | "allow_unlock" | "allow_volume"
+            | "allow_ring" => {
                 json!(value.as_bool().context("must be on or off")?)
             }
             "device_name" => {
@@ -439,13 +462,6 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                 }
                 json!(mode)
             }
-            "link_previews" => {
-                let mode = value.as_str().unwrap_or("");
-                if !LINK_PREVIEWS.contains(&mode) {
-                    bail!("Pick when link previews show from the list.");
-                }
-                json!(mode)
-            }
             "notification_blocklist" => {
                 let names: Vec<String> = serde_json::from_value(value.clone())
                     .context("blocklist must be a list of app names")?;
@@ -468,8 +484,10 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_send"
             | "agents_files"
             | "agents_codes"
+            | "agents_codes_confirm"
             | "agents_confirm_send"
             | "keep_running"
+            | "link_previews"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
             }
@@ -582,6 +600,23 @@ mod tests {
         assert!(cfg.mute_media);
         assert_eq!(problems.len(), 3, "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("\"colour\"")));
+    }
+
+    #[test]
+    fn owner_defaults_and_old_link_preview_values() {
+        let path = std::path::Path::new("/x/config.json");
+        let (cfg, _) = parse(b"{}", path);
+        assert!(cfg.link_previews && cfg.allow_unlock && cfg.agents_codes);
+        assert!(!cfg.agents_codes_confirm && !cfg.agents_enabled);
+        for (old, on) in [("contacts", true), ("all", true), ("off", false)] {
+            let (cfg, problems) = parse(format!(r#"{{"link_previews":"{old}"}}"#).as_bytes(), path);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(cfg.link_previews, on, "{old}");
+        }
+        let (cfg, problems) = parse(br#"{"link_previews":false}"#, path);
+        assert!(problems.is_empty() && !cfg.link_previews);
+        let (cfg, problems) = parse(br#"{"link_previews":"sometimes"}"#, path);
+        assert!(cfg.link_previews && problems.len() == 1);
     }
 
     #[test]

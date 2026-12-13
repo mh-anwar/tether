@@ -204,7 +204,7 @@ impl FakeScreen {
         self.lock().codes.iter().map(|(_, a)| a.clone()).collect()
     }
 
-    /// "Confirm on this phone" for the window and command line too (agents always confirm).
+    /// "Confirm on this phone before sending a code": asks for every caller.
     pub fn set_confirm_all(&self, on: bool) {
         self.lock().confirm_all = on;
     }
@@ -231,7 +231,9 @@ impl FakeScreen {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let mut s = self.lock();
-        let confirm = from == "agent" || s.confirm_all;
+        // The computer marks requests the person wants asked about (`confirm`); `from` only says
+        // who asked.
+        let confirm = msg["confirm"] == true || s.confirm_all;
         let fail = |e: &str| json!({"type": "result", "id": id, "ok": false, "error": e});
         match msg["type"].as_str().unwrap_or("") {
             "codes" => {

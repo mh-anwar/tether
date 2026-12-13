@@ -615,6 +615,25 @@ try:
         assert gone(), "Remove command didn't save"
     check("Commands editor adds, edits and removes", commands_editor)
 
+    def unlock_switch():
+        # "Your phone can unlock this computer": on by default (owner's decision, 2026-12-12), and
+        # it waits on "Lock the screen". Settings redraws after each save, so look it up each time.
+        import json
+        click("Settings")
+        click("Phone access")
+        state = "const e = document.querySelector('[data-key=set-allow_unlock]'); return e && !settings.saving && [e.checked, e.disabled]"
+        wait.until(lambda _: d.execute_script(state) == [True, False])
+        if SHOTS_WANTED:
+            d.execute_script("document.querySelector('[data-key=set-allow_unlock]').scrollIntoView({block: 'center'})")
+            d.save_screenshot(str(shots_dir() / "settings-lock.png"))
+        cfg = Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json")
+        d.execute_script("saveSettings({ allow_lock: false })")
+        wait.until(lambda _: json.loads(cfg.read_text()).get("allow_lock") is False)
+        wait.until(lambda _: d.execute_script(state) == [True, True])
+        d.execute_script("saveSettings({ allow_lock: true })")
+        wait.until(lambda _: d.execute_script(state) == [True, False])
+    check("Unlock from the phone is on and waits on Lock the screen", unlock_switch)
+
     def tray_note():
         # wd.sh runs the service as on GNOME with no tray; Settings explains once, until closed.
         import json

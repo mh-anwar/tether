@@ -19,10 +19,10 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | `get_phone_clipboard` | What the phone last shared from its clipboard | Files and clipboard |
 | `set_phone_clipboard` | Puts text on the phone's clipboard | Files and clipboard |
 | `send_file_to_phone`, `send_link_to_phone` | A file to the phone's Downloads, a link to its browser | Files and clipboard |
-| `get_two_factor_code` | A code from the authenticator in the Tether app on the phone, by part of the service or account name | Two-factor codes (+ the phone's yes, every time) |
+| `get_two_factor_code` | A code from the authenticator in the Tether app on the phone, by part of the service or account name | Two-factor codes (+ the phone's yes, if asked for) |
 
 Sign-in codes that arrive in texts and notifications are read like any other text under "Read messages and
-notifications"; only the authenticator's codes go through Two-factor codes and the phone's yes. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
+notifications"; only the authenticator's codes go through Two-factor codes. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
 paired phone, or the only connected one, is used. The tool annotations say which only read
 (`readOnlyHint`), which replace something (`destructiveHint`: the clipboard) and which reach other people
 (`openWorldHint`: texts).
@@ -30,12 +30,15 @@ paired phone, or the only connected one, is used. The tool annotations say which
 ## Permissions
 
 - **Let agents use my phone** (off): without it every tool is refused with a sentence that says so.
-- **Read messages and notifications**, **Send texts**, **Files and clipboard**, **Two-factor codes**
-  (off): each opens its row of the table above.
-- **Two-factor codes** has no pop-up on the computer: the service asks the phone as `from: agent`, and
-  the phone asks its owner before every such code, whatever its own settings (docs/authenticator.md). No
-  answer there in a minute is no. A name that matches no account or several gets the account list back
-  instead of a guess; the answer has the code and `valid_for_seconds`, never the next code.
+- **Read messages and notifications**, **Send texts**, **Files and clipboard** (off), **Two-factor
+  codes** (on, owner's decision 2026-12-12; still needs the first switch): each opens its row of the
+  table above.
+- **Two-factor codes** has no pop-up on the computer: the service asks the phone as `from: agent`.
+  **Ask on my phone before an agent gets a code** (off) adds `confirm: true`, and the phone asks its
+  owner before every such code; it also asks when its own "Confirm on this phone" is on
+  (docs/authenticator.md). No answer there in a minute is no. A name that matches no account or several
+  gets the account list back instead of a guess; the answer has the code and `valid_for_seconds`, never
+  the next code.
 - **Ask me before an agent sends a text** (on): a desktop pop-up shows the agent, the recipient and the
   text, with Allow and Deny. Deny, closing it, a minute without an answer, or a desktop without pop-ups
   all mean the text isn't sent, and the agent is told why.

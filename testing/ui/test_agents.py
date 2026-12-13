@@ -21,7 +21,7 @@ CFG = Path(os.environ["XDG_CONFIG_HOME"]) / "tether/config.json"
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "tether"
 SHOTS = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
 TETHER = Path(os.environ["TETHER_APP"]).parent / "tether"
-KEYS = ["agents_enabled", "agents_read", "agents_send", "agents_files", "agents_codes", "agents_confirm_send"]
+KEYS = ["agents_enabled", "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_confirm_send"]
 
 # Every run starts from the defaults: agents off, nothing in the activity list.
 cfg = json.loads(CFG.read_text())
@@ -87,9 +87,11 @@ try:
 
     # Off by default, and the narrower switches wait on the main one.
     assert not switch("agents_enabled").is_selected()
-    for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_confirm_send"]:
+    for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_confirm_send"]:
         assert not switch(k).is_enabled(), k
-    assert not switch("agents_codes").is_selected(), "two-factor codes are off by default"
+    # Owner's decision, 2026-12-12: codes on, the phone's question off.
+    assert switch("agents_codes").is_selected(), "two-factor codes are on by default"
+    assert not switch("agents_codes_confirm").is_selected(), "asking on the phone is off by default"
     assert switch("agents_confirm_send").is_selected(), "asking before a text is on by default"
 
     # Setup lines for this install, each with a Copy button.
@@ -107,7 +109,7 @@ try:
     w.until(EC.visibility_of_element_located((By.XPATH, "//ul[contains(@class,'agent-activity')]//span[contains(.,'Denied')]")))
 
     flip("agents_enabled")
-    w.until(lambda _: all(switch(k).is_enabled() for k in ["agents_read", "agents_send", "agents_files", "agents_codes"]))
+    w.until(lambda _: all(switch(k).is_enabled() for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm"]))
     assert not switch("agents_confirm_send").is_enabled(), "asking waits on Send texts"
     flip("agents_send")
     w.until(lambda _: switch("agents_confirm_send").is_enabled())

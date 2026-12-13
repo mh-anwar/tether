@@ -356,10 +356,10 @@ async fn agents_get_two_factor_codes_only_with_their_switch_and_the_phones_yes()
     // Codes come from the one phone with the Tether app; there is no phone to choose.
     assert!(tool["inputSchema"]["properties"].get("phone").is_none());
 
-    // Its own switch, off by default even with everything else on.
+    // Its own switch, which can be turned off with everything else on.
     set(
         &d,
-        json!({"agents_enabled": true, "agents_read": true, "agents_files": true}),
+        json!({"agents_enabled": true, "agents_read": true, "agents_files": true, "agents_codes": false}),
     )
     .await?;
     let github = json!({"account": "github"});
@@ -370,14 +370,20 @@ async fn agents_get_two_factor_codes_only_with_their_switch_and_the_phones_yes()
     );
     assert!(screen.code_requests().is_empty(), "asked the phone anyway");
 
-    // The phone asks every time an agent wants one, whatever its own setting; no means no code.
-    set(&d, json!({"agents_codes": true})).await?;
+    // "Ask on my phone before an agent gets a code": the phone asks; no means no code.
+    set(
+        &d,
+        json!({"agents_codes": true, "agents_codes_confirm": true}),
+    )
+    .await?;
     screen.set_confirm_answer(false);
     let r = m.tool("get_two_factor_code", github.clone()).await?;
     assert!(error_text(&r).contains("didn't allow this code"), "{r}");
     assert_eq!(screen.code_requests(), ["agent"]);
 
-    screen.set_confirm_answer(true);
+    // By default (owner's decision, 2026-12-12) the phone doesn't ask: the code comes though the
+    // person would have said no.
+    set(&d, json!({"agents_codes_confirm": false})).await?;
     let r = m.tool("get_two_factor_code", github).await?;
     let got = ok(&r).clone();
     assert_eq!(got["account"], "GitHub (octo)");
