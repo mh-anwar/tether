@@ -1,0 +1,9 @@
+# rust-analyzer settings for agents and editors on a shared build box.
+
+# Its own target dir (target/rust-analyzer), so it never waits on or invalidates `cargo` builds.
+cargo.targetDir = true
+# Agents run `cargo check` themselves through `box heavy`; a check on every save would double the work.
+checkOnSave = false
+# Same cap as .cargo/config.toml's jobs = 2.
+numThreads = 2
+cachePriming.numThreads = 2
