@@ -377,8 +377,15 @@ async fn two_factor_codes_from_the_phone() -> Result<()> {
         "{got}"
     );
 
-    // Agents (and callers that don't say who they are) always need the phone's yes.
+    // Agents (and callers that don't say who they are) get codes without the phone asking by
+    // default (owner's decision, 2026-12-12)...
     screen.set_confirm_answer(false);
+    let list = api.call("codes_list", json!({"current": true})).await?;
+    assert_eq!(list["confirm"], false);
+    assert!(api.call("code_get", json!({"account": id})).await.is_ok());
+    // ...and need its yes with "Ask on my phone before an agent gets a code".
+    api.call("settings_set", json!({"agents_codes_confirm": true}))
+        .await?;
     let list = api.call("codes_list", json!({"current": true})).await?;
     assert_eq!(list["confirm"], true);
     assert!(list["accounts"][0].get("code").is_none(), "{list}");
@@ -394,7 +401,10 @@ async fn two_factor_codes_from_the_phone() -> Result<()> {
         .call("code_get", json!({"account": id, "from": "cli"}))
         .await
         .is_err());
-    assert_eq!(screen.code_requests(), ["window", "agent", "window", "cli"]);
+    assert_eq!(
+        screen.code_requests(),
+        ["window", "agent", "agent", "window", "cli"]
+    );
     screen.set_confirm_all(false);
     screen.set_confirm_answer(true);
 

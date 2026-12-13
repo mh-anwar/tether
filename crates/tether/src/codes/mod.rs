@@ -28,12 +28,12 @@ const IMPORT_WAIT: Duration = Duration::from_secs(60);
 /// link's frame limit once in base64.
 const MAX_IMPORT: u64 = 8 << 20;
 
-/// Who asks for a code; the phone always asks its owner before answering an agent.
+/// Who asks for a code; the phone shows it when it asks its owner.
 pub fn from(p: &Value) -> &'static str {
     match p.get("from").and_then(Value::as_str) {
         Some("window") => "window",
         Some("cli") => "cli",
-        // Unknown or missing: the strictest kind, so a caller can't skip the phone's question.
+        // Unknown or missing: an agent, so a caller can't skip the question an agent gets.
         _ => "agent",
     }
 }
@@ -86,13 +86,23 @@ fn body(mut v: Value) -> Value {
     v
 }
 
+/// Whether the phone must ask its owner before answering: for agents when "Ask on my phone before
+/// an agent gets a code" is on (off by default, owner's decision 2026-12-12). The phone also asks
+/// for every caller when its own "Confirm on this phone" is on. A config that can't be read asks.
+fn must_confirm(from: &str) -> bool {
+    from == "agent"
+        && crate::config::Config::load()
+            .map(|c| c.agents_codes_confirm)
+            .unwrap_or(true)
+}
+
 /// The accounts (no secrets). `current`: with the current codes of time-based accounts, which the
-/// phone leaves out when this kind of caller has to be confirmed there.
+/// phone leaves out when this caller has to be confirmed there.
 pub async fn list(svc: &Service, current: bool, from: &str) -> Result<Value> {
     let l = link(svc).await?;
     let reply = l
         .request(
-            json!({"type": "codes", "current": current, "from": from}),
+            json!({"type": "codes", "current": current, "from": from, "confirm": must_confirm(from)}),
             LIST_WAIT,
         )
         .await?;
@@ -104,7 +114,7 @@ pub async fn code(svc: &Service, account: &str, from: &str) -> Result<Value> {
     let l = link(svc).await?;
     let reply = l
         .call(
-            json!({"type": "code", "account": account, "from": from}),
+            json!({"type": "code", "account": account, "from": from, "confirm": must_confirm(from)}),
             CODE_WAIT,
         )
         .await

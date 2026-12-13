@@ -130,8 +130,14 @@
 - **One importer, on the phone**: export files live on the phone (Aegis, 2FAS), and two copies of every
   parser (Kotlin and Rust) would drift. The computer sends file bytes to the phone's importer. Rust keeps
   only `otpauth://` and migration parsing, for the test double and `tether code`.
-- **Unknown callers count as agents**: `from` missing or unknown means `agent`, which the phone always
-  confirms, so a new caller can't skip the question by leaving the field out.
+- **Agents get authenticator codes without asking by default** (owner's decision, 2026-12-12; first built
+  with the phone asking before every agent code). "Two-factor codes" in Settings > Agents is on by
+  default (agents still need "Let agents use my phone", off by default); "Ask on my phone before an agent
+  gets a code" (off) puts `confirm: true` on the request. The phone asks when `confirm` is set or its own
+  "Confirm on this phone" is on; `from` stays in the protocol so the question says who asked. A phone app
+  from before `confirm` still asks for every agent request.
+- **Unknown callers count as agents**: `from` missing or unknown means `agent`, so a new caller gets
+  whatever an agent gets, including the phone's question when it's asked for.
 - **Codes run in a `connectedDevice` foreground service**, not the accessibility service: codes must work for
   people who never turn that on, and it is the type Android allows for a link to a paired device.
 - **Aegis vault for backups**: the owner's current app, a documented format, and a way back at any time.
@@ -167,8 +173,8 @@
 - **Sign-in codes in texts and notifications are readable by agents** (owner's decision, 2026-12-12;
   first built hidden). The owner doesn't treat one-time codes sent by text as sensitive, and agents
   signing in on the owner's behalf need them. "Read messages and notifications" covers them like any
-  other text. The authenticator's codes still go through their own switch (`agents_codes`, off by
-  default) and the phone's yes for each one: those come from secrets kept on the phone.
+  other text. The authenticator's codes still go through their own switch (`agents_codes`, on by
+  default since the same day; the phone's yes only when asked for, see Two-factor codes above).
 
 ## Calls: what PipeWire's telephony service does (read from PipeWire master, `spa/plugins/bluez5/backend-native.c`, 2026-11)
 Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the unit-test fake) depend on it.
@@ -195,16 +201,17 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   Losing the secret means asking people to install the `.flatpakref` again.
 - A Flatpak without adb and scrcpy (Flathub's build, aarch64) offers only Tether Screen and never
   downloads helpers: a sandboxed app that downloads and runs programs is what Flathub reviewers reject.
-## Link previews: fetched by the computer, from contacts by default (2026-12)
+## Link previews: fetched by the computer, for every link (2026-12)
 - **Who fetches**: the computer, when the text is on screen. KDE Connect carries only the text, so there is
   no sender-side preview to use (Signal's way). The window's page has no network (CSP), so the service
   fetches with curl, like updates, rather than linking an HTTP and TLS stack into the daemon (reqwest is in
   the tree only for Tauri, without TLS or root certificates; adding them was more than the feature needs).
-- **Default `link_previews: contacts`**: opening a link tells its server this computer's address and that the
-  text was read, and links from strangers are where phishing and tracking links come from. So links you sent
-  and links from saved contacts get a preview by themselves; others show a "Show preview" button (and the
-  text's menu has it). "From everyone" and "Never" are in Settings > General. Google Messages and iMessage
-  also limit automatic previews; Signal only previews what the sender attached.
+- **Every link, one switch, on by default** (owner's decision, 2026-12-12, like Google Messages: one
+  "Automatic previews" switch, on, the same for every sender). `link_previews` is a switch, "Show link
+  previews" in Settings > General. First built as contacts / all / off with a "Show preview" button for
+  unknown senders, because opening a link tells its server this computer's address and that the text was
+  read; older configs keep working ("contacts" and "all" read as on, "off" as off). The fetch guards below
+  are what keep a stranger's link harmless.
 - **The card shows the link's own host, not the page's `og:site_name`**, so a page can't claim to be a bank.
 - **Safety lives in the service** (`linkpreview.rs`): only public addresses, pinned against DNS rebinding,
   every redirect checked, size and time caps, pictures re-encoded. The window only decides which links to ask

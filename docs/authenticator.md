@@ -66,10 +66,15 @@ least 8 characters is required.
   tests). Copy on the phone marks the clip sensitive.
 - **Codes only cross.** `codes` returns accounts without secrets (and current codes when allowed); `code`
   returns one code, its seconds left, period and the next code (so the page doesn't stall at the turn).
-- **Who asks.** Every request carries `from`: `window`, `cli` or `agent`. Missing or unknown means
-  `agent`. AI agents reach codes only through `tether mcp`'s `get_two_factor_code`, behind the "Two-factor
-  codes" switch in Settings > Agents (off by default), which always asks as `agent` (docs/agents.md). The phone asks before answering an agent, always; "Confirm on this phone before sending a code"
-  extends that to the window and the command line (off by default). Asking is a notification with Send
+- **Who asks.** Every request carries `from`: `window`, `cli` or `agent`, which the phone shows when it
+  asks. Missing or unknown means `agent`. AI agents reach codes only through `tether mcp`'s
+  `get_two_factor_code`, behind "Let agents use my phone" (off by default) and "Two-factor codes" (on by
+  default) in Settings > Agents, which always asks as `agent` (docs/agents.md).
+- **When the phone asks.** When the request has `confirm: true` or the phone's "Confirm on this phone
+  before sending a code" is on (off by default). The computer sets `confirm` for agents when "Ask on my
+  phone before an agent gets a code" is on (off by default; owner's decision, 2026-12-12: agents get codes
+  without asking, like the window). A phone app from before `confirm` still asks for every agent request,
+  whatever the computer says; a computer from before it never sets it. Asking is a notification with Send
   (needs the phone unlocked, `setAuthenticationRequired` on Android 12+) and Don't send; no answer in 60 s
   is no. With the app's notifications off it can't ask, so it answers at once with that reason. When
   confirming is needed, `codes` leaves out current codes.
@@ -95,8 +100,8 @@ send no `features`; the computer reads that as `["screen"]`.
 
 | Request | Answer |
 | --- | --- |
-| `{"type":"codes","id","current":bool,"from"}` | `{accounts:[{id,type,issuer,name,digits,period,code?,left?,next?}],confirm}` |
-| `{"type":"code","id","account","from"}` | `{kind:"totp"\|"hotp",code,digits,left?,period?,next?}`, or `{ok:false,denied:true}` |
+| `{"type":"codes","id","current":bool,"from","confirm":bool}` | `{accounts:[{id,type,issuer,name,digits,period,code?,left?,next?}],confirm}` |
+| `{"type":"code","id","account","from","confirm":bool}` | `{kind:"totp"\|"hotp",code,digits,left?,period?,next?}`, or `{ok:false,denied:true}` |
 | `{"type":"codes-import","id","data":base64,"password"?,"save":bool}` | `{format,accounts:[{issuer,name,type,duplicate}],skipped,new,part?,parts?,added?}`, or `{ok:false,needsPassword,wrongPassword,format,error}` |
 
 The account kind in `code` answers is `kind`, not `type`: the phone's reply helper sets `type` to `result`.
@@ -108,7 +113,7 @@ The phone limits code requests to 30 a minute per computer.
 | --- | --- | --- |
 | Someone on the same Wi-Fi | See that two devices talk on 1765 | TLS with both certificates pinned; without the computer's key and the pairing secret they can't connect or answer as the phone |
 | A recorded request replayed | Nothing | TLS sessions don't replay; the handshake proof is bound to both certificates |
-| A program on the computer, as the user | Ask the daemon for codes, like the user can | Same trust as the user's own session (the daemon's socket is the user's). Agents are always confirmed on the phone; turn on "Confirm on this phone" to confirm everything |
+| A program on the computer, as the user | Ask the daemon for codes, like the user can | Same trust as the user's own session (the daemon's socket is the user's). Agents are confirmed on the phone only with "Ask on my phone before an agent gets a code"; turn on "Confirm on this phone" to confirm everything |
 | A stolen computer | Ask for codes while the phone is near and connected | No secrets on disk to copy; Remove the computer on the phone, or turn on confirming |
 | A stolen phone | Open the Tether app | The phone's lock screen; turn on the app lock for a second gate. The vault key can't leave the Keystore |
 | Cloud backup, device transfer | Nothing | The vault is excluded from both |

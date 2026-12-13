@@ -108,7 +108,7 @@ with links): opening it, an incoming text and scrolling up. Budgets: 120 ms to o
 fetcher against a stand-in web server on 127.0.0.1: private addresses refused before any request, redirects
 checked and capped, reading stopped at the size cap, the cache. `testing/ui/wd.sh testing/ui/test_messages.py`
 runs its own web server for the linked pages and checks the window: links shown as links, the number menu,
-preview cards from a contact, "Show preview" for an unknown number, the setting, search, a text's menu
+preview cards from a contact and from an unknown number, the setting, search, a text's menu
 (mouse and keyboard), older texts asked for on scrolling up; it saves `messages-previews.png` and
 `messages-previews-dark.png`.
 

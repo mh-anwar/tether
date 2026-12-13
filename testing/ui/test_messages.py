@@ -194,33 +194,24 @@ try:
     if os.environ.get("WD_SHOTS", "1") != "0":  # pictures only; CI keeps logs
         check("screenshots of a conversation with previews", screenshots)
 
-    def stranger_asks_first():
+    def stranger_gets_a_preview_too():
+        # Like Google Messages: every link gets a preview, whoever sent it.
         open_thread(8)
-        show = (By.XPATH, "//div[contains(@class,'link-preview')]//button[normalize-space(.)='Show preview']")
-        wait.until(EC.element_to_be_clickable(show))
-        assert "/stranger" not in hits, "a stranger's link was fetched without asking"
-        d.save_screenshot(str(SHOTS / "messages-ask-preview.png"))
-
-        # The thread redraws rows as texts arrive: find and click in one retried step.
-        def click_show(_):
-            el = EC.element_to_be_clickable(show)(d)
-            if el:
-                el.click()
-            return bool(el)
-        wait.until(click_show)
         wait.until(EC.visibility_of_element_located((By.XPATH, "//a[contains(@class,'link-card')][.//*[text()='Claim your prize now']]")))
+        assert not d.find_elements(By.XPATH, "//button[normalize-space(.)='Show preview']")
         assert hits.count("/stranger") == 1
-    check("a link from an unknown number waits for Show preview", stranger_asks_first)
+    check("a link from an unknown number gets a preview too", stranger_gets_a_preview_too)
 
     def preview_setting():
         d.execute_script("showView('settings'); settings.tab = 'general'; renderSettings();")
-        sel = wait.until(EC.element_to_be_clickable((By.ID, "link-previews")))
-        assert sel.get_attribute("value") == "contacts", sel.get_attribute("value")
+        switch = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=set-link_previews]")))
+        assert switch.is_selected(), "previews are on by default"
+        d.execute_script("arguments[0].scrollIntoView({block: 'center'})", switch)
         d.save_screenshot(str(SHOTS / "messages-setting.png"))
-        d.execute_script("const s = document.getElementById('link-previews'); s.value = 'off'; s.dispatchEvent(new Event('change'));")
+        d.execute_script("arguments[0].click()", switch)
         cfg = Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json")
-        wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") == "off")
-        # Off: no cards and no buttons, and nothing new is fetched.
+        wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") is False)
+        # Off: no cards, and nothing new is fetched.
         phone_sends("21-more-links", {"type": "kdeconnect.sms.messages", "body": {"version": 2, "messages": [
             text(1, 880005, "+15555550101", f"And the menu again: http://{SITE}/menu?again=1", 1)]}})
         open_thread(1)
@@ -228,8 +219,8 @@ try:
         time.sleep(1.5)
         assert not css(".link-card"), "previews still shown with the setting off"
         assert "/menu?again=1" not in hits, hits
-        d.execute_script("setPreviewMode('contacts')")
-        wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") == "contacts")
+        d.execute_script("setPreviews(true)")
+        wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") is True)
         wait.until(lambda _: css(".link-card"))
     check("Settings: Show link previews", preview_setting)
 

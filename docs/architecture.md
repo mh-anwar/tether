@@ -155,7 +155,7 @@ Request `{"id","method","params"}`, reply `{"id","result"|"error"}`, events push
   the whole screen), `apps_menu` (pinned packages), `photos_list {device}` (`folders: [{name, items: [phone path]}]`), `photos_thumbs {device, paths}` (phone path -> local preview or null), `photo_get|photo_copy|photo_save {device, path}`, `seen_set {seen: {thread id: date}}`, `window_shown` (tray click handshake), `ui_pending` (what the tray asked a newly started window to do, or null), `tray_extension_open` (opens the GNOME AppIndicator extension's page), `scheduled_list` (all phones; each `{id, device, thread_id, addresses, body, at (ms), state
   scheduled|sending|unsure, waiting}`), `schedule_add {device, addresses, body, at, thread_id?, sub_id?}`,
   `schedule_edit {id, body?, at?}`, `schedule_cancel {id}`; changes go out as the `scheduled {items}` event.
-  `settings_get` / `settings_set {..}` (config.json keys `device_name`, `addresses`, `mirror_notifications`, `quiet_mode`, `quiet_interval`, `clipboard_sync`, `downloads_dir`, `auto_update`, `tray_note_dismissed`, `link_previews` (contacts, all, off), plus `autostart`; other keys in the file are kept; returns `restart: true` when the service exits to reread them, the window starts it again), `screenshot_copy {device}`, `screenshot_save {device}` (returns `path`), `apps_menu_set {package, name, icon?, on}` (icon: a file from the
+  `settings_get` / `settings_set {..}` (config.json keys `device_name`, `addresses`, `mirror_notifications`, `quiet_mode`, `quiet_interval`, `clipboard_sync`, `downloads_dir`, `auto_update`, `tray_note_dismissed`, `link_previews` (on or off; older "contacts"/"all" read as on), plus `autostart`; other keys in the file are kept; returns `restart: true` when the service exits to reread them, the window starts it again), `screenshot_copy {device}`, `screenshot_save {device}` (returns `path`), `apps_menu_set {package, name, icon?, on}` (icon: a file from the
   notification-icon cache, copied to `tether/menu-icons/`) (writes
   `$XDG_DATA_HOME/applications/tether-app-<package>.desktop` running `tether apps <package>`; the daemon
   rewrites their Exec at start so a moved AppImage still works, via `Tether.AppImage --tether ...`). The window polls `apps_status` while the Apps page is open.
@@ -252,8 +252,8 @@ followed by us (5 at most, each checked again), reading stopped at the end of th
 picture capped at 4 MB, decoded with size limits and saved as our own JPEG (640x400 at most). At most
 three fetches at once; the same link asked twice shares one fetch. Results, also "no preview", go to
 `$XDG_DATA_HOME/tether/link-previews/<hash>.json|.jpg` (folder 0700, files 0600, 500 links at most,
-kept 14 days, misses 12 hours). Which links get one is the window's choice, from the `link_previews`
-setting (decisions.md). `TETHER_PREVIEW_ALLOW_LOOPBACK` (only `testing/ui/wd.sh` sets it) lets the
+kept 14 days, misses 12 hours). The window asks for every link while the `link_previews` switch is
+on (decisions.md). `TETHER_PREVIEW_ALLOW_LOOPBACK` (only `testing/ui/wd.sh` sets it) lets the
 window tests use a web server on 127.0.0.1.
 
 Phone tools: Files uses `files_list {device,path?}` and

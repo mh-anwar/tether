@@ -1198,6 +1198,8 @@ function settingsPanel(s, d, flatpak) {
         settingSwitch('allow_commands', 'Run commands'),
         settingSwitch('allow_input', 'Control the mouse and keyboard'),
         settingSwitch('allow_lock', 'Lock the screen'),
+        dependentSwitch('allow_unlock', 'Your phone can unlock this computer',
+          s.allow_lock ? 'Anyone holding your unlocked phone can then unlock this computer without its password.' : 'Turn on "Lock the screen" first.', !s.allow_lock),
         settingSwitch('allow_volume', 'Change the volume'),
         settingSwitch('allow_ring', 'Ring this computer')),
       commandsEditor(s.commands || [], flatpak),

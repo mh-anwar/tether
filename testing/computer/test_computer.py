@@ -84,6 +84,13 @@ try:
  send('lock.request',{'setLocked':True});wait(lambda:'loginctl lock-session' in calls())
  send('lock.request',{'requestLocked':True});wait(lambda:packets('lock'))
  print('ok lock helper and state reply')
+ # "Your phone can unlock this computer", on by default: unlocks, and the state still comes back.
+ n=len(packets('lock'));send('lock.request',{'setLocked':False})
+ wait(lambda:'loginctl unlock-session' in calls());wait(lambda:len(packets('lock'))>n)
+ api('settings_set',{'allow_unlock':False});n=len(packets('lock'))
+ send('lock.request',{'setLocked':False});wait(lambda:len(packets('lock'))>n)
+ assert calls().count('unlock-session')==1,calls()
+ print('ok unlock behind its own switch, state reply either way')
  send('systemvolume.request',{'requestSinks':True});wait(lambda:packets('systemvolume')[-1]['body']['sinkList'][0]['volume']==42)
  send('systemvolume.request',{'name':'test-sink','volume':67,'muted':True,'enabled':True})
  wait(lambda:any(p['body']['sinkList'][0]['volume']==67 and p['body']['sinkList'][0]['muted'] for p in packets('systemvolume')))

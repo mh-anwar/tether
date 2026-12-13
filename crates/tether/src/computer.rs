@@ -41,6 +41,10 @@ fn enabled(cfg: &crate::config::Config, kind: &str) -> bool {
         _ => true,
     }
 }
+/// Unlocking needs both switches: "Lock the screen" lets the phone use lock requests at all.
+fn may_unlock(cfg: &crate::config::Config) -> bool {
+    cfg.allow_lock && cfg.allow_unlock
+}
 /// Set when the sound server reported a change (or nobody is watching it), so the next round reads
 /// the outputs again.
 static VOLUME_CHANGED: AtomicBool = AtomicBool::new(true);
@@ -258,20 +262,27 @@ async fn handle(
             }
         }
         lock::REQUEST => {
-            if let Some(lock::Request::Set(true)) = lock::parse(p) {
-                if output("loginctl", &["lock-session"]).await.is_err()
-                    && output("xdg-screensaver", &["lock"]).await.is_err()
-                {
-                    if let Some(proxy) = screensaver().await {
-                        let _: zbus::Result<()> = proxy.call("Lock", &()).await;
+            match lock::parse(p) {
+                Some(lock::Request::Set(true)) => {
+                    if output("loginctl", &["lock-session"]).await.is_err()
+                        && output("xdg-screensaver", &["lock"]).await.is_err()
+                    {
+                        if let Some(proxy) = screensaver().await {
+                            let _: zbus::Result<()> = proxy.call("Lock", &()).await;
+                        }
                     }
                 }
+                // "Your phone can unlock this computer" (owner's decision, 2026-12-12): `loginctl
+                // unlock-session` really unlocks GNOME and KDE. kdeconnect-kde
+                // plugins/lockdevice/lockdeviceplugin-linux.cpp passes it to
+                // ScreenSaver.SetActive, which those lockers ignore. Off: only the state comes back.
+                Some(lock::Request::Set(false)) if may_unlock(cfg) => {
+                    if let Err(e) = output("loginctl", &["unlock-session"]).await {
+                        warn!("unlock from the phone: {e}");
+                    }
+                }
+                _ => {}
             }
-            // `setLocked: false` only gets the state back. The setting promises locking, and
-            // whoever holds the phone must not get past this computer's password: `loginctl
-            // unlock-session` really unlocks GNOME and KDE. kdeconnect-kde
-            // plugins/lockdevice/lockdeviceplugin-linux.cpp passes it to ScreenSaver.SetActive,
-            // which those lockers ignore.
             if lock::parse(p).is_some() {
                 service.send(id, lock::state(locked().await.unwrap_or(false)))?;
             }
@@ -545,6 +556,18 @@ mod tests {
         assert!(battery(&root).is_none());
         std::fs::remove_dir_all(root)?;
         Ok(())
+    }
+    #[test]
+    fn unlocking_needs_its_own_switch_and_the_lock_switch() {
+        let with = |lock, unlock| crate::config::Config {
+            allow_lock: lock,
+            allow_unlock: unlock,
+            ..Default::default()
+        };
+        assert!(may_unlock(&crate::config::Config::default()));
+        assert!(may_unlock(&with(true, true)));
+        assert!(!may_unlock(&with(true, false)));
+        assert!(!may_unlock(&with(false, true)));
     }
     #[test]
     fn permissions_cover_all_requests() {

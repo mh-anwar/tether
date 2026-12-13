@@ -163,7 +163,6 @@ function messageMenu(bubble, at) {
   const text = bubble.textContent;
   const links = [...bubble.querySelectorAll('a.msg-link')].slice(0, 3);
   const code = row.classList.contains('in') ? findCode(text) : null;
-  const slot = row.querySelector('.link-preview[data-state="ask"]');
   const items = [];
   for (const a of links) {
     const href = a.getAttribute('href');
@@ -178,7 +177,6 @@ function messageMenu(bubble, at) {
   if (code) items.push({ label: `Copy code ${code}`, icon: 'key', run: () => copy(code, 'Code copied') });
   items.push({ label: 'Copy text', icon: 'copy', run: () => copy(text, 'Text copied') });
   if (links.length === 1 && links[0].dataset.kind === 'url') items.push({ label: 'Copy link', icon: 'link', run: () => copy(links[0].getAttribute('href'), 'Link copied') });
-  if (slot) items.push({ label: 'Show link preview', icon: 'image', run: () => askPreview(slot) });
   popMenu(at || bubble, items, 'Message actions');
 }
 
@@ -229,26 +227,21 @@ function threadContextMenu(e) {
 }
 
 // ---------- link previews ----------
-// Fetching a preview tells the site the link was opened, from this computer's address. So by
-// default only links you sent and links from saved contacts are fetched; others get a "Show
-// preview" button (docs/decisions.md). The setting is `link_previews`: contacts, all or off.
+// Every link gets a preview, like Google Messages, unless "Show link previews" is off (owner's
+// decision, 2026-12-12; docs/decisions.md). Fetching one tells the site the link was opened, from
+// this computer's address; the service keeps the fetch itself safe (linkpreview.rs).
 const previews = new Map(); // address -> { state: 'loading' | 'ready' | 'none', data, wait }
-const linkPrefs = { mode: null, asked: false, version: 0 };
-const previewsAsked = new Set(); // links whose preview was asked for with Show preview
+const linkPrefs = { on: null, asked: false, version: 0 };
 
-/** Whether a preview may show in `slot` without asking, under the current setting. */
-function previewAllowed(slot, mode) {
-  return mode && mode !== 'off' && (slot.dataset.trust === 'auto' || mode === 'all' || previewsAsked.has(slot.dataset.url));
-}
-
-function previewMode() {
-  if (settings.data?.link_previews) return settings.data.link_previews;
+/** Whether previews show: true, false, or null while the setting isn't known yet. */
+function previewsOn() {
+  if (typeof settings.data?.link_previews === 'boolean') return settings.data.link_previews;
   if (!linkPrefs.asked && state.daemon) {
     linkPrefs.asked = true;
-    api('settings_get').then((s) => { linkPrefs.mode = s.link_previews || 'contacts'; refreshPreviews(); })
+    api('settings_get').then((s) => { linkPrefs.on = s.link_previews !== false; refreshPreviews(); })
       .catch(() => { linkPrefs.asked = false; });
   }
-  return linkPrefs.mode;
+  return linkPrefs.on;
 }
 
 /** Redraws the open conversation's texts after the preview setting changed. */
@@ -257,36 +250,31 @@ function refreshPreviews() {
   invalidate('thread');
 }
 
-async function setPreviewMode(mode) {
+async function setPreviews(on) {
   // In force at once, before the save comes back; a failed save reloads the real value.
-  linkPrefs.mode = mode;
-  if (settings.data) settings.data.link_previews = mode;
+  linkPrefs.on = on;
+  if (settings.data) settings.data.link_previews = on;
   refreshPreviews();
-  if (await saveSettings({ link_previews: mode })) refreshPreviews();
+  if (await saveSettings({ link_previews: on })) refreshPreviews();
 }
 
 function messagesSettings(s) {
-  const mode = s.link_previews || 'contacts';
   return group('Messages', '',
-    h('div', { class: 'setting row-setting' },
-      h('label', { for: 'link-previews' }, h('b', { text: 'Show link previews' }),
-        h('small', { text: "To show one, this computer opens the link, so the website can tell it was opened. Others get a Show preview button." })),
-      h('select', { id: 'link-previews', 'data-key': 'set-link_previews', 'aria-label': 'Show link previews', onchange: (e) => setPreviewMode(e.target.value) },
-        [['contacts', 'From contacts and my own texts'], ['all', 'From everyone'], ['off', 'Never']]
-          .map(([value, label]) => h('option', { value, selected: mode === value }, label)))));
+    h('label', { class: 'setting check' },
+      h('span', {}, h('b', { text: 'Show link previews' }),
+        h('small', { text: 'To show one, this computer opens the link, so the website can tell it was opened.' })),
+      h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-key': 'set-link_previews', checked: s.link_previews !== false,
+        onchange: (e) => setPreviews(e.target.checked) })));
 }
 
 /** The first web link of a text gets a place for its preview under the bubble. */
 function previewSlot(m, out, parts) {
   const link = parts.find((p) => p.kind === 'url');
   if (!link) return null;
-  // Your own texts and saved contacts are trusted; a stranger's link waits to be asked for.
-  const sender = m.addresses?.[0]?.address;
-  const trusted = out || (sender && nameFor(sender) !== prettyNumber(sender));
-  const slot = h('div', { class: 'link-preview', 'data-url': link.href, 'data-trust': trusted ? 'auto' : 'ask' });
+  const slot = h('div', { class: 'link-preview', 'data-url': link.href });
   const known = previews.get(link.href);
   // Already fetched: drawn at once, so opening a conversation again doesn't shift it.
-  if (known?.state === 'ready' && previewAllowed(slot, previewMode())) showCard(slot, known.data, false);
+  if (known?.state === 'ready' && previewsOn()) showCard(slot, known.data, false);
   return slot;
 }
 
@@ -315,22 +303,12 @@ function observeSlots(box) {
 }
 
 function fillSlot(slot) {
-  const mode = previewMode();
-  if (!mode) { delete slot.dataset.state; setTimeout(() => slot.isConnected && observeSlots(observedBox), 300); return; }
-  if (mode === 'off') { slot.dataset.state = 'off'; return; }
+  const on = previewsOn();
+  if (on === null) { delete slot.dataset.state; setTimeout(() => slot.isConnected && observeSlots(observedBox), 300); return; }
+  if (!on) { slot.dataset.state = 'off'; return; }
   const known = previews.get(slot.dataset.url);
   if (known?.state === 'none') { slot.dataset.state = 'none'; return; }
-  if (previewAllowed(slot, mode)) return known?.state === 'ready' ? showCard(slot, known.data, true) : loadPreview(slot);
-  slot.dataset.state = 'ask';
-  changeHeight(slot, () => slot.replaceChildren(h('button', { class: 'chip', onclick: () => askPreview(slot) }, icon('image', 'sm'), 'Show preview')));
-}
-
-function askPreview(slot) {
-  // The button goes away; focus stays in the conversation, on the text.
-  const hadFocus = slot.contains(document.activeElement);
-  previewsAsked.add(slot.dataset.url);
-  loadPreview(slot, true).then(() => { if (slot.dataset.state !== 'ready') toast('This link has no preview'); });
-  if (hadFocus) slot.closest('.bubble-row')?.querySelector('.bubble')?.focus();
+  return known?.state === 'ready' ? showCard(slot, known.data, true) : loadPreview(slot);
 }
 
 function fetchPreview(url) {
@@ -345,9 +323,8 @@ function fetchPreview(url) {
   return p.wait || Promise.resolve(p);
 }
 
-async function loadPreview(slot, asked = false) {
+async function loadPreview(slot) {
   slot.dataset.state = 'loading';
-  if (asked) changeHeight(slot, () => slot.replaceChildren(h('div', { class: 'chip', role: 'status' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), 'Getting the preview')));
   const p = await fetchPreview(slot.dataset.url);
   if (!slot.isConnected) return;
   if (p.state === 'ready') showCard(slot, p.data, true);
