@@ -394,6 +394,11 @@ h2 { font-size: 14px; }
   border-left: 1px solid var(--border); box-shadow: var(--shadow);
 }
 .app.feed-open .feed { display: flex; animation: drawer-in .16s ease-out; }
+/* Dims the page behind the drawer so it reads as a panel on top. Clicks pass through: one click closes
+   the drawer and still reaches what was clicked (see the document click handler in app.js). */
+.app.feed-open::after { content: ""; position: fixed; inset: 0; z-index: 29; pointer-events: none; background: rgba(16, 24, 40, .16); }
+:root[data-theme="dark"] .app.feed-open::after { background: rgba(0, 0, 0, .4); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .app.feed-open::after { background: rgba(0, 0, 0, .4); } }
 .feed:focus { outline: none; }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
 .feed-head { padding: 16px 12px 8px 16px; display: flex; align-items: center; justify-content: space-between; }
@@ -421,7 +426,10 @@ h2 { font-size: 14px; }
 .note-card .x { position: absolute; top: 6px; right: 6px; opacity: 0; }
 .note-card:hover .x, .note-card:focus-within .x { opacity: 1; }
 .note-card:hover .app-row time, .note-card:focus-within .app-row time { visibility: hidden; }
-.note-card .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+/* Actions show on the card being pointed at or focused, so the list reads cleanly; touch screens keep them. */
+.note-card .acts { display: none; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.note-card:hover .acts, .note-card:focus-within .acts { display: flex; }
+@media (hover: none) { .note-card .acts { display: flex; } }
 .received-panel { display: grid; gap: 6px; }
 .received-panel h3 { margin: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .received-panel .quiet { margin: 0 4px 4px; font-size: 12.5px; color: var(--text-3); }
