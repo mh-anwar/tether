@@ -660,6 +660,8 @@ try:
         form = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=command-new]")))
         form.find_element(By.CSS_SELECTOR, "[aria-label='Command name']").send_keys("Test command")
         form.find_element(By.CSS_SELECTOR, "[aria-label='Shell command']").send_keys("true")
+        # The button can sit right on the page's bottom edge, where WebKit counts it as covered.
+        d.execute_script("arguments[0].scrollIntoView({block: 'center'})", form.find_element(By.XPATH, ".//button[normalize-space(.)='Add command']"))
         click("Add command")
         cfg = Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json")
         wait.until(lambda _: any(c["name"] == "Test command" for c in json.loads(cfg.read_text()).get("commands", [])))
