@@ -420,3 +420,5 @@ Traps that already cost time. Add new ones here with the symptom first.
   binary cargo reports for your build (`--message-format=json`, the artifact's `executable`) to a folder of
   your own and point `CARGO_TARGET_DIR` at it for `wd.sh`. Give `wd.sh` its own `TETHER_UI_DIR`,
   `WD_DISPLAY` and ports too, and never run two at once with the same ones.
+- **GPUI fails to build with "use of unstable library feature `drop_guard`"**: GPUI 0.3 needs Rust 1.100
+  or later. `spikes/gpui-messages/rust-toolchain.toml` pins it there; the rest of the workspace is unaffected.

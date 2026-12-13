@@ -105,6 +105,13 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Next
 
+- [ ] Q64 **Move the window to GPUI** (docs/gpui-spike.md): the Messages test beat the WebKit window on
+  every measure here (first frame 1.07 s -> 0.20 s, memory a third, opening a 600-text conversation
+  48 ms -> 3.4 ms). The owner's rule (2026-12-13): move fully if it's faster. Plan: a new `tether-gpui`
+  crate grows screen by screen in the calmer layout (#53) while the WebKit window keeps shipping; each
+  screen gets a screenshot to the owner before the next; window tests move to GPUI's in-process tests;
+  switch over in one release once every screen is there. First: confirm the numbers on the laptop with a
+  CI-built test window. Done when: the release ships the GPUI window and `tether-app` is deleted.
 - [~] Q41 **Window redesign**: 2026-11-19 tabbed Settings and layout; 2026-12-12 new look (#31: tokens,
   light and dark, Calls page with history and dialer, call window, contact pictures). Next: a bolder second
   pass on the window and a design pass on the phone app's screens (they are plain), aiming clearly past

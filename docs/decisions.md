@@ -239,3 +239,14 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   Ring and Ping moved to the "..." menu next to the phone's name, and the hints moved to tooltips.
 - **The music row stays while a song is paused**, not only while it plays: hiding it on pause would take
   away the button that was just pressed.
+
+## The window moves to GPUI (2026-12-13)
+
+- **Why**: the owner's rule was "move only if it's faster", and the Messages test (docs/gpui-spike.md)
+  was faster on every measure here: a third of the memory, first frame 5x sooner, one process instead of
+  three, conversation updates 9-30x quicker. Supersedes "Window: Tauri with plain HTML/CSS/JS" above
+  once the move is done.
+- **Whole window, not screen by screen inside it**: GPUI can't host a WebKit page or be hosted in one, so
+  the GPUI window is built beside the old one and replaces it in one release.
+- **Not chosen**: GTK 4 + libadwaita (a native look, but a second rewrite of the design and weaker on
+  i3 and other bare window managers); staying on WebKit (it costs most of what Tether uses while open).
