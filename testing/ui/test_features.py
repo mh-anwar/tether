@@ -47,11 +47,23 @@ def set_feature(key, on):
     w.until(flip)
 
 
+def click(locator):
+    """Find and click in one retried step: the nav and tabs redraw while the service restarts, so an
+    element found a moment ago can be gone by the click."""
+    def go(_):
+        el = EC.element_to_be_clickable(locator)(d)
+        if not el:
+            return False
+        el.click()
+        return True
+    w.until(go)
+
+
 def features_tab():
-    w.until(EC.element_to_be_clickable((By.XPATH, "//button[.//span[text()='Settings']]"))).click()
+    click((By.XPATH, "//button[.//span[text()='Settings']]"))
     # Right after a feature change the service restarts and Settings reloads its data.
     w.until(lambda _: d.execute_script("return !!settings.data && !settings.saving"))
-    w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=features]"))).click()
+    click((By.CSS_SELECTOR, "[role=tab][data-tab=features]"))
 
 
 try:
@@ -84,7 +96,7 @@ try:
     assert d.execute_script("return state.view") == "devices"
     # Its settings go too.
     features_tab()
-    w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=access]"))).click()
+    click((By.CSS_SELECTOR, "[role=tab][data-tab=access]"))
     assert not d.find_elements(By.CSS_SELECTOR, "[data-key=set-screen_companion]")
     d.save_screenshot(str(shots / "features-off.png"))
 
@@ -100,8 +112,8 @@ try:
     w.until(lambda _: all(p in nav_labels() for p in ["Messages", "Apps", "Codes"]))
 
     # Keep running in the background: saved, and the hint says what off means.
-    w.until(EC.element_to_be_clickable((By.XPATH, "//button[.//span[text()='Settings']]"))).click()
-    w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=general]"))).click()
+    click((By.XPATH, "//button[.//span[text()='Settings']]"))
+    click((By.CSS_SELECTOR, "[role=tab][data-tab=general]"))
     w.until(lambda _: d.execute_script("return !!settings.data && !settings.saving"))
     keep = (By.CSS_SELECTOR, "[data-key=set-keep_running]")
     w.until(lambda _: d.find_element(*keep).is_selected())
