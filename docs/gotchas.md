@@ -342,3 +342,27 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **The Flatpak repository workflow never deploys from a branch**: the `github-pages` environment only
   allows `main`. It runs from `main` anyway (`workflow_run` and `workflow_dispatch` use the default
   branch); a pull request only builds and test-installs.
+- **The pairing link opens with `adb shell am start -d tetherscreen://...` but not from a web page**:
+  on purpose. The filter isn't BROWSABLE, so only plain VIEW intents (KDE Connect's) reach it; a
+  browser adds BROWSABLE. Test with `am start -a android.intent.action.VIEW -d '...'` (no `-c`).
+- **The phone app's text is grey and the status bar icons are white on white**: a plain `TextView` in
+  `Theme.DeviceDefault.DayNight` gets the secondary text colour, and edge-to-edge (target 35+) draws
+  the bars over the app's light background. `Ui` sets `textColorPrimary`; the theme sets
+  `windowLightStatusBar`/`windowLightNavigationBar` from `values(-night)/bools.xml`.
+- **The emulator never shows "Restricted setting"**: `adb install` is a session install (package
+  source "other"), so Android doesn't block the accessibility switch, and the app (which goes by the
+  package source) doesn't show its restricted step. Install the APK the way a person does: push it to
+  `/sdcard/Download`, open it in the Files app (`am start -a android.intent.action.VIEW -d
+  content://com.android.externalstorage.documents/root/primary -t vnd.android.document/root`), allow
+  Files to install apps (`appops set com.android.documentsui REQUEST_INSTALL_PACKAGES allow`), Install.
+  `dumpsys package app.tether.screen | grep packageSource` then says 3 (local file).
+- **Reading the ACCESS_RESTRICTED_SETTINGS app op throws SecurityException**: an app may not read that
+  op about itself (needs GET_APP_OPS_STATS), so `Setup.restricted` goes by the package source instead.
+  `adb shell appops set app.tether.screen ACCESS_RESTRICTED_SETTINGS deny` still greys out the switch
+  in Settings (on Android 16 too), but the app can't see it.
+- **The emulator stops by itself after 30 minutes**: a background command in the agent's shell has a 30
+  minute limit unless started with a longer timeout, and `adb install`ed apps were gone after the
+  restart (cold boot without saving). Start it with the longest timeout and reinstall after a restart.
+- **`mdns_discovery_uses_tls_and_pairing` times out after Android work on the same machine**: the adb
+  server (started by any `adb` command, for example for an emulator) listens on UDP 5353 for its own
+  mDNS and takes the test's unicast queries. `adb kill-server`, then run the test again.

@@ -182,6 +182,18 @@ Use the stand-ins here rather than the real adb: its server listens on localhost
   folder and open the same link on the emulator: `adb shell am start -a android.intent.action.VIEW -d
   '"tetherscreen://pair?v=1&id=<device_id>&name=Test&fp=<sha256 of cert.der>&s=<secret>"'`, then tap Allow.
   "Start now" is at the lower right of the dialog. See gotchas.md before using `uiautomator`.
+- The whole flow on the emulator, with the real window: `testing/ui/test_screen_emulator.py` (its
+  docstring has the command). It resets the app, walks every setup screen on the phone and the
+  computer, opens Settings from the computer, answers "Start", clicks and types in the Phone screen
+  window, rotates, toggles airplane mode, kills the app's process, stops and refuses sharing, and
+  force-stops the app, with a screenshot of each step and the reconnect times. Use
+  `adb emu redir add tcp:PORT:1765` rather than `adb forward`: the forward goes through adbd and
+  survives airplane mode, so it can't test a network change. An Android 16 AVD:
+  `sdkmanager "system-images;android-36;default;x86_64"`, then `avdmanager create avd -n NAME -k
+  "system-images;android-36;default;x86_64" -d pixel_6`.
+- Release build of the app: `./gradlew assembleRelease` gives an unsigned APK without the CI secrets;
+  sign it with the debug key (`apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android`)
+  to install it on the emulator and check that R8 kept everything.
 
 ## Window pages: Files, Contacts, Keyboard, Devices
 `test_window.py` covers each, and writes light and dark screenshots of them plus 720 and 1000 px layouts to

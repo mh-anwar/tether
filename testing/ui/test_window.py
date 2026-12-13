@@ -266,6 +266,9 @@ try:
     def apps_page():
         click("Apps")
         text_shown("phone's apps")
+        # The Tether app on the phone comes first; wireless debugging is the advanced way.
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=screen-use-adb]"))).click()
+        wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "[data-key=screen-setup]")))
     check("Apps page opens", apps_page)
 
     def code_form():

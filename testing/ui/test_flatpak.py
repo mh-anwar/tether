@@ -61,7 +61,7 @@ try:
     def apps_page():
         d.execute_script("showView('apps')")
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=screen-setup]")))
-        text_shown("Install Tether Screen on your phone")
+        text_shown("Install Tether on your phone")
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=screen-no-adb]")))
         assert not present("screen-use-adb"), "wireless debugging is offered"
         assert not present("apps-download"), "the helper download is offered"
@@ -73,7 +73,7 @@ try:
     def no_download():
         err = d.execute_async_script(
             "const done = arguments[0]; api('apps_download').then(() => done(''), (e) => done(String(e)))")
-        assert "Tether Screen" in err, err
+        assert "Tether app on your phone" in err, err
     check("The helper download is refused", no_download)
 
     def settings():

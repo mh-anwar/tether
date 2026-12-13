@@ -64,6 +64,22 @@
     KDE Connect itself (its Android app has no screen sharing).
   - Cheap stopgap if the owner wants it first: after the first pairing, keep adb listening on a fixed port
     so Wireless debugging doesn't have to be switched on again until the phone reboots.
+- **The Tether app becomes the default way to phone apps (2026-12-12)**, adb + scrcpy the advanced one.
+  Evidence: the whole flow ran end to end on an Android 16 emulator against the real daemon and window
+  (`testing/ui/test_screen_emulator.py`: pairing by link, app list, launch, picture, taps, typing,
+  rotation, airplane mode on and off, the app's process killed, Stop sharing, a refused consent, a
+  force stop). The adb path needs Developer options, a pairing code and Wireless debugging switched on
+  again after every reboot; the Tether app needs four one-time screens and a "Start" per session. Not
+  yet seen: a real phone (Samsung's battery manager, One UI's own wording), so the phone app guides
+  through the Samsung settings and the switch stays one tap away. Rejected: keeping it experimental
+  until a real-phone check, because nothing on the emulator failed and the adb path stays one click away.
+  A phone already paired over wireless debugging keeps that until the Tether app is paired.
+- **The phone app is called "Tether"** (package `app.tether.screen` and `tetherscreen://` kept: a new
+  package id would make Android treat it as another app, and a new scheme breaks links sent by older
+  computers). Desktop copy says "the Tether app on your phone"; the protocol and code keep "Tether Screen".
+- **One version for the computer and the phone**, from the release tag (Cargo.toml in source builds);
+  versionCode = major*10000 + minor*100 + patch. Separate versions would need their own tags and
+  release notes for an app that only ever ships together with the desktop one.
 - One window per app, and Android 9 still works. A second click on an open app doesn't start another
   virtual display (each costs the phone memory and its own encoder); it says the app is open. Phones
   without virtual displays (before Android 10) get the apps on the phone's own screen in one shared

@@ -10,8 +10,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** A few plain views, built in code: the app has three short screens and no UI library. */
+/** A few plain views, built in code: the app has a few short screens and no UI library. */
 object Ui {
+    /** The theme's main text colour: a plain TextView gets the dimmer secondary one. */
+    private fun ink(ctx: Context): android.content.res.ColorStateList? {
+        val a = ctx.obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
+        return try { a.getColorStateList(0) } finally { a.recycle() }
+    }
+
     fun dp(ctx: Context, v: Int) =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 
@@ -28,6 +34,7 @@ object Ui {
 
     fun title(ctx: Context, text: String) = TextView(ctx).apply {
         this.text = text
+        ink(ctx)?.let { setTextColor(it) }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
         typeface = Typeface.DEFAULT_BOLD
         setPadding(0, 0, 0, dp(ctx, 8))
@@ -35,6 +42,7 @@ object Ui {
 
     fun heading(ctx: Context, text: String) = TextView(ctx).apply {
         this.text = text
+        ink(ctx)?.let { setTextColor(it) }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         typeface = Typeface.DEFAULT_BOLD
         setPadding(0, dp(ctx, 20), 0, dp(ctx, 4))
@@ -42,6 +50,7 @@ object Ui {
 
     fun text(ctx: Context, text: String) = TextView(ctx).apply {
         this.text = text
+        ink(ctx)?.let { setTextColor(it) }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setPadding(0, dp(ctx, 2), 0, dp(ctx, 6))
     }
@@ -50,6 +59,31 @@ object Ui {
         this.text = text
         isAllCaps = false
         setOnClickListener { onClick() }
+    }
+
+    /** The step's next action: filled in the theme's accent colour. */
+    fun primary(ctx: Context, text: String, onClick: () -> Unit) =
+        Button(ctx, null, 0, android.R.style.Widget_DeviceDefault_Button_Colored).apply {
+            this.text = text
+            isAllCaps = false
+            setOnClickListener { onClick() }
+        }
+
+    /** A way out of a step (Skip, Not now): text only. */
+    fun secondary(ctx: Context, text: String, onClick: () -> Unit) =
+        Button(ctx, null, 0, android.R.style.Widget_DeviceDefault_Button_Borderless_Colored).apply {
+            this.text = text
+            isAllCaps = false
+            setOnClickListener { onClick() }
+        }
+
+    /** "Step 2 of 4" above a step's title. */
+    fun label(ctx: Context, text: String) = TextView(ctx).apply {
+        this.text = text
+        ink(ctx)?.let { setTextColor(it) }
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        alpha = 0.7f
+        setPadding(0, 0, 0, dp(ctx, 4))
     }
 
     fun row(ctx: Context, vararg views: View) = LinearLayout(ctx).apply {

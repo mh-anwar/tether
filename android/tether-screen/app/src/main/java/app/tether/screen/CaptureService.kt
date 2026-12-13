@@ -40,27 +40,42 @@ class CaptureService : Service() {
     private var lastSent = 0L
     private var pending = false
     private var bitmap: Bitmap? = null
+    /** What the computer hears when this ends while sharing: "off" when nobody watched any more. */
+    @Volatile private var endState = "stopped"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            // "Stop sharing" in the notification: the computer then offers to share again.
+            endState = "stopped"
             stopSelf()
             return START_NOT_STICKY
         }
         val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
-        if (data == null || projection != null) return START_NOT_STICKY
-        // Android 14 wants the foreground service up before the projection is taken.
-        startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        // Started with startForegroundService, so this must go to the foreground even when there is
+        // nothing to do (a second "Start" while already sharing), or Android ends the app. Android 14
+        // also wants it up before the projection is taken.
+        try {
+            startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } catch (e: Exception) {
+            Log.w(TAG, "can't share in the foreground", e)
+            starting = false
+            Hub.setSharing("stopped")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (projection != null) return START_NOT_STICKY
         val mp = try {
-            getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+            data?.let { getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, it) }
         } catch (e: Exception) {
             Log.w(TAG, "no projection", e)
             null
         }
         if (mp == null) {
+            starting = false
             Hub.setSharing("denied")
             stopSelf()
             return START_NOT_STICKY
@@ -80,6 +95,7 @@ class CaptureService : Service() {
         }, handler)
         getSystemService(DisplayManager::class.java).registerDisplayListener(rotation, handler)
         handler.post {
+            starting = false
             if (setUp()) {
                 current = this
                 Hub.setSharing("on")
@@ -192,6 +208,7 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         if (current === this) current = null
+        starting = false
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(rotation)
         handler.post {
             release()
@@ -200,7 +217,7 @@ class CaptureService : Service() {
         }
         thread.quitSafely()
         last = null
-        if (Hub.sharing == "on" || Hub.sharing == "asking") Hub.setSharing("off")
+        if (Hub.sharing == "on" || Hub.sharing == "asking") Hub.setSharing(endState)
         Hub.changed()
         super.onDestroy()
     }
@@ -238,13 +255,29 @@ class CaptureService : Service() {
 
         val running: Boolean get() = current != null
 
+        /** "Start" was tapped and sharing is starting: don't ask again meanwhile. */
+        @Volatile var starting = false
+            private set
+
         fun start(ctx: Context, code: Int, data: Intent) {
             val i = Intent(ctx, CaptureService::class.java).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data)
-            ctx.startForegroundService(i)
+            starting = true
+            try {
+                ctx.startForegroundService(i)
+            } catch (e: Exception) {
+                Log.w(TAG, "can't start sharing", e)
+                starting = false
+                Hub.setSharing("stopped")
+            }
         }
 
-        fun stop() {
-            current?.stopSelf()
+        /** [byPerson]: "Stop sharing" on the phone, so the computer offers to share again; otherwise
+         *  the computer stopped watching and nothing needs saying. */
+        fun stop(byPerson: Boolean = false) {
+            current?.let {
+                it.endState = if (byPerson) "stopped" else "off"
+                it.stopSelf()
+            }
         }
 
         /** A computer that starts watching gets the current picture straight away. */

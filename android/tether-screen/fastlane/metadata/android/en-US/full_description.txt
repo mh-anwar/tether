@@ -1,0 +1,22 @@
+Tether for Android is the phone side of <a href="https://github.com/mh-anwar/tether">Tether</a>, a Linux desktop app that connects your computer and your Android phone over the KDE Connect protocol: messages, notifications, the clipboard, files, calls and photos.
+
+This app adds one thing KDE Connect can't do: your phone's apps on the computer. Open an app from Tether on the computer and it shows in a window there, and you click, scroll and type into it with your mouse and keyboard. No Developer options, no wireless debugging, no cable.
+
+<b>What you need</b>
+<ul>
+<li>Tether on a Linux computer, connected to this phone through the KDE Connect app.</li>
+<li>Both on the same Wi-Fi network.</li>
+</ul>
+
+<b>Setting it up</b>
+<ol>
+<li>On the computer, open Tether, go to Apps and send the pairing link. Tap the KDE Connect notification on the phone, then Allow.</li>
+<li>Turn Tether on in Accessibility. The app shows where. On Android 13 and later, if the switch is greyed out, allow restricted settings in App info first.</li>
+<li>When you open an app from the computer, the phone asks to share its screen. Allow it (Share screen, or Start on older Android).</li>
+</ol>
+
+<b>Why the accessibility service</b>
+Tether uses Android's accessibility service only to tap, swipe and type what the computer sends, and to keep itself ready after the phone restarts. The only screen content it reads is the text field you are typing into from the computer, to put the new text there; it keeps and sends none of it. The screen picture goes only to the computer you paired, over an encrypted connection, and only while you share it.
+
+<b>Privacy</b>
+No accounts, no ads, no tracking, no internet services. Everything stays on your own network between your phone and your computer.

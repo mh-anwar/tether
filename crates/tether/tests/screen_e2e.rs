@@ -121,10 +121,11 @@ async fn phone_apps_through_tether_screen() -> Result<()> {
     let sim = api.paired().await?;
     let device = json!({"device": sim.identity().device_id});
 
-    // Off by default: nothing about Tether Screen happens.
+    // On by default (the Apps page offers it first), and nothing happens until it is paired.
     let st = api.call("apps_status", json!({})).await?;
-    assert_eq!(screen_status(&st)["enabled"], false);
+    assert_eq!(screen_status(&st)["enabled"], true);
     assert_eq!(screen_status(&st)["paired"], false);
+    assert!(screen_status(&st)["error"].is_null(), "{st}");
 
     api.call("settings_set", json!({"screen_companion": true}))
         .await?;
