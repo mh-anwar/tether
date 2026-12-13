@@ -151,7 +151,7 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   buttons, and with calls on two phones "Use this computer" moves the sound of the first call listed.
   Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop.
   Done when: each is fixed or dropped with a reason.
-- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): scheduled texts to a phone without the SMS
+- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): Settings > Agents, Recent activity: an entry from an earlier day reads "Yesterday 6:56 PM" and wraps onto two lines in the narrow time column; scheduled texts to a phone without the SMS
   plugin retry every 5 s (needs a "blocked" state); scheduled texts to a new recipient can't be seen or
   cancelled in the window; clipboard sync doesn't reconnect after the display goes away; X11 remote input
   types nothing for newlines and is slow for non-Latin text; desktop players muted for a call stay muted
