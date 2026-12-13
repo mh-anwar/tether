@@ -192,10 +192,33 @@ async fn announcement_from_a_connected_phone_redials() -> Result<()> {
     let api = start_daemon().await?;
     let sim = api.paired().await?;
     greeted(&api, &sim).await?;
+    // Returns once the daemon's new dial was accepted: that is the redial.
     sim.announce_again(([127, 0, 0, 1], api.port).into())
         .await?;
     assert!(sim.connected());
-    ping_reaches(&api, &sim).await
+    // The daemon drops the old link before it takes the new one, so for a moment the phone isn't
+    // connected and a ping in that gap fails (Q57: one run in five under load). Ping until one lands.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let mark = sim.received().len();
+            if api.device_call(&sim, "ping", json!({})).await.is_ok()
+                && sim
+                    .wait_for(
+                        "kdeconnect.ping",
+                        serde_json::Value::Null,
+                        mark,
+                        Duration::from_secs(1),
+                    )
+                    .await
+                    .is_ok()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 /// Garbage on a paired link is skipped line by line; the link stays and later packets arrive.

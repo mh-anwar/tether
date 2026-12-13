@@ -502,9 +502,9 @@ mod tests {
             Some(Action::Ring("id-Pixel".into()))
         );
         let ids: Vec<i32> = entries(&s).iter().map(|e| e.id).collect();
-        let mut unique = ids.clone();
-        unique.dedup();
-        assert_eq!(ids, unique);
+        // Every row has its own id (dbusmenu events name rows by id).
+        let unique: std::collections::HashSet<i32> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "{ids:?}");
     }
 
     #[test]

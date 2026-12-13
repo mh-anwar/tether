@@ -101,9 +101,10 @@ failures = []
 
 
 def check(name, fn):
+    started = time.monotonic()
     try:
         fn()
-        print(f"ok    {name}")
+        print(f"ok    {name} ({time.monotonic() - started:.1f} s)")
     except Exception as e:
         import traceback
         traceback.print_exc(limit=3)
@@ -190,7 +191,8 @@ try:
             time.sleep(0.3)
             d.save_screenshot(str(SHOTS / f"messages-previews{'-dark' if theme == 'dark' else ''}.png"))
         d.execute_script("delete document.documentElement.dataset.theme")
-    check("screenshots of a conversation with previews", screenshots)
+    if os.environ.get("WD_SHOTS", "1") != "0":  # pictures only; CI keeps logs
+        check("screenshots of a conversation with previews", screenshots)
 
     def stranger_asks_first():
         open_thread(8)

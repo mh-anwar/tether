@@ -62,7 +62,10 @@ dbus-daemon --session --nofork --print-address=3 3>"$W/bus" 2>/dev/null & pids+=
 for _ in $(seq 50); do [ -s "$W/bus" ] && break; sleep 0.1; done
 export DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
 "$BIN/tether" daemon > "$W/daemon.log" 2>&1 & pids+=($!)
-sleep 2
+# Ready once its API socket is up (opened after every listener); a short margin for the tasks it
+# starts alongside, so the hermetic check below sees all their sockets.
+for _ in $(seq 100); do [ -S "$W/run/tether/tether.sock" ] && break; sleep 0.1; done
+sleep 0.5
 DAEMON_PORT=$(sed -n 's/.* on tcp \([0-9]*\).*/\1/p' "$W/daemon.log" | head -1)
 # Proof that nothing outside this machine can reach it (fails the run if it could).
 "$ROOT/testing/ui/assert_hermetic.sh" "${pids[1]}" "$DAEMON_PORT"
@@ -72,16 +75,18 @@ export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 export FAKE_PHONE_CONTROL=$W/phone-control
 rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
 Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
+for _ in $(seq 100); do [ -S "/tmp/.X11-unix/X${DISPLAY_NUM#:}" ] && break; sleep 0.1; done
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then
   "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-${SFTP_PORT:-2300}}" > "$W/sftp.out" & pids+=($!)
-  sleep 1; export FAKE_SFTP=$(head -1 "$W/sftp.out")
+  for _ in $(seq 50); do [ -s "$W/sftp.out" ] && break; sleep 0.1; done
+  export FAKE_SFTP=$(head -1 "$W/sftp.out")
 fi
 if [ "${TETHER_SKIP_PHONE:-0}" != 1 ]; then
   "$BIN/examples/fake_phone" "${TETHER_PHONE_ADDRESS:-127.0.0.1:$DAEMON_PORT}" "$W/phone" > "$W/phone.log" 2>&1 & pids+=($!)
 fi
 "${TAURI_DRIVER:-$HOME/.cargo/bin/tauri-driver}" --port "$PORT" --native-port $((PORT + 1)) > "$W/wd.log" 2>&1 & pids+=($!)
-sleep 2
+for _ in $(seq 100); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
 # RUST_LOG changes uv's own logging; keep it out.
 env -u RUST_LOG PYTHONUNBUFFERED=1 WD_URL="http://127.0.0.1:$PORT" TETHER_APP="$BIN/tether-app" \
   uv run -q --no-project --with selenium python "$TEST"

@@ -65,8 +65,18 @@ async fn discovery_and_pair_timeout() -> Result<()> {
     api.pair_state(&sim, "unpaired").await?;
     api.device_call(&sim, "pair", json!({})).await?;
     api.pair_state(&sim, "requested_by_us").await?;
-    tokio::time::sleep(std::time::Duration::from_secs(36)).await;
-    api.pair_state(&sim, "unpaired").await?;
+    // The real 30-second timeout (service.rs PAIR_TIMEOUT, as upstream): waited for rather than
+    // slept past, and it must not fire early.
+    let asked = std::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        while api.pair_state(&sim, "unpaired").await.is_err() {}
+    })
+    .await?;
+    assert!(
+        asked.elapsed() >= std::time::Duration::from_secs(29),
+        "pairing timed out after {:?}",
+        asked.elapsed()
+    );
     // connect asks the remote peer to dial us by sending our identity over UDP.
     let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
     api.call("connect", json!({"address":udp.local_addr()?.to_string()}))
@@ -469,12 +479,14 @@ async fn simulator_json_control() -> Result<()> {
 #[tokio::test]
 async fn mdns_discovery_uses_tls_and_pairing() -> Result<()> {
     let api = support::start_daemon_with_mdns(true).await?;
-    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
     let query = tether_core::dns::query(&[(tether_core::mdns::SERVICE, 12)], true);
     let mut buf = [0; 9000];
-    // Startup and the first membership refresh run independently of API startup.
-    let response = tokio::time::timeout(WAIT, async {
+    // Startup and the first membership refresh run independently of API startup. Other responders
+    // on 5353 (adb, another Tether) can get the query instead, and the kernel picks one by source
+    // port: ask from a fresh port each time, until this daemon's answer comes.
+    tokio::time::timeout(WAIT, async {
         loop {
+            let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
             udp.send_to(&query, "127.0.0.1:5353").await?;
             if let Ok(Ok((n, _))) = tokio::time::timeout(
                 std::time::Duration::from_millis(200),
@@ -482,19 +494,18 @@ async fn mdns_discovery_uses_tls_and_pairing() -> Result<()> {
             )
             .await
             {
-                if let Some(m) = tether_core::mdns::parse(&buf[..n]) {
-                    if m.response {
-                        return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(m);
-                    }
+                if tether_core::mdns::parse(&buf[..n]).is_some_and(|m| {
+                    m.response
+                        && m.records.iter().any(|r| {
+                            matches!(r.data, tether_core::mdns::Data::Srv(port, _) if port == api.port)
+                        })
+                }) {
+                    return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
                 }
             }
         }
     })
     .await??;
-    assert!(response
-        .records
-        .iter()
-        .any(|r| matches!(r.data,tether_core::mdns::Data::Srv(port,_) if port == api.port)));
     let sim = Simulator::new(api.dir.join("mdns-phone")).await?;
     sim.discover_mdns("127.0.0.1:5353".parse()?).await?;
     api.pair_state(&sim, "unpaired").await?;
