@@ -134,6 +134,14 @@ Traps that already cost time. Add new ones here with the symptom first.
   notification forwarder (ours, KDE Connect, GSConnect, Valent) must skip that hint.
 - **Pop-up buttons do nothing on KDE Plasma**: Plasma sends ActionInvoked/NotificationReplied only to the D-Bus
   connection that created the notification, so pop-ups with buttons go over one long-lived connection.
+- **After a service restart or update the phone reconnects at once but shows no battery or signal for
+  minutes**: the new connection reached the phone within the 300 ms it keeps a dead link waiting for a
+  replacement (or before it noticed the old one end), so it swapped the socket and kept its plugins running;
+  battery and signal are only sent when a plugin starts or the value changes, and there's no request
+  packet. Wait before the first announcement after start, and close the link once if no battery comes, so
+  the phone lets go and starts over (protocol.md 8, "A replaced link"). On the emulator the phone's TLS
+  handshake takes ~500 ms, longer than the window, so a plain restart there doesn't show it: freeze the old
+  daemon instead (testing.md, "Stock KDE Connect on the emulator").
 - **Phone reconnects only half a minute after its Wi-Fi came back**: we used to ignore UDP announcements from
   devices with a link, but that link is already dead on the phone's side. Upstream dials on every announcement.
 - **An empty file from a KDE desktop never arrives**: KDE's `hasPayload` is `payloadSize != 0`, so an empty

@@ -44,6 +44,18 @@ const TICK: Duration = Duration::from_secs(5);
 const RECONNECT_EVERY: Duration = Duration::from_secs(15);
 /// With no paired device connected, announce occasionally so phones find us.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(120);
+/// How long a phone may keep a connection we closed, waiting for a new one to replace it, before
+/// it lets the computer go. kdeconnect-android 1.37.6 `LanLink.kt` `startListening` waits 300 ms
+/// after a socket ends; a new connection within that time (or before the phone noticed the old one
+/// end at all) goes to `LanLinkProvider.kt` `addOrUpdateLink`, which only swaps the socket
+/// (`LanLink.reset`): `Device.addLink` doesn't run, plugins aren't created again, and the phone
+/// doesn't send its battery and signal, which it only sends when its plugins start or the values
+/// change (`BatteryPlugin.kt`, `ConnectivityReportPlugin.kt` `onCreate`). Kept well above 300 ms
+/// for phones in Wi-Fi power save, which hear the end of a connection late.
+const PHONE_LETS_GO: Duration = Duration::from_millis(1500);
+/// On a new connection, a phone that started over sends its battery straight away, before it
+/// even reads what we sent (`Device.kt` `addLink` creates the plugins before `LanLink.startListening`).
+const FRESH_LINK_WAIT: Duration = Duration::from_secs(3);
 
 /// How often to broadcast our announcement: never while a paired device is connected, often while
 /// paired devices are all away, now and then otherwise. A connected phone dials back on every
@@ -156,6 +168,11 @@ struct Dev {
     sftp_waiters: Vec<tokio::sync::oneshot::Sender<std::result::Result<sftp::Login, String>>>,
     /// Photos asked for and not answered yet; a `kdeconnect.photo` is only accepted against one.
     photos_wanted: u32,
+    /// We already closed a connection once so the phone would start over (`start_over_if_silent`);
+    /// never more than once a run, in case the phone's battery plugin is simply off.
+    asked_to_start_over: bool,
+    /// No announcements before this: the phone is letting go of a link we closed on purpose.
+    letting_go_until: Option<Instant>,
 }
 
 impl Dev {
@@ -172,6 +189,8 @@ impl Dev {
             cache_dirty: false,
             sftp_waiters: Vec::new(),
             photos_wanted: 0,
+            asked_to_start_over: false,
+            letting_go_until: None,
         }
     }
 
@@ -975,10 +994,71 @@ impl Inner {
         if paired {
             self.persist(d);
         }
+        let check_fresh = paired && self.expects_battery(d);
         info!("connected to {}", d.identity.device_name);
         let s = self.summary(d);
         drop(devs);
         self.emit(Event::Device(s));
+        if check_fresh {
+            let inner = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(FRESH_LINK_WAIT).await;
+                inner.start_over_if_silent(&id, gen);
+            });
+        }
+    }
+
+    /// We have no battery for a phone that sends one, and haven't asked it to start over yet.
+    /// Desktops are left out: one without a battery never sends it.
+    fn expects_battery(&self, d: &Dev) -> bool {
+        let sends = &d.identity.outgoing_capabilities;
+        !d.asked_to_start_over
+            && d.data.battery.is_none()
+            && matches!(d.identity.device_type.as_str(), "phone" | "tablet")
+            && (sends.is_empty() || sends.iter().any(|c| c == plugins::BATTERY))
+    }
+
+    /// A phone that took a new connection as a replacement for one it still had (after this
+    /// service restarted, or the computer rebooted or crashed) keeps its plugins running and never
+    /// sends the battery and signal we lost (see `PHONE_LETS_GO`). There is no packet that asks for
+    /// them, so close the connection, give the phone time to let the computer go, and connect
+    /// again: then it starts its plugins and sends everything, notifications included.
+    fn start_over_if_silent(self: &Arc<Self>, id: &str, gen: u64) {
+        let mut devs = self.lock();
+        let Some(d) = devs.get_mut(id) else { return };
+        if d.link.as_ref().map(|l| l.gen) != Some(gen) || !self.expects_battery(d) {
+            return;
+        }
+        info!(
+            "{} sent nothing on its own; reconnecting so it sends its battery and signal",
+            d.identity.device_name
+        );
+        d.asked_to_start_over = true;
+        // Dropping the link closes it. Its tasks are aborted, so `link_lost` (which would
+        // announce at once, inside the phone's grace period) doesn't run.
+        d.link = None;
+        // Neither `tick` nor a timed announcement may reach the phone before it has let go; the
+        // redial below does it after the wait.
+        d.last_dial = Some(Instant::now());
+        d.letting_go_until = Some(Instant::now() + PHONE_LETS_GO);
+        let addr = d.last_address;
+        let s = self.summary(d);
+        let media = clear_live_state(d);
+        drop(devs);
+        self.emit(Event::Device(s));
+        self.emit(Event::Update {
+            device_id: id.to_string(),
+            update: media,
+        });
+        let inner = self.clone();
+        let target = id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(PHONE_LETS_GO).await;
+            inner.announce_now.notify_one();
+            if let Some(addr) = addr {
+                inner.redial(addr, target).await;
+            }
+        });
     }
 
     fn link_lost(&self, id: &str, gen: u64) {
@@ -1650,6 +1730,14 @@ impl Inner {
     }
 
     /// Expires pairing requests and redials paired devices that went away.
+    /// A phone is letting go of a link we closed so it would start over (`start_over_if_silent`).
+    fn letting_go(&self) -> bool {
+        let now = Instant::now();
+        self.lock()
+            .values()
+            .any(|d| d.letting_go_until.is_some_and(|t| t > now))
+    }
+
     fn paired_connected(&self) -> bool {
         self.lock()
             .values()
@@ -1705,30 +1793,32 @@ impl Inner {
             self.emit(Event::Device(s));
         }
         for (addr, target) in dial {
-            let inner = self.clone();
-            tokio::spawn(async move {
-                // Unicast our announcement too: the phone may be reachable but not listening on TCP
-                // (Android stops its listener in some power states but still hears UDP).
-                let _ = inner
-                    .udp
-                    .send_to(
-                        &inner.identity.to_packet().to_line(),
-                        SocketAddr::new(addr.ip(), UDP_PORT),
-                    )
-                    .await;
-                // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
-                // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                if inner.lock().get(&target).is_some_and(Dev::connected) {
-                    return;
-                }
-                match link::connect_to(addr, &inner.identity, &inner.tls, Some(&target)).await {
-                    Ok(l) => inner.on_link_at(l, Some(addr)),
-                    Err(e) => debug!("redial {addr} failed: {e}"),
-                }
-            });
+            tokio::spawn(self.clone().redial(addr, target));
         }
         any_missing
+    }
+
+    /// Reach a paired device that is away at the address it last used.
+    async fn redial(self: Arc<Self>, addr: SocketAddr, target: String) {
+        // Unicast our announcement too: the phone may be reachable but not listening on TCP
+        // (Android stops its listener in some power states but still hears UDP).
+        let _ = self
+            .udp
+            .send_to(
+                &self.identity.to_packet().to_line(),
+                SocketAddr::new(addr.ip(), UDP_PORT),
+            )
+            .await;
+        // The phone drops a second UDP or TCP contact from one IP within 1 s (protocol.md,
+        // pitfall 3). Give it time to dial us back, and only dial ourselves if it didn't.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        if self.lock().get(&target).is_some_and(Dev::connected) {
+            return;
+        }
+        match link::connect_to(addr, &self.identity, &self.tls, Some(&target)).await {
+            Ok(l) => self.on_link_at(l, Some(addr)),
+            Err(e) => debug!("redial {addr} failed: {e}"),
+        }
     }
 
     /// After sleep or a network change: dial paired phones now. After a long sleep, drop links
@@ -1948,6 +2038,8 @@ fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr, source: Sour
     });
 }
 async fn mdns_loop(inner: Arc<Inner>) {
+    // mDNS answers make us dial too; same wait as `maintenance_loop` after a restart.
+    tokio::time::sleep(PHONE_LETS_GO).await;
     loop {
         let (tx, mut rx) = mpsc::channel(32);
         let discovery = crate::mdns::run(inner.identity.clone(), tx);
@@ -1963,6 +2055,11 @@ async fn mdns_loop(inner: Arc<Inner>) {
 
 async fn maintenance_loop(inner: Arc<Inner>) {
     let mut watch = crate::netwatch::NetWatch::new();
+    // After a restart the phone still holds our previous run's connection for a moment. Reaching
+    // it within that time makes it reuse that connection and keep its battery and signal to itself
+    // (see `PHONE_LETS_GO`), so wait before announcing or dialing. Phones that dial us are still
+    // accepted meanwhile.
+    tokio::time::sleep(PHONE_LETS_GO).await;
     inner.announce().await;
     let mut last_announce = Instant::now();
     let mut interval = tokio::time::interval(TICK);
@@ -1997,7 +2094,7 @@ async fn maintenance_loop(inner: Arc<Inner>) {
         }
         let missing = inner.tick();
         let every = announce_interval(missing, inner.paired_connected());
-        if every.is_some_and(|e| last_announce.elapsed() >= e) {
+        if every.is_some_and(|e| last_announce.elapsed() >= e) && !inner.letting_go() {
             inner.announce().await;
             last_announce = Instant::now();
         }

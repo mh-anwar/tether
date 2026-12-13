@@ -16,7 +16,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -34,14 +34,40 @@ pub struct Received {
     pub payload_error: Option<String>,
 }
 
+/// How long kdeconnect-android waits after a link's socket ended for a new socket to replace it
+/// (`LanLink.kt` `startListening`, 1.37.6) before it lets the computer go.
+const REPLACE_WINDOW: Duration = Duration::from_millis(300);
+
+/// The phone's own view of its link to the computer (kdeconnect-android `LanLinkProvider.kt`
+/// `visibleDevices`). A new connection while a link is held replaces its socket
+/// (`addOrUpdateLink` -> `LanLink.reset`) and the plugins keep running, so nothing is sent on
+/// their start; only a connection after the phone let go starts them, which sends the battery and
+/// signal (`greet`).
+#[derive(Clone, Copy)]
+enum PhoneLink {
+    /// No link: the next connection starts the plugins.
+    Gone,
+    /// A link the phone believes is open, even if the computer's end is gone.
+    Held,
+    /// The socket ended at this moment; the phone still waits `REPLACE_WINDOW` for a new one.
+    Ending(Instant),
+}
+
 struct State {
     tx: Option<mpsc::Sender<Packet>>,
     /// Bytes written to the link as they are, for malformed and split packets.
     raw: Option<mpsc::Sender<Vec<u8>>>,
     task: Option<JoinHandle<()>>,
+    /// Answers the daemon's UDP announcements (`answer_announcements`).
+    announcements: Option<JoinHandle<()>>,
     received: Vec<Received>,
     address: Option<SocketAddr>,
     peer_cert: Vec<u8>,
+    phone_link: PhoneLink,
+    /// Counts connections, so a replaced one ending doesn't touch `phone_link`.
+    link_gen: u64,
+    /// Don't notice the next end of the connection (`miss_next_close`).
+    miss_close: bool,
 }
 struct Inner {
     identity: Identity,
@@ -53,12 +79,10 @@ struct Inner {
 }
 impl Drop for Inner {
     fn drop(&mut self) {
-        if let Some(task) = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .task
-            .take()
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for task in [state.task.take(), state.announcements.take()]
+            .into_iter()
+            .flatten()
         {
             task.abort();
         }
@@ -110,9 +134,13 @@ impl Simulator {
                 tx: None,
                 raw: None,
                 task: None,
+                announcements: None,
                 received: vec![],
                 address: None,
                 peer_cert: vec![],
+                phone_link: PhoneLink::Gone,
+                link_gen: 0,
+                miss_close: false,
             }),
             changed: Notify::new(),
         })))
@@ -201,8 +229,15 @@ impl Simulator {
         Ok(())
     }
     async fn attach(&self, l: link::Link) {
-        {
+        let (reused, gen) = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+            let reused = match state.phone_link {
+                PhoneLink::Gone => false,
+                PhoneLink::Held => true,
+                PhoneLink::Ending(at) => at.elapsed() < REPLACE_WINDOW,
+            };
+            state.phone_link = PhoneLink::Held;
+            state.link_gen += 1;
             state.peer_cert = l.peer_cert.clone();
             if let Some(port) = l.peer.tcp_port {
                 state.address = Some(SocketAddr::new(l.addr.ip(), port));
@@ -212,7 +247,8 @@ impl Simulator {
                 payload: vec![],
                 payload_error: None,
             });
-        }
+            (reused, state.link_gen)
+        };
         self.0.changed.notify_waiters();
         let (rd, mut wr) = tokio::io::split(l.stream);
         let mut lines = BufReader::new(rd).lines();
@@ -225,7 +261,7 @@ impl Simulator {
             let mut paired = inner.dir.join("paired").exists();
             let mut requested = false;
             let mut incoming = false;
-            if paired {
+            if paired && !reused {
                 scenario::greet(&task_tx).await;
             }
             drop(inner);
@@ -287,12 +323,24 @@ impl Simulator {
                     }
                 }
             }
+            // The computer ended the connection (our own `disconnect` aborts this task instead).
+            if let Some(inner) = weak.upgrade() {
+                let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.link_gen == gen {
+                    if state.miss_close {
+                        state.miss_close = false;
+                    } else {
+                        state.phone_link = PhoneLink::Ending(Instant::now());
+                    }
+                }
+            }
         });
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         state.tx = Some(tx);
         state.raw = Some(raw_tx);
         state.task = Some(task);
     }
+    /// The phone drops the link itself (Wi-Fi off, app closed) and lets the computer go.
     pub fn disconnect(&self) {
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(task) = state.task.take() {
@@ -300,6 +348,45 @@ impl Simulator {
         }
         state.tx = None;
         state.raw = None;
+        state.phone_link = PhoneLink::Gone;
+    }
+    /// Don't notice the next time the computer ends the connection, like a phone whose computer
+    /// lost power, or one in Wi-Fi power save that hears the end late: it holds on to the dead
+    /// link and takes the next connection as its replacement, without sending its battery again.
+    pub fn miss_next_close(&self) {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .miss_close = true;
+    }
+    /// Dial the daemon whenever it announces itself to `udp`, as the phone does
+    /// (kdeconnect-android `LanLinkProvider.kt` `udpPacketReceived`), keeping the current link
+    /// until the new one replaces it. Announcements already waiting in `udp` are skipped.
+    pub fn answer_announcements(&self, udp: UdpSocket) {
+        let mut buf = vec![0u8; 64 * 1024];
+        while udp.try_recv_from(&mut buf).is_ok() {}
+        let weak = Arc::downgrade(&self.0);
+        let task = tokio::spawn(async move {
+            while let Ok((n, from)) = udp.recv_from(&mut buf).await {
+                let Some(inner) = weak.upgrade() else { break };
+                let sim = Simulator(inner);
+                let Ok(p) = Packet::from_line(&buf[..n]) else {
+                    continue;
+                };
+                let Some(port) = Identity::from_packet(&p).ok().and_then(|i| i.tcp_port) else {
+                    continue;
+                };
+                let addr = SocketAddr::new(from.ip(), port);
+                if let Ok(l) = link::connect(addr, &sim.0.identity, &sim.0.tls).await {
+                    sim.attach(l).await;
+                }
+            }
+        });
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = state.announcements.replace(task) {
+            old.abort();
+        }
     }
     pub async fn reconnect(&self) -> Result<()> {
         let addr = self
