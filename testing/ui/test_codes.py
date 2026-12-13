@@ -1,4 +1,4 @@
-"""Two-factor codes, against the stand-in Tether Screen app in the fake phone.
+"""Two-factor codes, against the stand-in Tether phone app in the fake phone.
 
 Run: testing/ui/wd.sh testing/ui/test_codes.py
 Covers: the setup steps, pairing by link, the empty state, adding accounts by pasting links (preview,
@@ -114,7 +114,7 @@ try:
     def setup():
         d.execute_script("showView('codes')")
         shown("codes-setup")
-        text_shown("Install Tether Screen on your phone")
+        text_shown("Install the Tether app on your phone")
         shots("codes-setup")
     check("Codes page explains the setup", setup)
 
