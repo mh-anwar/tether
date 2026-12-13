@@ -40,6 +40,10 @@ testing/ui/wd.sh                       # or: testing/ui/wd.sh path/to/other_test
 Setup on a new machine: `cargo install tauri-driver --locked`; WebKitWebDriver is the package
 `webkitgtk-webdriver` on Debian/Ubuntu (`webkit2gtk4.1-devel` ships it on Fedora). Add a check to
 `test_window.py` for every new screen or flow. Screenshots (below) are still how to judge looks.
+Each step prints how long it took (`ok    name (3.2 s)`), so a slow step shows in the CI log. `WD_SHOTS=0`
+skips the steps that only take pictures (the light and dark gallery, the dark call banner, the
+conversation with previews); pictures taken inside other checks are still saved. CI sets it, since it
+keeps only logs. Leave it unset when you want to look at the window.
 
 Hermetic runs: every test daemon is started with `TETHER_BIND=127.0.0.1` (`wd.sh`, `run.sh`, the tray, media,
 computer and calls scripts, and `tests/support` for the Rust e2e suites). That binds its TCP, UDP and payload
@@ -215,7 +219,8 @@ for checking them by eye. `uiautomator` restarts the accessibility service, whic
 connection; don't run it while a request waits.
 
 ## Window pages: Files, Contacts, Keyboard, Devices
-`test_window.py` covers each, and writes light and dark screenshots of them plus 720 and 1000 px layouts to
+`test_window.py` covers each and checks that 720 and 1000 px wide windows don't scroll sideways. Unless
+`WD_SHOTS=0`, it writes light and dark screenshots of each page and the narrow layouts to
 `$TETHER_SHOTS` (default: `shots/` next to the test's config folder); the README's pictures in
 `docs/screenshots/` come from there. `wd.sh` starts its own daemon and points the fake phone at the port it
 got (so other daemons on 1716-1718 don't matter), and sets
@@ -257,14 +262,8 @@ switches. Mock loginctl/pactl/sound helpers are prepended to PATH. `FAKE_COMPUTE
 opts into append-only send.jsonl / received.jsonl packet control, isolated from normal demo behaviour.
 The real-window `test_window.py` also checks adding, editing and removing a command.
 
-For the focused editor check after that protocol test has seeded a paired device:
-
-```sh
-TETHER_UI_DIR=/tmp/tw-computer/protocol TETHER_SKIP_PHONE=1 WD_DISPLAY=:71 WD_PORT=14571 testing/ui/wd.sh testing/ui/test_commands.py
-```
-
-`TETHER_SKIP_PHONE=1` avoids connecting the UI stand-in to another daemon on shared port 1716;
-`TETHER_PHONE_ADDRESS` can select an isolated daemon for broader window tests.
+`wd.sh` takes `TETHER_SKIP_PHONE=1` to start no stand-in phone, and `TETHER_PHONE_ADDRESS` to point it at
+another daemon.
 
 Looks: with the window running under Xvfb and the stand-in phone paired to that daemon, append
 `{"id":1,"type":"kdeconnect.findmyphone.request","body":{}}` to `$FAKE_COMPUTER_DIR/send.jsonl` to show the
@@ -278,7 +277,7 @@ independent `/tmp/ts-*` XDG directories, random `TETHER_PORT` TCP/UDP ports, rea
 sockets. No physical phone, display, D-Bus session, or Docker is required. Each daemon is killed and
 reaped even when a test fails. Clipboard sync and desktop notification popups are disabled; incoming
 clipboard content is asserted through API events. The suite includes the real 30-second pairing timeout
-and normally takes around 40 seconds after compilation. Run just it with:
+and normally takes around 31 seconds after compilation (the timeout is waited for, not slept past). Run just it with:
 
 ```sh
 box heavy -- cargo test -p tether --test protocol_e2e -- --nocapture
@@ -348,14 +347,14 @@ Prefer `until`/`wait_for` with an observable assertion over fixed sleeps. Snapsh
 before a command so old packets cannot satisfy a new assertion. Every API call has a deadline.
 
 CI (`.github/workflows/ci.yml`) checks formatting, all-target clippy, and all workspace tests on Ubuntu
-22.04. A separate non-blocking WebDriver job installs tauri-driver/WebKitWebDriver, seeds pairing and
+22.04. The `window` job (required) installs tauri-driver/WebKitWebDriver, seeds pairing and
 runs `testing/ui/wd.sh` under Xvfb and a private D-Bus session; its logs are uploaded on failure. Before the
 window tests that job runs the daemon-level stand-in scripts (media `e2e.py`, `test_computer.py`, the two call
 scripts and `tray_e2e.sh`): about 25 s together, they reuse its builds, and 15 runs in a row passed here.
 The X tray scripts, `media/window.sh` and the Docker interop run stay manual (a bar or window each, Docker).
 
 Readiness: `Simulator::with_capabilities(dir, incoming, outgoing)` supplies phone-perspective capability lists. `FAKE_PHONE_OMIT_CAPABILITIES=kdeconnect.sms.messages` removes comma-separated types in the demo peer. The protocol integration suite checks missing SMS through both APIs. `test_window.py` checks the checklist and shared missing-capability hints and saves `readiness.png` / `readiness-dark.png` with `d.save_screenshot`. Use `WD_DISPLAY`, `WD_PORT`, `TETHER_UI_DIR`, and `TETHER_SHOTS` for isolation. Android plugin switches and permissions still need a real phone check.
-mDNS codec/malformed-packet and two-socket loopback coverage lives in `tether_core::mdns`.
+mDNS codec and malformed-packet coverage lives in `tether_core::mdns`.
 `protocol_e2e` additionally queries the real daemon's DNS-SD responder, advertises a simulator over
 mDNS alone, and pairs it over TLS. Other daemon fixtures disable mDNS to keep discovery isolated.
 The suite also holds eight silent TCP clients through their ten-second expiry, verifies the ninth is

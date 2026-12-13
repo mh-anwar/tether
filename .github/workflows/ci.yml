@@ -33,6 +33,8 @@ jobs:
     env:
       TETHER_UI_DIR: /tmp/tether-wd
       WD_DISPLAY: ':74'
+      # Only logs are kept here, so the window tests skip the steps that only take pictures.
+      WD_SHOTS: '0'
     steps:
       - uses: actions/checkout@v4
       - name: Install window test dependencies

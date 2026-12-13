@@ -26,10 +26,15 @@ wait = WebDriverWait(d, 20, ignored_exceptions=(StaleElementReferenceException, 
 failures = []
 
 
+# WD_SHOTS=0 (CI, which keeps only logs) skips the steps that only take pictures for a person to look at.
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+
+
 def check(name, fn):
+    started = time.monotonic()
     try:
         fn()
-        print(f"ok    {name}")
+        print(f"ok    {name} ({time.monotonic() - started:.1f} s)")
     except Exception as e:  # report every step, not just the first failure
         import traceback
         traceback.print_exc(limit=3)
@@ -253,15 +258,25 @@ try:
                 if view == "devices":
                     d.save_screenshot(str(output / ("readiness-dark.png" if theme == "dark" else "readiness.png")))
         d.execute_script("delete document.documentElement.dataset.theme")
-        for width in [720, 1000]:
-            d.set_window_size(width, 780)
-            for view, name in [("messages", "narrow"), ("files", "narrow-files"), ("devices", "narrow-devices")]:
-                d.execute_script("showView(arguments[0])", view)
-                wait.until(lambda _: d.execute_script("return state.view !== 'files' || !files.loading"))
-                assert d.execute_script("return document.documentElement.scrollWidth <= innerWidth"), (view, width)
-                d.save_screenshot(str(output / f"{name}-{width}.png"))
         d.set_window_size(1200, 780)
-    check("new pages and narrow layouts screenshots", screenshots)
+    if SHOTS_WANTED:
+        check("light and dark screenshots of each page", screenshots)
+
+    def narrow_layouts():
+        output = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
+        output.mkdir(parents=True, exist_ok=True)
+        try:
+            for width in [720, 1000]:
+                d.set_window_size(width, 780)
+                for view, name in [("messages", "narrow"), ("files", "narrow-files"), ("devices", "narrow-devices")]:
+                    d.execute_script("showView(arguments[0])", view)
+                    wait.until(lambda _: d.execute_script("return state.view !== 'files' || !files.loading"))
+                    assert d.execute_script("return document.documentElement.scrollWidth <= innerWidth"), (view, width)
+                    if SHOTS_WANTED:
+                        d.save_screenshot(str(output / f"{name}-{width}.png"))
+        finally:
+            d.set_window_size(1200, 780)
+    check("narrow windows don't scroll sideways", narrow_layouts)
 
     def apps_page():
         click("Apps")

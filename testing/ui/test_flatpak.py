@@ -8,6 +8,7 @@ Screen as the way phone apps work instead of a switch.
 
 import os
 import sys
+import time
 from pathlib import Path
 
 from selenium import webdriver
@@ -29,9 +30,10 @@ failures = []
 
 
 def check(name, fn):
+    started = time.monotonic()
     try:
         fn()
-        print(f"ok    {name}")
+        print(f"ok    {name} ({time.monotonic() - started:.1f} s)")
     except Exception as e:
         import traceback
         traceback.print_exc(limit=3)

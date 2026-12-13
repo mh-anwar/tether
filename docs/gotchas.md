@@ -80,9 +80,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   schedule dialog added its own copy of a text the service had already sent (it asks for the list now).
   Rule: when the UI applies a reply and events about the same thing, the service's current state wins.
 - **`mdns_discovery_uses_tls_and_pairing` times out on this box**: another process holds UDP 5353 (an `adb`
-  server started with mDNS, avahi) and answers or swallows the query. `ss -ulpn | grep 5353` shows who; it
-  passes on CI. Don't stop someone's adb server for it; to run it here anyway, give it its own network:
-  `sudo unshare -n sh -c 'ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups <test binary> mdns'`.
+  server started with mDNS, avahi, a second Tether) and answers or swallows the query. Every socket on 5353
+  uses SO_REUSEPORT, so the kernel hands a unicast datagram to one of them by its source port: the same port
+  always misses. The test and `Simulator::discover_mdns` now send each try from a fresh port and wait for
+  this daemon's own answer; if it still fails here, `ss -ulpn | grep 5353` shows who holds the port.
 - **`phone_cancels_mid_request_then_pairs` (and any test that re-pairs right after `paired()`) failed one run
   in eight**: the simulator's greeting (battery, player list, the track, the cover) was still arriving after
   the test asked to pair again, and a packet from a device that isn't paired cancels its pairing request
