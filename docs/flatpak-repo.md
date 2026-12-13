@@ -26,9 +26,12 @@ Discover installs Tether from it, adds a remote named `tether`, and updates it l
 ## The signing key
 
 - RSA 4096, no expiry, user id "Tether Flatpak repository", fingerprint
-  `C150DF0D4C7F16AA7A8273FB8D0D5C7938656701`. Generated 2026-12-12.
-- The private key exists only as the GitHub Actions secret `FLATPAK_REPO_GPG_PRIVATE_KEY` (ASCII-armored,
-  no passphrase). It isn't in the repository or on any machine.
+  `5C3A3E8D0FB3A5AC084FF4E67BA89CFBD916A4A7`. Generated 2026-12-12, replacing the first key
+  (`C150DF0D...38656701`, same day) so that an offline backup exists; nothing had been installed from the
+  first key's repository beyond tests.
+- The private key is the GitHub Actions secret `FLATPAK_REPO_GPG_PRIVATE_KEY` (ASCII-armored, no
+  passphrase), plus one offline backup the maintainer keeps outside the repository. Never in the
+  repository.
 - The public key is `packaging/flatpak/tether-repo.asc`; `tether.flatpakref` and `tether.flatpakrepo`
   carry the same key base64-encoded in `GPGKey=`. `flatpak-repo.sh` refuses to build if the secret key or
   either file doesn't match `tether-repo.asc`.
