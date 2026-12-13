@@ -10,7 +10,7 @@ and pair it with my phone. Tell me what I need to do on the phone.
 
 Agents: [INSTALL.md](https://github.com/mh-anwar/tether/blob/main/INSTALL.md) has the steps, with a check
 after each. Already installed? `tether update`, or `flatpak update --user -y io.github.mh_anwar.Tether`
-for the Flatpak. Every file here is listed with its SHA-256 in `SHA256SUMS`.
+for the Flatpak. The desktop files here are listed with their SHA-256 in `SHA256SUMS`.
 
 | File | For |
 | --- | --- |
