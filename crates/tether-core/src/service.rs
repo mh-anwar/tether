@@ -981,11 +981,21 @@ impl Inner {
         let d = devs
             .entry(id.clone())
             .or_insert_with(|| Dev::new(peer.clone()));
+        // A phone that dialed us sends no `tcpPort` (kdeconnect-android puts it only in the UDP
+        // broadcast, `LanLinkProvider.kt` `broadcastUdpIdentityPacket`), so `tcp_addr` was empty
+        // and no address was ever saved: after a restart the only way back was one broadcast,
+        // and a lost one cost 15 s or more. Keep its address with the port we last knew, or the
+        // port the phone listens on first.
+        let tcp_addr = tcp_addr.unwrap_or_else(|| {
+            let port = d
+                .last_address
+                .filter(|a| a.ip() == addr.ip())
+                .map_or(MIN_TCP_PORT, |a| a.port());
+            SocketAddr::new(addr.ip(), port)
+        });
         d.identity = peer;
         d.last_seen = Some(crate::packet::now_millis());
-        if tcp_addr.is_some() {
-            d.last_address = tcp_addr;
-        }
+        d.last_address = Some(tcp_addr);
         let paired = matches!(d.pair, Pair::Paired);
         if paired {
             for p in plugins::on_connected() {
@@ -2052,7 +2062,7 @@ fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr, source: Sour
     tokio::spawn(async move {
         let target = Some(peer.device_id.as_str());
         match link::connect_to(addr, &inner.identity, &inner.tls, target).await {
-            Ok(l) => inner.on_link(l),
+            Ok(l) => inner.on_link_at(l, Some(addr)),
             Err(e) => debug!("connect to {addr} failed: {e}"),
         }
     });

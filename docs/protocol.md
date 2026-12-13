@@ -355,6 +355,9 @@ Direction: P->D = phone sends, D->P = desktop (us) sends. Android files under `A
 12. Payload sockets use the trusted TLS config: before pairing, payloads (icons, files) cannot be fetched.
 13. `telephony` `isCancel` is the string `"true"`; notification `isCancel` is a boolean.
 14. Phone only accepts LAN peers from private / CGNAT / ULA addresses; a public IPv6 source is dropped.
+15. A phone that dials us sends no `tcpPort` in its TCP identity (`A:backends/lan/LanLinkProvider.kt` adds it
+    only to the UDP broadcast). Save its address anyway (its IP, port 1716 unless known), or after a restart the
+    computer can only find it by broadcast, and a lost broadcast costs 15 s or more.
 
 ## 8. Links and pairing edge cases
 
