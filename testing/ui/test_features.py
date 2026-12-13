@@ -44,6 +44,8 @@ def set_feature(key, on):
 
 def features_tab():
     w.until(EC.element_to_be_clickable((By.XPATH, "//button[.//span[text()='Settings']]"))).click()
+    # Right after a feature change the service restarts and Settings reloads its data.
+    w.until(lambda _: d.execute_script("return !!settings.data && !settings.saving"))
     w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[role=tab][data-tab=features]"))).click()
 
 
@@ -101,3 +103,9 @@ try:
     print("PASSED: Features tab, Messages and Phone apps off and on (pages, Ctrl+K, settings), keep running switch")
 finally:
     d.quit()
+    # Leave the shared test folder as found, even after a failure: the other window tests expect
+    # every feature on.
+    saved = json.loads(cfg.read_text())
+    saved.pop("features", None)
+    saved["keep_running"] = True
+    cfg.write_text(json.dumps(saved))

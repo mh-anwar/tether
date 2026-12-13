@@ -130,6 +130,8 @@ async fn features_turned_off_are_neither_advertised_sent_nor_kept() -> Result<()
         ),
         ("call_dial", json!({"number": "123"})),
         ("photos_list", json!({})),
+        // A link preview fetches the page: nothing goes out for a turned-off Messages.
+        ("link_preview", json!({"url": "https://example.org/"})),
         // Clipboard sync is off in the test config.
         ("clipboard", json!({"content": "copied"})),
     ] {
