@@ -412,7 +412,8 @@ try:
         box.send_keys("Scheduled from the window test")
         d.find_element(By.CSS_SELECTOR, "button[aria-label='Send later']").click()
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".schedule-dialog .later-choice")))
-        d.save_screenshot(str(shots_dir() / "schedule-dialog.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "schedule-dialog.png"))
         # Two hours ahead by the custom field, set the way the page reads it.
         d.execute_script(
             "const f = document.getElementById('later-at');"
@@ -425,7 +426,8 @@ try:
         saved = Path(os.environ["XDG_DATA_HOME"], "tether/scheduled.json")
         items = json.loads(saved.read_text())
         assert [i["body"] for i in items] == ["Scheduled from the window test"], items
-        d.save_screenshot(str(shots_dir() / "schedule-thread.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "schedule-thread.png"))
         # A text due while the phone can't take it shows it is waiting, then Cancel removes it.
         row.find_element(By.XPATH, ".//button[text()='Cancel']").click()
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".bubble-row.scheduled"))
@@ -435,7 +437,8 @@ try:
             "scheduled.items = [{ id: 'look', device: state.deviceId, thread_id: state.selected, addresses: [],"
             " body: 'Waiting look', at: Date.now() - 60e3, state: 'scheduled', waiting: true }]; invalidate('thread')")
         text_shown("Waiting for your phone")
-        d.save_screenshot(str(shots_dir() / "schedule-waiting.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "schedule-waiting.png"))
         # Changing a text whose time has passed offers "Now", and the time field doesn't start
         # before its own minimum (Save could never succeed then).
         d.find_element(By.XPATH, "//div[contains(@class,'scheduled')]//button[text()='Edit']").click()
@@ -470,7 +473,8 @@ try:
         d.execute_script("attachFiles(arguments[0])", [str(photo)])
         chip = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".file-chip[data-state=ready]")))
         assert chip.find_elements(By.CSS_SELECTOR, "img"), "no preview on the attached picture"
-        d.save_screenshot(str(shots_dir() / "mms-attached.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "mms-attached.png"))
         # Removing it by keyboard leaves nothing attached.
         chip.find_element(By.CSS_SELECTOR, "button[aria-label^='Remove']").send_keys(Keys.ENTER)
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".file-chip"))
@@ -491,7 +495,8 @@ try:
             (By.XPATH, "//div[contains(@class,'bubble-row') and contains(@class,'out')]"
                        "[.//div[text()='Picture from the window test']]")))
         wait.until(lambda _: row.find_elements(By.CSS_SELECTOR, ".attachments .attach img"))
-        d.save_screenshot(str(shots_dir() / "mms-sent.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "mms-sent.png"))
     check("send a picture message and see it come back", picture_message)
 
     def notification_icons():
@@ -573,8 +578,9 @@ try:
         interval = wait.until(EC.element_to_be_clickable((By.ID, "quiet-interval")))
         d.execute_script("arguments[0].value = '120'; arguments[0].dispatchEvent(new Event('change'))", interval)
         wait.until(lambda _: '"quiet_interval": 120' in cfg.read_text())
-        d.execute_script("document.getElementById('quiet-interval').scrollIntoView({block: 'center'})")
-        d.save_screenshot(str(shots_dir() / "settings-quiet-mode.png"))
+        if SHOTS_WANTED:
+            d.execute_script("document.getElementById('quiet-interval').scrollIntoView({block: 'center'})")
+            d.save_screenshot(str(shots_dir() / "settings-quiet-mode.png"))
         wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=set-quiet_mode]"))).click()
         wait.until(lambda _: '"quiet_mode": false' in cfg.read_text())
         wait.until(lambda _: not d.find_elements(By.ID, "quiet-interval"))
@@ -643,9 +649,10 @@ try:
         note = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=tray-note]")))
         assert "extensions.gnome.org/extension/615" in note.text, note.text
         assert note.find_element(By.CSS_SELECTOR, "[data-key=tray-extension]").is_enabled()
-        output = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
-        output.mkdir(parents=True, exist_ok=True)
-        d.save_screenshot(str(output / "settings-tray-note.png"))
+        if SHOTS_WANTED:
+            output = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
+            output.mkdir(parents=True, exist_ok=True)
+            d.save_screenshot(str(output / "settings-tray-note.png"))
 
         # Toasts from earlier steps can sit over the button for a moment; retry until they go.
         def close(_):

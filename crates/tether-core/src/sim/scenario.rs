@@ -639,7 +639,9 @@ async fn send_attachment(
         println!("attachment {uid:?} is not one of the fake phone's pictures: ignored");
         return;
     };
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    if std::env::var("FAKE_PHONE_DELAY").as_deref() == Ok("1") {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     let body = json!({"filename": photo.unique});
     send_payload(
         plugins::sms::ATTACHMENT_FILE,
@@ -656,7 +658,9 @@ async fn send_attachment(
 /// user takes a picture a moment later and it comes back as `kdeconnect.photo` with a payload.
 /// `FAKE_PHONE_PHOTO=cancel` acts as the user closing the camera instead.
 async fn send_camera_photo(tx: &mpsc::Sender<Packet>, tls: &Arc<TlsContext>, peer_cert: &[u8]) {
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    if std::env::var("FAKE_PHONE_DELAY").as_deref() == Ok("1") {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     if std::env::var("FAKE_PHONE_PHOTO").as_deref() == Ok("cancel") {
         println!("camera closed without a photo");
         let _ = tx

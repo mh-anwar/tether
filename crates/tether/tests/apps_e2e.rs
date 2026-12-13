@@ -47,6 +47,7 @@ async fn daemon(fake: &Fake, adb: &Path, scrcpy: &Path) -> Result<Daemon> {
             ("FAKE_APPS_DIR", fake.dir.as_os_str()),
             ("TETHER_ADB", adb.as_os_str()),
             ("TETHER_SCRCPY", scrcpy.as_os_str()),
+            ("TETHER_TEST_SCRCPY_WAIT_MS", "200".as_ref()),
         ],
     )
     .await

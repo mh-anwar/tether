@@ -226,6 +226,7 @@ async def main():
     watcher = Watcher()
     bus.export("/StatusNotifierWatcher", watcher)
     await bus.request_name("org.kde.StatusNotifierWatcher")
+    print("watcher ready", flush=True)
     name = await asyncio.wait_for(watcher.items.get(), 30)
     print("registered", name.split("-")[0], flush=True)
     intro = await bus.introspect(name, "/StatusNotifierItem")

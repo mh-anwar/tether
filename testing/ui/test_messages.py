@@ -26,7 +26,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[2]
 SHOTS = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
-SHOTS.mkdir(parents=True, exist_ok=True)
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+if SHOTS_WANTED:
+    SHOTS.mkdir(parents=True, exist_ok=True)
 
 
 # ---- the stand-in web server ----
@@ -206,8 +208,9 @@ try:
         d.execute_script("showView('settings'); settings.tab = 'general'; renderSettings();")
         switch = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=set-link_previews]")))
         assert switch.is_selected(), "previews are on by default"
-        d.execute_script("arguments[0].scrollIntoView({block: 'center'})", switch)
-        d.save_screenshot(str(SHOTS / "messages-setting.png"))
+        if SHOTS_WANTED:
+            d.execute_script("arguments[0].scrollIntoView({block: 'center'})", switch)
+            d.save_screenshot(str(SHOTS / "messages-setting.png"))
         d.execute_script("arguments[0].click()", switch)
         cfg = Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json")
         wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") is False)
@@ -231,7 +234,8 @@ try:
         box.send_keys("lake loop")
         hit = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".search-hit")))
         assert hit.find_element(By.CSS_SELECTOR, "mark").text.lower() == "lake loop"
-        d.save_screenshot(str(SHOTS / "messages-search.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(SHOTS / "messages-search.png"))
         # A text that only the service knows about (never drawn in this window) is found too.
         d.execute_script("state.threads.get(1)?.delete(880001)")
         hit.click()

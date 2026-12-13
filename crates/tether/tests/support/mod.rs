@@ -55,30 +55,58 @@ pub async fn start_daemon_configured(
         c.extend(extra.clone());
     }
     std::fs::write(dir.join("cfg/tether/config.json"), config.to_string())?;
-    // TCP and UDP have separate ephemeral allocators; reserve both to avoid another test's UDP client.
-    let port = loop {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        if let Ok(udp) = std::net::UdpSocket::bind(("0.0.0.0", port)) {
-            drop(udp);
-            drop(listener);
-            break port;
-        }
-    };
     let env: Vec<(String, std::ffi::OsString)> = env
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_os_string()))
         .collect();
-    let child = spawn(&dir, port, mdns, &env)?;
-    let daemon = Daemon {
-        dir,
-        child,
-        port,
-        mdns,
-        env,
+    // Reserve a unique TCP+UDP port per test in this process, and retry once if another process
+    // grabs the ephemeral port in the brief window before the daemon binds it.
+    let mut last_err = None;
+    for _ in 0..3 {
+        let port = pick_port()?;
+        let child = spawn(&dir, port, mdns, &env)?;
+        let daemon = Daemon {
+            dir: dir.clone(),
+            child,
+            port,
+            mdns,
+            env: env.clone(),
+        };
+        match daemon.ready().await {
+            Ok(()) => return Ok(daemon),
+            Err(e) if e.to_string().contains("Address already in use") => {
+                // Keep `dir` alive for the retry (Daemon::drop removes it otherwise).
+                let mut d = daemon;
+                let _ = d.child.kill();
+                let _ = d.child.wait();
+                d.dir = PathBuf::new();
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "daemon startup failed".into()))
+}
+
+fn pick_port() -> std::io::Result<u16> {
+    use std::{
+        collections::HashSet,
+        sync::{Mutex, OnceLock},
     };
-    daemon.ready().await?;
-    Ok(daemon)
+    static USED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let used = USED.get_or_init(|| Mutex::new(HashSet::new()));
+    loop {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        if let Ok(udp) = std::net::UdpSocket::bind(("0.0.0.0", port)) {
+            let mut guard = used.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.insert(port) {
+                drop(udp);
+                drop(listener);
+                return Ok(port);
+            }
+        }
+    }
 }
 
 fn spawn(

@@ -19,7 +19,9 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 SHOTS = Path(os.environ.get("TETHER_SHOTS", Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots"))
-SHOTS.mkdir(parents=True, exist_ok=True)
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+if SHOTS_WANTED:
+    SHOTS.mkdir(parents=True, exist_ok=True)
 
 opts = ArgOptions()
 opts.set_capability("browserName", "wry")
@@ -69,7 +71,8 @@ try:
         assert not present("apps-download"), "the helper download is offered"
         st = d.execute_script("return apps.status")
         assert st["adbUnavailable"] is True and st["canDownload"] is False, st
-        d.save_screenshot(str(SHOTS / "flatpak-apps.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(SHOTS / "flatpak-apps.png"))
     check("Apps page leads with Tether Screen, wireless debugging explained", apps_page)
 
     def no_download():
@@ -84,7 +87,8 @@ try:
         row = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-key=set-screen-only]")))
         d.execute_script("arguments[0].scrollIntoView({block: 'center'})", row)
         assert not present("set-screen_companion"), "the switch is still there"
-        d.save_screenshot(str(SHOTS / "flatpak-settings.png"))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(SHOTS / "flatpak-settings.png"))
     check("Settings shows Tether Screen as the way, not a switch", settings)
 finally:
     d.quit()

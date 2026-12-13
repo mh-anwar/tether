@@ -26,7 +26,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 HERE = Path(__file__).parent
 SHOTS = Path(os.environ.get("TETHER_SHOTS", Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots"))
-SHOTS.mkdir(parents=True, exist_ok=True)
+SHOTS_WANTED = os.environ.get("WD_SHOTS", "1") != "0"
+if SHOTS_WANTED:
+    SHOTS.mkdir(parents=True, exist_ok=True)
 
 # Made-up test secrets.
 GITHUB = "otpauth://totp/GitHub:octo@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
@@ -84,13 +86,20 @@ def totp(secret, digits=6, period=30, algo="sha1", at=None):
     return str(n).zfill(digits)
 
 
+def totp_valid(secret, digits=6, period=30, algo="sha1"):
+    now = time.time()
+    return {totp(secret, digits, period, algo, now), totp(secret, digits, period, algo, now - 2)}
+
+
 def clipboard():
-    r = subprocess.run(["uv", "run", "-q", "--no-project", "--with", "python-xlib", "python",
-                        str(HERE / "clip.py"), os.environ["DISPLAY"], "get"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(HERE / "clip.py"), os.environ["DISPLAY"], "get"],
+                       capture_output=True, text=True)
     return r.stdout.strip()
 
 
 def shots(name):
+    if not SHOTS_WANTED:
+        return
     for theme in ["light", "dark"]:
         d.execute_script("document.documentElement.dataset.theme = arguments[0]", theme)
         time.sleep(0.3)
@@ -141,16 +150,16 @@ try:
     check("pasted links go to the phone after a preview", add_by_link)
 
     def codes_match():
-        # Away from a period boundary so the page and this check see the same code.
-        if time.time() % 30 > 26:
-            time.sleep(5)
         d.execute_script("loadCodes()")
-        want = lambda: {"GitHub": totp("JBSWY3DPEHPK3PXP"), "Cloud": totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256")}
+        want = lambda: {
+            "GitHub": totp_valid("JBSWY3DPEHPK3PXP"),
+            "Cloud": totp_valid("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256"),
+        }
         got = lambda: {who: digits.replace(" ", "") for who, digits, _ in rows()}
         try:
-            wait.until(lambda _: got() == want())
+            wait.until(lambda _: (g := got()) and set(g) == {"GitHub", "Cloud"} and all(g[k] in want()[k] for k in g))
         except Exception:
-            raise AssertionError(f"{got()} != {want()}")
+            raise AssertionError(f"{got()} not in {want()}")
         shots("codes-list")
     check("codes match the accounts' secrets", codes_match)
 
@@ -177,12 +186,9 @@ try:
     check("text that isn't a link says what is wrong", bad_link)
 
     def copy_click():
-        if time.time() % 30 > 26:
-            time.sleep(5)
         gh = [r for r in rows() if r[0] == "GitHub"][0]
         click_key(f"code-{gh[2]}")
-        want = totp("JBSWY3DPEHPK3PXP")
-        wait.until(lambda _: clipboard() == want)
+        wait.until(lambda _: clipboard() in totp_valid("JBSWY3DPEHPK3PXP"))
     check("clicking a code copies it", copy_click)
 
     def search_and_keys():
@@ -194,29 +200,22 @@ try:
         assert d.execute_script("return document.activeElement.dataset.key") == "codes-filter"
         d.switch_to.active_element.send_keys(Keys.ARROW_DOWN)
         assert d.execute_script("return document.activeElement.classList.contains('code-row')")
-        if time.time() % 60 > 56:
-            time.sleep(5)
         d.switch_to.active_element.send_keys(Keys.ENTER)
-        want = totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256")
-        wait.until(lambda _: clipboard() == want)
+        wait.until(lambda _: clipboard() in totp_valid("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256"))
         key("codes-filter").click()
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
         wait.until(lambda _: len(rows()) == 2)
     check("search, arrow keys and Enter copy without a mouse", search_and_keys)
 
     def command_palette():
-        subprocess.run(["uv", "run", "-q", "--no-project", "--with", "python-xlib", "python",
-                        str(HERE / "clip.py"), os.environ["DISPLAY"], "set", "something else", "1"], check=False)
+        subprocess.run([sys.executable, str(HERE / "clip.py"), os.environ["DISPLAY"], "set", "something else", "1"], check=False)
         d.execute_script("showView('messages')")
         d.find_element(By.TAG_NAME, "body").send_keys(Keys.CONTROL, "k")
         box = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".palette input")))
         box.send_keys("copy code for git")
         text_shown("Copy code for GitHub")
-        if time.time() % 30 > 26:
-            time.sleep(5)
         box.send_keys(Keys.ENTER)
-        want = totp("JBSWY3DPEHPK3PXP")
-        wait.until(lambda _: clipboard() == want)
+        wait.until(lambda _: clipboard() in totp_valid("JBSWY3DPEHPK3PXP"))
     check("Ctrl+K copies a code from anywhere", command_palette)
 
     def phone_says_no():

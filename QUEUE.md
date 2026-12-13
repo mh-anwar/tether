@@ -175,6 +175,11 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
+- 2026-12-13: builds and tests sped up across CI, Cargo, Rust tests, WebDriver window suites and Android
+  Gradle (`t3/speed-up-builds-and-tests`): path filters and concurrency cancellation in CI, `rust` job
+  without GTK + `cargo nextest` + `lld`, parallel 4-worker window/stand-in runner (`testing/ui/ci_window.sh`),
+  no duplicate compiles in Release or Flatpak, unoptimized dev deps + trimmed crates/features, test-only
+  timeout overrides with unit-tested production defaults, and Gradle build/configuration caching.
 - 2026-12-13: after a service restart the phone reconnected but kept its battery and signal to itself
   for minutes: it took the new connection as a replacement for the old one and didn't restart its
   plugins. Tether now waits 1.5 s after start before reaching out, and reconnects once if no battery comes

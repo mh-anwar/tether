@@ -57,6 +57,36 @@ const PHONE_LETS_GO: Duration = Duration::from_millis(1500);
 /// even reads what we sent (`Device.kt` `addLink` creates the plugins before `LanLink.startListening`).
 const FRESH_LINK_WAIT: Duration = Duration::from_secs(3);
 
+/// Test-only duration override: active only when `TETHER_PORT` is set (integration/window tests),
+/// so production timeouts never change.
+fn test_duration_ms(var: &str, default: Duration) -> Duration {
+    if std::env::var_os("TETHER_PORT").is_none() {
+        return default;
+    }
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(default)
+}
+
+fn pair_timeout() -> Duration {
+    test_duration_ms("TETHER_TEST_PAIR_TIMEOUT_MS", PAIR_TIMEOUT)
+}
+
+fn tick_interval() -> Duration {
+    test_duration_ms("TETHER_TEST_TICK_MS", TICK)
+}
+
+fn phone_lets_go() -> Duration {
+    test_duration_ms("TETHER_TEST_PHONE_LETS_GO_MS", PHONE_LETS_GO)
+}
+
+fn fresh_link_wait() -> Duration {
+    test_duration_ms("TETHER_TEST_FRESH_LINK_WAIT_MS", FRESH_LINK_WAIT)
+}
+
 /// How often to broadcast our announcement: never while a paired device is connected, often while
 /// paired devices are all away, now and then otherwise. A connected phone dials back on every
 /// broadcast and the new link replaces the live one (protocol.md 1.1), so broadcasting every 2
@@ -1002,7 +1032,7 @@ impl Inner {
         if check_fresh {
             let inner = self.clone();
             tokio::spawn(async move {
-                tokio::time::sleep(FRESH_LINK_WAIT).await;
+                tokio::time::sleep(fresh_link_wait()).await;
                 inner.start_over_if_silent(&id, gen);
             });
         }
@@ -1039,8 +1069,9 @@ impl Inner {
         d.link = None;
         // Neither `tick` nor a timed announcement may reach the phone before it has let go; the
         // redial below does it after the wait.
+        let lets_go = phone_lets_go();
         d.last_dial = Some(Instant::now());
-        d.letting_go_until = Some(Instant::now() + PHONE_LETS_GO);
+        d.letting_go_until = Some(Instant::now() + lets_go);
         let addr = d.last_address;
         let s = self.summary(d);
         let media = clear_live_state(d);
@@ -1053,7 +1084,7 @@ impl Inner {
         let inner = self.clone();
         let target = id.to_string();
         tokio::spawn(async move {
-            tokio::time::sleep(PHONE_LETS_GO).await;
+            tokio::time::sleep(lets_go).await;
             inner.announce_now.notify_one();
             if let Some(addr) = addr {
                 inner.redial(addr, target).await;
@@ -1757,7 +1788,7 @@ impl Inner {
             }
             let expired = match d.pair {
                 Pair::RequestedByUs { at, .. } | Pair::RequestedByPeer { at, .. } => {
-                    at.elapsed() > PAIR_TIMEOUT
+                    at.elapsed() > pair_timeout()
                 }
                 _ => false,
             };
@@ -2039,7 +2070,7 @@ fn discovered(inner: &Arc<Inner>, peer: Identity, from: SocketAddr, source: Sour
 }
 async fn mdns_loop(inner: Arc<Inner>) {
     // mDNS answers make us dial too; same wait as `maintenance_loop` after a restart.
-    tokio::time::sleep(PHONE_LETS_GO).await;
+    tokio::time::sleep(phone_lets_go()).await;
     loop {
         let (tx, mut rx) = mpsc::channel(32);
         let discovery = crate::mdns::run(inner.identity.clone(), tx);
@@ -2059,10 +2090,10 @@ async fn maintenance_loop(inner: Arc<Inner>) {
     // it within that time makes it reuse that connection and keep its battery and signal to itself
     // (see `PHONE_LETS_GO`), so wait before announcing or dialing. Phones that dial us are still
     // accepted meanwhile.
-    tokio::time::sleep(PHONE_LETS_GO).await;
+    tokio::time::sleep(phone_lets_go()).await;
     inner.announce().await;
     let mut last_announce = Instant::now();
-    let mut interval = tokio::time::interval(TICK);
+    let mut interval = tokio::time::interval(tick_interval());
     loop {
         tokio::select! {
             _ = interval.tick() => {}
@@ -2412,5 +2443,13 @@ mod tests {
         assert_eq!(b.file_name().unwrap(), "photo (1).jpg");
         assert_eq!(c.file_name().unwrap(), "photo.png");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn protocol_timeout_defaults_match_upstream() {
+        assert_eq!(PAIR_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(TICK, Duration::from_secs(5));
+        assert_eq!(PHONE_LETS_GO, Duration::from_millis(1500));
+        assert_eq!(FRESH_LINK_WAIT, Duration::from_secs(3));
     }
 }
