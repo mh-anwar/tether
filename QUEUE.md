@@ -25,6 +25,9 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   agents read sign-in codes in texts; agents may text by exact contact name; Messages on by default;
   Clipboard sync off also blocks `tether clip`; a feature switch restarts the service; Codes shows before
   the phone app is set up.
+- Q62 **Agent codes on the emulator**: ask the Tether app for a code as an agent with "Ask on my phone
+  before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
+  by unit tests and the stand-in phone only.
 - Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
   made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
   account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which

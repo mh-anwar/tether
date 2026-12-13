@@ -131,9 +131,9 @@ codex mcp add tether -- "$(command -v tether)" mcp       # Codex
 
 Other apps take `{ "mcpServers": { "tether": { "command": "/path/to/tether", "args": ["mcp"] } } }`.
 
-Access is off until your user allows it in the window under Settings > Agents: a main switch, then
-reading messages and notifications, sending texts (with a pop-up for each text, on by default), files and
-clipboard, and two-factor codes. Don't change these settings for your user; tell them which switch a
+Access is off until your user turns on "Let agents use my phone" in the window under Settings > Agents.
+Below it: reading messages and notifications, sending texts (with a pop-up for each text), files and
+clipboard (these three start off), and two-factor codes from the Tether app (starts on). Don't change these settings for your user; tell them which switch a
 task needs. A refused call says which one. Details: [docs/agents.md](docs/agents.md).
 
 ## Updating and removing
