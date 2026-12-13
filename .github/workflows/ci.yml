@@ -79,6 +79,7 @@ jobs:
           WD_FLATPAK=1 dbus-run-session -- testing/ui/wd.sh testing/ui/test_flatpak.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_agents.py
           dbus-run-session -- testing/ui/wd.sh testing/ui/test_messages.py
+          dbus-run-session -- testing/ui/wd.sh testing/ui/test_features.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

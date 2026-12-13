@@ -24,6 +24,9 @@ pub enum Error {
     /// lacks the feature, so the packet would be dropped there without a word.
     #[error("The phone's KDE Connect app doesn't support this ({0}).")]
     Unsupported(String),
+    /// Turned off in Settings > Features.
+    #[error("{0} is turned off in Settings > Features.")]
+    FeatureOff(&'static str),
 }
 
 impl From<tokio::time::error::Elapsed> for Error {

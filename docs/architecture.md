@@ -26,8 +26,28 @@
 - `plugins/*`: pure functions from packets to `Update`s and reply packets, plus builders for what we send.
   Payload-bearing packets (files, icons) are handled in `service`, which owns the network.
 
+## Features that can be turned off (Settings > Features)
+`config.json` `features: {messages, notifications, media, files, calls, apps}` (all on by default) plus
+`clipboard_sync`. Off means the work stops, enforced in three places: `tether_core::plugins::Feature`
+maps each to its packet types, which leave our identity's capabilities (the phone then doesn't load the
+plugin, docs/protocol.md section 6), and the service neither sends them (`Service::send` returns
+`FeatureOff`) nor keeps them on arrival; the daemon doesn't start the feature's task (`schedule`,
+`mprisd`, `calls`, `clipsync`, phone-app menu entries; `desktopmedia` runs only for Media or Calls); the
+API refuses the feature's actions (`config::method_off`) and answers its lists empty. `identity` carries
+`features` for the window, which hides the pages, Ctrl+K entries and settings (`ui/features.js`); the
+tray drops the notification rows. A change restarts the service, since capabilities go out only when
+the phone connects. With Messages off, cached texts aren't loaded and the next cache write leaves them out.
+
+## Closing and quitting
+Closing the window ends the window's process (WebKit helpers included); the service and tray stay,
+unless `keep_running` is off, in which case the close button quits Tether. Quit (tray, Settings, Ctrl+K,
+or `keep_running` off): `quit` sends the `quit` event so open windows close (a window left open would
+start the service again), then the service exits 0, so a systemd unit's `Restart=on-failure` leaves it
+stopped and nothing brings it back until Tether is opened or the next login.
+
 ## Daemon extras (crates/tether/src)
-- `clipsync`: two-way clipboard sync on its own thread (arboard, polled each second). Guesses `DISPLAY` /
+- `clipsync`: two-way clipboard sync on its own thread (arboard). On X11 it sleeps until XFixes says the
+  clipboard changed hands (every copy sets a new owner); on Wayland it reads it each second. Guesses `DISPLAY` /
   `WAYLAND_DISPLAY` when started by systemd without them. `"clipboard_sync": false` turns it off.
 - `apps`: phone apps in their own windows. Pairs Android wireless debugging (QR: `WIFI:T:ADB;S:name;P:pw;;`,
   then `adb mdns services` until the phone advertises that name, `adb pair`, `adb connect`), lists apps with
@@ -93,7 +113,8 @@
   `tether-app` (resent every minute while non-zero). On GNOME with no tray at all, `settings_get` says
   `tray_missing` and the window's Settings shows a note until `tray_note_dismissed`.
 - `schedule`: texts to send later. The service holds them in `data/tether/scheduled.json` (0600) and
-  checks every 5 s and on each device event; a due text goes out through the same `sms::send` packet as
+  sleeps until the next text is due (at most a minute, since the sleeping clock stops during suspend; no
+  timer at all with nothing scheduled) and wakes on each device event; a due text goes out through the same `sms::send` packet as
   `sms_send` once its phone is connected (`waiting` in the list while it isn't). Never twice: each text is
   saved as `sending` before it is handed to the link and removed after; one found as `sending` at start
   becomes `unsure` and only goes out again when the person picks Send again (edits it).
@@ -166,7 +187,8 @@ microphone with `wpctl` (or `pactl`) instead, reads it back each round so muting
 and unmutes it when the calls end only if Tether muted it (`TETHER_WPCTL` points at a stand-in for tests,
 `testing/calls/wpctl`). BlueZ (system bus, `org.bluez` ObjectManager at `/`,
 `Device1` `Paired`/`Connected`/`UUIDs`, phones list the HFP AG UUID `0000111f-...`) only explains what's
-missing. The watcher re-reads both on any signal from either service and every 5 s, then pushes
+missing. The watcher re-reads both on any signal from either service, when either appears or goes
+(NameOwnerChanged), and once a minute as a fallback, then pushes
 `{"event":"calls", blocker, phone, audio_here, can_mute, muted, calls: [{id, number, name, state,
 incoming, since}]}`. Ringing calls get a desktop pop-up from `calls/popup.rs` (Notify with
 `answer`/`decline`/`default` actions over the watcher's own session connection, closed with
@@ -264,7 +286,9 @@ uses the same API. Native GTK file selection adds rfd with only its gtk3 backend
 `plugins/{runcommand,mousepad,presenter,lock,systemvolume,battery,findmyphone}.rs` contain wire
 parsers/builders. Paired requests become `Update::Computer` and `computer.rs` performs desktop effects;
 `remoteinput.rs` uses XTest on X11, dotool/ydotool on Wayland (wtype for keyboard-only use).
-`computer.rs` polls lock, volume, command configuration and local battery every three seconds, pushing
+`computer.rs` reads lock, volume, command configuration and local battery every three seconds while a
+paired phone is connected (nothing at all otherwise; volume only while "Change the volume" is on, and
+then only after `pactl subscribe` reports a change, or each round where that can't run), pushing
 changed state and sending a full snapshot on connect. Settings permissions are checked for every incoming
 request; disabled requests are ignored and logged, including already-connected phones. Commands are
 stored as `commands: [{id,name,command}]`; `commands_get` / `commands_set` and settings_get/settings_set
@@ -284,7 +308,8 @@ Phone setup: `readiness::phone_readiness` maps phone-direction capabilities to s
 
 `tether-core::mdns` announces and browses `_kdeconnect._udp.local` alongside UDP identity broadcasts.
 It shares the small DNS name codec with the adb probe, joins each active IPv4 interface, and refreshes
-memberships and browsing every 15 seconds. Port 5353 uses reuse-address/reuse-port and multicast loopback
+memberships every 15 seconds; its query and announcement back off from 15 s to 4 min while the
+interfaces stay the same (RFC 6762 5.2, 8.3), and start again at 15 s when they change. Port 5353 uses reuse-address/reuse-port and multicast loopback
 so Avahi can coexist. Settings > Finding your phone controls `mdns` (default true; restart applies it).
 Both discovery paths use the same dial filtering and TLS/pinning path; TXT records never establish trust.
 The shared link layer admits eight simultaneous unauthenticated exchanges across both TCP roles, each

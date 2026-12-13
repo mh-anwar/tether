@@ -54,6 +54,8 @@ pub struct Config {
     pub device_type: String,
     /// Addresses to announce to directly, for networks without broadcast (VPNs, some Wi-Fi).
     pub manual_addresses: Vec<SocketAddr>,
+    /// Features turned off in Settings: left out of our capabilities, never sent, dropped on arrival.
+    pub features_off: Vec<plugins::Feature>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -233,13 +235,15 @@ impl Service {
             }
         };
 
+        let (incoming_capabilities, outgoing_capabilities) =
+            plugins::capabilities_without(&config.features_off);
         let identity = Identity {
             device_id,
             device_name: identity::sanitize_name(&config.device_name),
             device_type: config.device_type.clone(),
             protocol_version: PROTOCOL_VERSION,
-            incoming_capabilities: plugins::incoming_capabilities(),
-            outgoing_capabilities: plugins::outgoing_capabilities(),
+            incoming_capabilities,
+            outgoing_capabilities,
             tcp_port: Some(tcp_port),
         };
         info!("device id {} on tcp {tcp_port}", identity.device_id);
@@ -251,6 +255,10 @@ impl Service {
             let mut data = DeviceData::default();
             if let Some(snap) = cache.load(&t.identity.device_id) {
                 snap.restore(&mut data);
+            }
+            if config.features_off.contains(&plugins::Feature::Messages) {
+                // Not shown while Messages is off; the next cache write leaves them out.
+                data.threads.clear();
             }
             let last_address = t.last_address.as_deref().and_then(|a| a.parse().ok());
             devices.insert(
@@ -296,6 +304,11 @@ impl Service {
 
     pub fn identity(&self) -> &Identity {
         &self.inner.identity
+    }
+
+    /// Whether a feature is on (Settings > Features); off ones are fixed until the service restarts.
+    pub fn feature_on(&self, f: plugins::Feature) -> bool {
+        !self.inner.config.features_off.contains(&f)
     }
 
     /// False while another KDE Connect app on this computer holds the discovery port, so phones
@@ -565,6 +578,9 @@ impl Service {
             .link
             .as_ref()
             .ok_or_else(|| Error::NotConnected(id.into()))?;
+        if let Some(f) = plugins::off_outgoing(&self.inner.config.features_off, &p.kind) {
+            return Err(Error::FeatureOff(f.label()));
+        }
         if !accepts(&d.identity, &p.kind) {
             return Err(Error::Unsupported(p.kind));
         }
@@ -742,6 +758,11 @@ impl Service {
 }
 
 impl Inner {
+    /// The peer takes this packet type and its feature isn't turned off here.
+    fn may_send(&self, peer: &Identity, kind: &str) -> bool {
+        accepts(peer, kind) && plugins::off_outgoing(&self.config.features_off, kind).is_none()
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Dev>> {
         // A poisoned lock only means a panic elsewhere; the map itself is still usable.
         self.devices.lock().unwrap_or_else(|e| e.into_inner())
@@ -782,7 +803,7 @@ impl Inner {
         if let Some(l) = &d.link {
             d.trusted_cert = Some(l.cert.clone());
             for p in plugins::on_connected() {
-                if accepts(&d.identity, &p.kind) {
+                if self.may_send(&d.identity, &p.kind) {
                     let _ = l.tx.try_send(p);
                 }
             }
@@ -927,7 +948,7 @@ impl Inner {
         let paired = matches!(d.pair, Pair::Paired);
         if paired {
             for p in plugins::on_connected() {
-                if accepts(&d.identity, &p.kind) {
+                if self.may_send(&d.identity, &p.kind) {
                     let _ = handle.tx.try_send(p);
                 }
             }
@@ -1008,6 +1029,11 @@ impl Inner {
             return;
         }
 
+        if let Some(f) = plugins::off_incoming(&self.config.features_off, &p.kind) {
+            // A phone that ignores our capabilities: nothing of a turned-off feature is kept.
+            debug!("dropping {} ({} is off)", p.kind, f.label());
+            return;
+        }
         if p.kind == plugins::mpris::REQUEST || p.kind == plugins::notification::REQUEST {
             drop(devs);
             self.emit(Event::Update {
@@ -1245,7 +1271,7 @@ impl Inner {
             for r in out
                 .replies
                 .into_iter()
-                .filter(|r| accepts(&d.identity, &r.kind))
+                .filter(|r| self.may_send(&d.identity, &r.kind))
             {
                 let _ = l.tx.try_send(r);
             }

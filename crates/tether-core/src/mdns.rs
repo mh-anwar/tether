@@ -219,6 +219,11 @@ pub async fn run(
     let mut addresses = HashMap::new();
     let mut asked = HashSet::new();
     let mut tick = tokio::time::interval(Duration::from_secs(15));
+    // Asking and announcing back off (15 s, 30 s, ... 4 min) while the network stays the same, as
+    // RFC 6762 5.2 and 8.3 ask: each multicast wakes every device listening, the phone included. A
+    // phone that joins later announces itself, and its own queries get answered at once below.
+    let mut every = 1u32;
+    let mut since = 0u32;
     let mut buf = [0; 9000];
     loop {
         tokio::select! {
@@ -226,11 +231,16 @@ pub async fn run(
                 // Refresh memberships after DHCP/interface changes; also bound untrusted cache lifetime.
                 peers.clear(); addresses.clear(); asked.clear();
                 let ips = interfaces();
+                let before = joined.len();
                 for old in &joined { if !ips.contains(old) { let _ = sock.leave_multicast_v4(GROUP,*old); } }
                 joined.retain(|ip| ips.contains(ip));
+                let mut changed = joined.len() != before;
                 for ip in ips {
-                    if !joined.contains(&ip) && sock.join_multicast_v4(GROUP,ip).is_ok() { joined.push(ip); }
+                    if !joined.contains(&ip) && sock.join_multicast_v4(GROUP,ip).is_ok() { joined.push(ip); changed = true; }
                 }
+                since += 1;
+                if changed { every = 1; } else if since < every { continue; } else { every = (every * 2).min(16); }
+                since = 0;
                 for ip in &joined {
                     let _ = socket2::SockRef::from(&sock).set_multicast_if_v4(ip);
                     let _ = sock.send_to(&query(&[(SERVICE,12)],false),(GROUP,5353)).await;

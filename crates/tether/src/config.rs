@@ -5,6 +5,7 @@ use std::{net::SocketAddr, path::PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tether_core::plugins::Feature;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,8 +55,80 @@ pub struct Config {
     /// Link previews under texts: "contacts" (from saved contacts and your own texts), "all" or
     /// "off". Fetching a preview tells the link's server it was opened (docs/decisions.md).
     pub link_previews: String,
+    /// Whole features turned off (Settings > Features). Clipboard sync is `clipboard_sync`.
+    pub features: Features,
+    /// Closing the window leaves the service running (tray, texts, notifications). Off: closing
+    /// the window quits Tether.
+    pub keep_running: bool,
     #[serde(skip)]
     pub data_dir: PathBuf,
+}
+
+/// Off means the work stops: nothing asked of the phone, nothing kept, no background task, and the
+/// window hides the page. Read at start; a change restarts the service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Features {
+    pub messages: bool,
+    pub notifications: bool,
+    pub media: bool,
+    pub files: bool,
+    pub calls: bool,
+    pub apps: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Features {
+            messages: true,
+            notifications: true,
+            media: true,
+            files: true,
+            calls: true,
+            apps: true,
+        }
+    }
+}
+
+impl Features {
+    pub const KEYS: [&'static str; 6] = [
+        "messages",
+        "notifications",
+        "media",
+        "files",
+        "calls",
+        "apps",
+    ];
+}
+
+/// The features the running service started with (changes restart it).
+static RUNNING: std::sync::OnceLock<Features> = std::sync::OnceLock::new();
+
+pub fn set_running_features(f: Features) {
+    let _ = RUNNING.set(f);
+}
+
+pub fn running_features() -> Features {
+    RUNNING.get().copied().unwrap_or_default()
+}
+
+/// The API methods that only serve one feature, refused while it's off. Methods that only read
+/// (texts, the scheduled list, call status) still answer, with nothing in them; packets to the phone
+/// are refused by the service itself.
+pub fn method_off(method: &str) -> Option<&'static str> {
+    let f = running_features();
+    let off = |on: bool, name| (!on).then_some(name);
+    match method {
+        "request_thread" | "request_threads" | "sms_send" | "schedule_add" | "schedule_edit"
+        | "schedule_cancel" | "link_preview" => off(f.messages, "Messages"),
+        m if m.starts_with("sms_attachment") => off(f.messages, "Messages"),
+        m if m.starts_with("call_") && m != "call_status" => off(f.calls, "Calls"),
+        m if m.starts_with("apps_") || m.starts_with("screen_") => off(f.apps, "Phone apps"),
+        "photos_list" | "photos_thumbs" | "photo_get" | "photo_copy" | "photo_save"
+        | "photo_take" | "files_list" | "file_operation" | "screenshot_copy"
+        | "screenshot_save" => off(f.files, "Photos and files"),
+        _ => None,
+    }
 }
 
 impl Default for Config {
@@ -89,6 +162,8 @@ impl Default for Config {
             agents_files: false,
             agents_confirm_send: true,
             link_previews: "contacts".into(),
+            features: Features::default(),
+            keep_running: true,
             data_dir: PathBuf::new(),
         }
     }
@@ -139,7 +214,24 @@ impl Config {
                 .iter()
                 .filter_map(|a| parse_addr(a))
                 .collect(),
+            features_off: self.features_off(),
         }
+    }
+
+    /// The protocol features turned off (phone apps have no packets of their own).
+    pub fn features_off(&self) -> Vec<Feature> {
+        let f = &self.features;
+        [
+            (f.messages, Feature::Messages),
+            (f.notifications, Feature::Notifications),
+            (self.clipboard_sync, Feature::Clipboard),
+            (f.media, Feature::Media),
+            (f.files, Feature::Files),
+            (f.calls, Feature::Calls),
+        ]
+        .into_iter()
+        .filter_map(|(on, feature)| (!on).then_some(feature))
+        .collect()
     }
 }
 
@@ -237,6 +329,8 @@ pub fn settings() -> Result<Value> {
         "agents_send": cfg.agents_send,
         "agents_files": cfg.agents_files,
         "agents_confirm_send": cfg.agents_confirm_send,
+        "features": cfg.features,
+        "keep_running": cfg.keep_running,
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -319,7 +413,8 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                 restart = true;
                 json!(dir)
             }
-            "clipboard_sync" | "mdns" => {
+            // Read at start: each starts or stops a background task.
+            "clipboard_sync" | "mdns" | "send_notifications" => {
                 restart = true;
                 json!(value.as_bool().context("must be on or off")?)
             }
@@ -354,7 +449,6 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             "mirror_notifications"
             | "quiet_mode"
             | "auto_update"
-            | "send_notifications"
             | "mute_media"
             | "screen_companion"
             | "agents_enabled"
@@ -362,8 +456,26 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_send"
             | "agents_files"
             | "agents_confirm_send"
+            | "keep_running"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
+            }
+            "features" => {
+                let given = value.as_object().context("features must be an object")?;
+                let mut merged = file
+                    .get("features")
+                    .and_then(|v| serde_json::from_value::<Features>(v.clone()).ok())
+                    .map(|f| serde_json::to_value(f).unwrap_or_default())
+                    .unwrap_or_else(|| json!(Features::default()));
+                for (name, on) in given {
+                    if !Features::KEYS.contains(&name.as_str()) {
+                        bail!("Unknown feature '{name}'");
+                    }
+                    merged[name] = json!(on.as_bool().context("must be on or off")?);
+                }
+                // The phone learns what we take from our identity, sent when it connects.
+                restart = true;
+                merged
             }
             "autostart" => {
                 // Applied once every other key has passed, so a rejected change has no effect.
@@ -457,6 +569,26 @@ mod tests {
         assert!(cfg.mute_media);
         assert_eq!(problems.len(), 3, "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("\"colour\"")));
+    }
+
+    #[test]
+    fn features_default_on_and_map_to_the_protocol() {
+        let path = std::path::Path::new("/x/config.json");
+        let (cfg, problems) = parse(b"{}", path);
+        assert!(problems.is_empty() && cfg.features == Features::default() && cfg.keep_running);
+        assert!(cfg.features_off().is_empty());
+        // A partial object keeps the rest on.
+        let (cfg, problems) = parse(
+            br#"{"features":{"messages":false,"calls":false},"clipboard_sync":false}"#,
+            path,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!cfg.features.messages && cfg.features.notifications && cfg.features.apps);
+        assert_eq!(
+            cfg.features_off(),
+            vec![Feature::Messages, Feature::Clipboard, Feature::Calls]
+        );
+        assert_eq!(cfg.core().features_off, cfg.features_off());
     }
 
     #[test]

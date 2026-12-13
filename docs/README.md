@@ -8,6 +8,7 @@ when you learn something (one line on why is enough). The task list is `../QUEUE
 | [architecture.md](architecture.md) | How the pieces fit: core, daemon, API, window, data flow |
 | [protocol.md](protocol.md) | KDE Connect wire protocol, checked against upstream source, with citations |
 | [decisions.md](decisions.md) | Choices made and why, so they aren't re-argued |
+| [performance.md](performance.md) | What Tether costs at rest (memory, wakeups, timers), how to measure it, and options for a lighter background |
 | [testing.md](testing.md) | How to test each layer here on a headless box, with the exact commands |
 | [positioning.md](positioning.md) | What other Linux phone apps do, and what only Tether does |
 | [real-phone-checklist.md](real-phone-checklist.md) | The owner's test script for what needs a real phone and laptop, with what to capture when a step fails |

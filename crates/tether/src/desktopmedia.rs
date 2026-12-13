@@ -234,7 +234,65 @@ async fn request(
     }
     Ok(())
 }
+/// One stream of the signals that can change what the phone sees: a player appearing or going
+/// (`NameOwnerChanged` for `org.mpris.MediaPlayer2.*`), its properties, and Seeked (Position
+/// deliberately emits no property change). Narrow rules matter: a rule for every signal on the
+/// bus woke the service, and rescanned every player, for each signal any desktop app sent.
+/// Players appearing or leaving, their PropertiesChanged and Seeked: only MPRIS signals, since
+/// every other signal on the bus used to rescan all players.
+fn player_rules() -> Option<Vec<zbus::MatchRule<'static>>> {
+    use zbus::message::Type::Signal;
+    [
+        zbus::MatchRule::builder()
+            .msg_type(Signal)
+            .sender("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
+            .arg0ns("org.mpris.MediaPlayer2")
+            .build(),
+        zbus::MatchRule::builder()
+            .msg_type(Signal)
+            .path(PATH)
+            .member("PropertiesChanged")
+            .arg(0, PLAYER)
+            .build(),
+        zbus::MatchRule::builder()
+            .msg_type(Signal)
+            .path(PATH)
+            .interface(PLAYER)
+            .member("Seeked")
+            .build(),
+    ]
+    .into_iter()
+    .map(|r| r.ok())
+    .collect()
+}
+
+async fn player_signals(c: &Connection) -> Option<impl futures_util::Stream<Item = ()>> {
+    let mut streams = vec![];
+    for rule in player_rules()? {
+        let stream = zbus::MessageStream::for_match_rule(rule, c, std::num::NonZeroUsize::new(64))
+            .await
+            .ok()?;
+        streams.push(stream.map(|_| ()));
+    }
+    Some(futures_util::stream::select_all(streams))
+}
+
+fn phone_connected(s: &Service) -> bool {
+    s.devices()
+        .iter()
+        .any(|d| d.connected && d.pair == PairState::Paired)
+}
+
+/// Desktop players for the phone (Media control) and pausing them during calls (Calls). Players
+/// are only read when something changed and someone needs them: a connected phone, a phone's
+/// request, or a call.
 pub async fn run(s: Service) {
+    let media = s.feature_on(tether_core::plugins::Feature::Media);
+    let calls_on = s.feature_on(tether_core::plugins::Feature::Calls);
+    if !media && !calls_on {
+        return;
+    }
     let builder = zbus::conn::Builder::session();
     let Ok(c) = builder
         .method_timeout(std::time::Duration::from_secs(2))
@@ -243,59 +301,43 @@ pub async fn run(s: Service) {
     else {
         return;
     };
-    // Player arrival, properties and Seeked (Position deliberately emits no property change).
-    // Only MPRIS signals: every other signal on the bus used to rescan all players.
-    let Some((owners, props)) = signal_rules() else {
+    let Some(mut signals) = player_signals(&c).await else {
         return;
     };
-    let size = std::num::NonZeroUsize::new(128);
-    let (Ok(owners), Ok(props)) = (
-        zbus::MessageStream::for_match_rule(owners, &c, size).await,
-        zbus::MessageStream::for_match_rule(props, &c, size).await,
-    ) else {
-        return;
-    };
-    let mut signals = futures_util::stream::select(owners, props);
     let mut events = s.subscribe();
     let mut previous = BTreeMap::new();
     let mut paused: HashMap<String, Option<f64>> = HashMap::new();
     let mut calls = HashSet::new();
-    let mut rescan = true;
+    // What `previous` holds may be out of date.
+    let mut stale = true;
     loop {
-        // Only after a player signal: phone events (each touchpad move, battery, notification)
-        // used to rescan every player too.
-        if std::mem::take(&mut rescan) {
-            let players =
-                match tokio::time::timeout(std::time::Duration::from_secs(4), scan(&c)).await {
-                    Ok(p) => p,
-                    Err(_) => previous.clone(),
-                };
-            if players.keys().collect::<Vec<_>>() != previous.keys().collect::<Vec<_>>() {
-                broadcast(&s, list(&players));
-            }
-            for (name, (_, body)) in &players {
-                if previous.get(name).map(|(_, v)| v) != Some(body) {
-                    broadcast(&s, Packet::new(mpris::MPRIS, body.clone()));
-                }
-            }
-            previous = players;
+        if stale && media && phone_connected(&s) {
+            refresh(&c, &s, &mut previous, media).await;
+            stale = false;
         }
         tokio::select! {
-            msg = signals.next() => {
-                // An error means the bus connection is gone; zbus ends the stream with it.
-                let Some(Ok(msg)) = msg else { return };
-                let h = msg.header();
-                rescan = matches!(h.member().map(|m|m.as_str()),Some("NameOwnerChanged"|"PropertiesChanged"|"Seeked"));
+            signal = signals.next() => {
+                if signal.is_none() { return };
+                stale = true;
             }
             ev = events.recv() => {
                 match ev {
                     Ok(Event::Update { device_id, update: Update::DesktopRequest { packet } }) if packet.kind == mpris::REQUEST => {
+                        if stale { refresh(&c, &s, &mut previous, media).await; stale = false; }
                         if let Err(e) = tokio::time::timeout(std::time::Duration::from_secs(5),request(&c,&s,&device_id,&packet,&previous)).await { tracing::debug!("desktop media timed out: {e}"); }
                     }
-                    Ok(Event::Device(d)) => { if d.connected && d.pair == PairState::Paired { let _ = s.send(&d.id,list(&previous)); } else { calls.remove(&d.id); } }
+                    Ok(Event::Device(d)) => {
+                        if d.connected && d.pair == PairState::Paired {
+                            if media {
+                                if stale { refresh(&c, &s, &mut previous, media).await; stale = false; }
+                                let _ = s.send(&d.id,list(&previous));
+                            }
+                        } else { calls.remove(&d.id); }
+                    }
                     Ok(Event::Update { device_id, update: Update::Call(call) }) => {
                         let cfg = crate::config::Config::load().unwrap_or_default();
                         if pause_on(&cfg.pause_media, &call.state) {
+                            if stale { refresh(&c, &s, &mut previous, media).await; stale = false; }
                             calls.insert(device_id);
                             for (bus,body) in previous.values() {
                                 if paused.contains_key(bus) || body.get("isPlaying") != Some(&json!(true)) { continue; }
@@ -314,35 +356,47 @@ pub async fn run(s: Service) {
         }
     }
 }
-/// Players appearing or leaving, and changes on the MPRIS object of any player.
-fn signal_rules() -> Option<(zbus::MatchRule<'static>, zbus::MatchRule<'static>)> {
-    let owners = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg0ns("org.mpris.MediaPlayer2")
-        .build()
-        .ok()?;
-    let props = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path("/org/mpris/MediaPlayer2")
-        .build()
-        .ok()?;
-    Some((owners, props))
+
+/// Reads every player again and, with Media control on, tells connected phones what changed.
+async fn refresh(
+    c: &Connection,
+    s: &Service,
+    previous: &mut BTreeMap<String, (String, Value)>,
+    media: bool,
+) {
+    let players = match tokio::time::timeout(std::time::Duration::from_secs(4), scan(c)).await {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    if media {
+        if players.keys().collect::<Vec<_>>() != previous.keys().collect::<Vec<_>>() {
+            broadcast(s, list(&players));
+        }
+        for (name, (_, body)) in &players {
+            if previous.get(name).map(|(_, v)| v) != Some(body) {
+                broadcast(s, Packet::new(mpris::MPRIS, body.clone()));
+            }
+        }
+    }
+    *previous = players;
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn only_player_signals_are_watched() {
-        let (owners, props) = signal_rules().expect("valid match rules");
+        let rules: Vec<String> = player_rules()
+            .expect("valid match rules")
+            .iter()
+            .map(|r| r.to_string())
+            .collect();
         assert_eq!(
-            owners.to_string(),
-            "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'"
-        );
-        assert_eq!(
-            props.to_string(),
-            "type='signal',path='/org/mpris/MediaPlayer2'"
+            rules,
+            [
+                "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
+                "type='signal',member='PropertiesChanged',path='/org/mpris/MediaPlayer2',arg0='org.mpris.MediaPlayer2.Player'",
+                "type='signal',interface='org.mpris.MediaPlayer2.Player',member='Seeked',path='/org/mpris/MediaPlayer2'",
+            ]
         );
     }
     #[test]

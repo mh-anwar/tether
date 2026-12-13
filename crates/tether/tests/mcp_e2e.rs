@@ -4,7 +4,7 @@
 mod support;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
-use support::{start_daemon_with, Daemon, WAIT};
+use support::{start_daemon_configured, Daemon, WAIT};
 use tether_core::sim::Result;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -99,7 +99,13 @@ async fn set(d: &Daemon, changes: Value) -> Result<()> {
 async fn agents_reach_the_phone_only_as_settings_allow() -> Result<()> {
     // No session bus for the daemon: the Allow/Deny pop-up can't show, so asking means no.
     let no_bus = std::ffi::OsStr::new("unix:path=/nonexistent/tether-test-bus");
-    let d = start_daemon_with(false, &[("DBUS_SESSION_BUS_ADDRESS", no_bus)]).await?;
+    // Clipboard sync on: off would leave the clipboard out of what the phone is told we take.
+    let d = start_daemon_configured(
+        false,
+        &[("DBUS_SESSION_BUS_ADDRESS", no_bus)],
+        json!({"clipboard_sync": true}),
+    )
+    .await?;
     let sim = d.paired().await?;
     let device = json!({"device": sim.identity().device_id});
     d.until("contacts", device.clone(), |v| {

@@ -113,7 +113,8 @@ async fn cli_without_a_service() -> Result<()> {
 
 #[tokio::test]
 async fn cli_main_commands_with_one_phone() -> Result<()> {
-    let d = start_daemon().await?;
+    // `tether clip` needs the clipboard on (the test default turns it off).
+    let d = support::start_daemon_configured(false, &[], json!({"clipboard_sync": true})).await?;
     assert!(ok(&d, &["devices"]).await?.contains("No phones found yet"));
     assert!(fails(&d, &["status"])
         .await?

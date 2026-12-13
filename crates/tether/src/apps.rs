@@ -1494,8 +1494,10 @@ fn portal_menu_entry(package: &str, name: &str) -> String {
     )
 }
 
-/// Rewrites existing entries so they point at this copy of Tether (an AppImage may have moved).
-pub fn refresh_menu_entries() {
+/// Rewrites existing entries so they point at this copy of Tether (an AppImage may have moved), and
+/// hides them from the desktop's app menu while Phone apps is turned off in Settings > Features (they
+/// come back unchanged when it is turned on again).
+pub fn refresh_menu_entries(shown: bool) {
     // Portal entries run the sandbox's own tether, which never moves.
     if crate::flatpak::active() {
         return;
@@ -1527,13 +1529,21 @@ pub fn refresh_menu_entries() {
             },
         };
         if valid_package(pkg) {
-            if let Ok(entry) = menu_entry(pkg, &name, &icon) {
+            if let Ok(entry) = menu_entry(pkg, &name, &icon).map(|e| shown_in_menu(e, shown)) {
                 if entry != text {
                     let _ = std::fs::write(e.path(), entry);
                 }
             }
         }
     }
+}
+
+/// `NoDisplay` keeps the file (and the user's choice of apps) but leaves it out of the app menu.
+fn shown_in_menu(mut entry: String, shown: bool) -> String {
+    if !shown {
+        entry.push_str("NoDisplay=true\n");
+    }
+    entry
 }
 
 /// The QR code as an SVG path, dark modules on a light square with the standard quiet zone.
@@ -1682,6 +1692,10 @@ mod tests {
         let e = menu_entry("com.spotify.music", "Spot\nify", Path::new("/x/icon.png")).unwrap();
         assert!(e.contains("\nName=Spotify\n"));
         assert!(e.contains(" apps com.spotify.music\n"));
+        // Phone apps turned off hides the entry; turned on again, the same entry comes back.
+        let hidden = shown_in_menu(e.clone(), false);
+        assert!(hidden.ends_with("\nNoDisplay=true\n"));
+        assert_eq!(shown_in_menu(e.clone(), true), e);
         assert!(!valid_package("a b"));
         assert!(!valid_package(""));
     }

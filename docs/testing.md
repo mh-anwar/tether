@@ -108,6 +108,15 @@ preview cards from a contact, "Show preview" for an unknown number, the setting,
 (mouse and keyboard), older texts asked for on scrolling up; it saves `messages-previews.png` and
 `messages-previews-dark.png`.
 
+## Idle cost and features
+`testing/perf/measure.py` measures what the service costs at rest (memory, wakeups, threads, helper
+runs) and, with `--window`, the window's start-up, memory and close; [performance.md](performance.md) has
+the commands and the last numbers. `testing/ui/wd.sh testing/ui/test_features.py` checks Settings >
+Features: turning Messages or Phone apps off removes their page, menu entries and Ctrl+K commands, and the
+"Keep running in the background" switch; it saves `features.png` and `features-off.png`.
+`cargo test -p tether --test features_e2e` checks the daemon side: features off are not advertised to the
+phone, nothing is sent for them, their calls are refused, and `quit` stops the service for good.
+
 ## Stand-in phone + the window (UI)
 `crates/tether-core/examples/fake_phone.rs` speaks the real protocol with made-up texts, contacts and
 notifications (WhatsApp and Spotify with app icons as payloads); sent texts are echoed back and answered

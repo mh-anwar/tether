@@ -79,7 +79,9 @@ async fn discovery_and_pair_timeout() -> Result<()> {
 
 #[tokio::test]
 async fn plugins_and_payloads() -> Result<()> {
-    let api = start_daemon().await?;
+    // Clipboard sync off would leave the clipboard out of our capabilities (Settings > Features), so
+    // the clipboard rows below need it on.
+    let api = support::start_daemon_configured(false, &[], json!({"clipboard_sync": true})).await?;
     let sim = api.paired().await?;
     let device = json!({"device":sim.identity().device_id});
     api.until("device_data", device.clone(), |v| {
@@ -277,8 +279,7 @@ async fn plugins_and_payloads() -> Result<()> {
         }
     })
     .await?;
-    // Watch one API connection to assert ephemeral incoming updates, including clipboard with
-    // clipboard_sync disabled (the API event remains the public contract).
+    // Watch one API connection to assert ephemeral incoming updates, the phone's clipboard included.
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let stream = tokio::net::UnixStream::connect(api.dir.join("run/tether/tether.sock")).await?;
     let (rd, mut wr) = stream.into_split();

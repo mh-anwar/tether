@@ -261,6 +261,34 @@ async fn relaunch(app: tauri::AppHandle, daemon: State<'_, Daemon>) -> Result<()
     Ok(())
 }
 
+/// The window's close button. With "Keep running in the background" off, closing the window quits
+/// Tether (the service and its tray icon too); otherwise only the window goes and the service stays.
+/// Either way this process ends: nothing of the window keeps running.
+async fn close_main(app: tauri::AppHandle) {
+    let daemon = app.state::<Daemon>();
+    let keep = match tokio::time::timeout(
+        Duration::from_secs(2),
+        call(daemon.clone(), "settings_get".into(), json!({})),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s
+            .get("keep_running")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        // No answer: nothing to stop.
+        _ => true,
+    };
+    if !keep {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            call(daemon, "quit".into(), json!({})),
+        )
+        .await;
+    }
+    app.exit(0);
+}
+
 #[tauri::command]
 async fn choose_files(title: Option<String>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -367,6 +395,14 @@ fn main() {
     if !phone_screen {
         std::thread::spawn(sync_autostart);
     }
+    // The window only relays calls to the service: two threads, not one per CPU core.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build();
+    if let Ok(rt) = &runtime {
+        tauri::async_runtime::set(rt.handle().clone());
+    }
     tauri::Builder::default()
         .manage(Daemon::default())
         .manage(Clip::default())
@@ -377,6 +413,14 @@ fn main() {
             choose_files,
             call_window
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    tauri::async_runtime::spawn(close_main(window.app_handle().clone()));
+                }
+            }
+        })
         .setup(move |app| {
             if phone_screen {
                 return open_phone_screen(app);

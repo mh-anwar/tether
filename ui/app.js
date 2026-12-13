@@ -356,6 +356,8 @@ function render() {
     return;
   }
   if (!state.deviceId) return renderPairPage(app);
+  if (!viewAllowed(state.view)) state.view = homeView();
+  if (!featureOn('notifications')) state.feedOpen = false;
   if (!$('.rail', app)) buildLayout(app);
   app.className = `app ${['files', 'contacts', 'keyboard', 'devices'].includes(state.view) ? 'view-tools' : ''} ${state.feedOpen ? 'feed-open' : 'no-feed'} ${state.view === 'apps' ? 'view-apps' : ''} ${state.view === 'photos' ? 'view-photos' : ''} ${state.view === 'settings' ? 'view-settings' : ''} ${state.view === 'calls' ? 'view-calls' : ''}`;
   renderRail();
@@ -499,15 +501,15 @@ function renderRail() {
     mediaCard(),
     // Every button has its name as a label too: narrow windows hide the words and show only icons.
     h('nav', { class: 'nav', 'aria-label': 'Pages' },
-      navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
-      navButton('calls', 'Calls', 'call', missedCalls() ? `${missedCalls()} missed` : ''),
-      navButton('apps', 'Apps', 'apps'),
-      navButton('photos', 'Photos', 'image'),
-      navButton('files', 'Files', 'folder'),
+      featureOn('messages') && navButton('messages', 'Messages', 'message', unread ? `${unread} unread` : ''),
+      featureOn('calls') && navButton('calls', 'Calls', 'call', missedCalls() ? `${missedCalls()} missed` : ''),
+      featureOn('apps') && navButton('apps', 'Apps', 'apps'),
+      featureOn('files') && navButton('photos', 'Photos', 'image'),
+      featureOn('files') && navButton('files', 'Files', 'folder'),
       navButton('contacts', 'Contacts', 'user'),
       navButton('keyboard', 'Keyboard', 'keyboard'),
       navButton('devices', 'Devices', 'phone'),
-      h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), 'aria-label': notes ? `Notifications, ${notes}` : 'Notifications',
+      featureOn('notifications') && h('button', { 'data-key': 'nav-notifications', 'aria-pressed': String(state.feedOpen), 'aria-label': notes ? `Notifications, ${notes}` : 'Notifications',
         title: state.feedOpen ? 'Hide notifications' : 'Show notifications', onclick: toggleFeed }, icon('bell'), h('span', { class: 'label', text: 'Notifications' }),
         notes ? h('span', { class: 'count label', text: String(notes) }) : null),
       navButton('settings', 'Settings', 'settings')),
@@ -1111,7 +1113,7 @@ function commandsEditor(commands, flatpak) {
 }
 
 const SETTINGS_TABS = [['general', 'General'], ['notifications', 'Notifications'], ['calls', 'Calls'],
-  ['access', 'Phone access'], ['files', 'Sharing'], ['connection', 'Connection'], ['agents', 'Agents']];
+  ['access', 'Phone access'], ['files', 'Sharing'], ['connection', 'Connection'], ['features', 'Features'], ['agents', 'Agents']];
 function settingsTabs() {
   const pick = (id, focus) => {
     settings.tab = id; savePref('tether.settingsTab', id); renderSettings();
@@ -1172,15 +1174,16 @@ async function quitTether() {
 function settingsPanel(s, d, flatpak) {
   const addr = h('input', { type: 'text', 'data-key': 'set-address', placeholder: '192.168.1.20', 'aria-label': "Phone's address" });
   switch (settings.tab) {
+    case 'features': return featuresPanel(s);
     case 'notifications': return [
-      group('From your phone', '',
+      !featureOn('notifications') ? featureOffNote('notifications') : group('From your phone', '',
         settingSwitch('mirror_notifications', 'Show phone notifications on this computer', 'They always show in the Tether window.'),
         ...quietSettings()),
       // The sandbox's filtered session bus can't watch other apps' notifications.
       flatpak ? null : group('To your phone', '',
         settingSwitch('send_notifications', "Send this computer's notifications to the phone", 'Off until you turn it on. Tether notifications are excluded.'),
         settingText('notification_blocklist', 'Apps that stay on this computer', 'Notifications from these apps are not sent to the phone.', 'Save', true))];
-    case 'calls': return [
+    case 'calls': return !featureOn('calls') ? [featureOffNote('calls')] : [
       callsReadiness(),
       group('During phone calls', 'What happens to music and videos playing on this computer.',
         h('div', { class: 'setting row-setting' }, h('label', { for: 'pause-media' }, h('b', { text: 'Players on this computer' }), h('small', { text: 'Music and videos you were playing.' })),
@@ -1195,7 +1198,7 @@ function settingsPanel(s, d, flatpak) {
         settingSwitch('allow_volume', 'Change the volume'),
         settingSwitch('allow_ring', 'Ring this computer')),
       commandsEditor(s.commands || [], flatpak),
-      group('Phone apps', 'How phone apps reach this computer.',
+      featureOn('apps') && group('Phone apps', 'How phone apps reach this computer.',
         // A Flatpak without adb and scrcpy (Flathub's) has no other way, so there's nothing to switch.
         s.screen_only ? h('div', { class: 'setting', 'data-key': 'set-screen-only' }, h('b', { text: 'The Tether app on your phone' }),
           h('small', { text: "The phone shares its screen with no developer settings, and apps open in one Phone screen window. Wireless debugging isn't available in this copy of Tether." }))
@@ -1206,7 +1209,6 @@ function settingsPanel(s, d, flatpak) {
           h('div', { class: 'field-row' }, h('button', { class: 'btn', 'data-key': 'set-screen-forget', onclick: forgetScreen }, 'Forget the Tether app'))) : null)];
     case 'agents': return agentsPanel(s);
     case 'files': return [
-      group('Clipboard', '', settingSwitch('clipboard_sync', 'Share the clipboard', 'What you copy on one is ready to paste on the other.')),
       group('Files', '', settingText('downloads_dir', 'Save files from the phone in', flatpak ? 'The whole path of a folder inside Downloads.' : 'The whole path of a folder.'))];
     case 'connection': return [
       group('Finding your phone', `Tether finds your phone by itself on the same Wi-Fi. On a network where it can't (a VPN, some office or guest Wi-Fi), add the phone's address. ${PHONE_ADDRESS_HINT}`,
@@ -1228,7 +1230,10 @@ function settingsPanel(s, d, flatpak) {
       s.tray_missing && !s.tray_note_dismissed ? trayNote() : null,
       group('This computer', '',
         settingText('device_name', 'Name', 'What your phone calls this computer.'),
-        settingSwitch('autostart', 'Start Tether when I log in', 'Texts, notifications and the clipboard keep working with the window closed.')),
+        settingSwitch('autostart', 'Start Tether when I log in', 'Texts, notifications and the clipboard keep working with the window closed.'),
+        settingSwitch('keep_running', 'Keep running in the background when the window is closed',
+          s.keep_running ? 'On: closing this window leaves Tether running, with its tray icon, so texts and notifications still arrive.'
+            : 'Off: closing this window quits Tether. Nothing arrives until you open it again.')),
       group('Updates', '',
         flatpak ? null : settingSwitch('auto_update', 'Install new versions by themselves', 'Off: Tether still tells you when there is one.'),
         state.update?.kind === 'store' ? h('p', { class: 'sub', text: 'Your software store keeps Tether up to date.' })
@@ -1237,9 +1242,9 @@ function settingsPanel(s, d, flatpak) {
       group('Window', '',
         h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Column widths' }), h('small', { text: 'Drag the edge of a column to resize it.' })),
           h('button', { class: 'btn', 'data-key': 'reset-widths', onclick: () => { resetWidths(); toast('Column widths reset'); } }, 'Reset')),
-        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: "Stops texts, notifications and the clipboard until you open Tether again. The tray icon's menu has this too." })),
+        h('div', { class: 'setting row-setting' }, h('span', {}, h('b', { text: 'Quit Tether' }), h('small', { text: `Stops texts, notifications and the clipboard until you open Tether again${s.autostart ? ' or log in again' : ''}. The tray icon's menu has this too.` })),
           h('button', { class: 'btn', 'data-key': 'quit-tether', onclick: quitTether }, 'Quit'))),
-      messagesSettings(s)];
+      featureOn('messages') ? messagesSettings(s) : null];
   }
 }
 
@@ -1452,7 +1457,8 @@ const apps = {
 };
 
 function showView(view) {
-  state.view = view;
+  state.view = viewAllowed(view) ? view : homeView();
+  view = state.view;
   clearTimeout(apps.timer);
   if (view === 'apps') pollApps();
   if (view === 'photos' && photos.status !== 'ready') loadPhotos();
@@ -2170,37 +2176,37 @@ function commands() {
   const live = d && d.connected;
   const player = activePlayer();
   const cmds = [
-    { label: 'New message', sub: 'Ctrl+N', icon: 'plus', run: () => openNew() },
+    { label: 'New message', sub: 'Ctrl+N', icon: 'plus', run: () => openNew(), feature: 'messages' },
     live && { label: 'Send text or link', icon: 'send', run: sendTextOrLink },
     live && { label: 'Ring my phone', icon: 'ring', run: ringPhone },
     live && { label: 'Ping my phone', icon: 'bolt', run: () => quick('ping', 'Ping sent') },
-    live && player && { label: player.is_playing ? `Pause ${player.title}` : `Play ${player.title}`, sub: player.name, icon: player.is_playing ? 'pause' : 'play', run: () => mediaAction(player, 'PlayPause') },
-    live && player && player.can_go_next && { label: 'Next song', sub: player.name, icon: 'next', run: () => mediaAction(player, 'Next') },
-    state.call?.state === 'ringing' && { label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
+    live && player && { feature: 'media', label: player.is_playing ? `Pause ${player.title}` : `Play ${player.title}`, sub: player.name, icon: player.is_playing ? 'pause' : 'play', run: () => mediaAction(player, 'PlayPause') },
+    live && player && player.can_go_next && { feature: 'media', label: 'Next song', sub: player.name, icon: 'next', run: () => mediaAction(player, 'Next') },
+    state.call?.state === 'ringing' && { feature: 'calls', label: 'Mute the ringing call', icon: 'mute', run: () => quick('mute', 'Ringer muted') },
     { label: 'Look for my phone', icon: 'refresh', run: () => quick('refresh', 'Looking for your phone', true, 'progress') },
-    { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: toggleFeed },
+    { label: state.feedOpen ? 'Hide notifications' : 'Show notifications', icon: 'bell', run: toggleFeed, feature: 'notifications' },
     { label: 'Check for updates', icon: 'download', run: checkForUpdates },
     recentCode() && { label: `Copy code ${recentCode().code}`, sub: recentCode().from, icon: 'key', run: () => copy(recentCode().code, 'Code copied') },
   ].filter(Boolean);
-  cmds.unshift(...activeCallCommands());
-  cmds.push({ label: 'Show phone apps', icon: 'apps', run: () => showView('apps') });
-  cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos') });
-  cmds.push({ label: 'Show calls', sub: 'Recent calls and the dialer', icon: 'call', run: () => showView('calls') });
+  if (featureOn('calls')) cmds.unshift(...activeCallCommands());
+  cmds.push({ label: 'Show phone apps', icon: 'apps', run: () => showView('apps'), feature: 'apps' });
+  cmds.push({ label: 'Show phone photos', icon: 'image', run: () => showView('photos'), feature: 'files' });
+  cmds.push({ label: 'Show calls', sub: 'Recent calls and the dialer', icon: 'call', run: () => showView('calls'), feature: 'calls' });
   // After the everyday commands: the palette shows nine before anything is typed.
-  if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto });
+  if (canTakePhoto(d)) cmds.push({ label: 'Take a photo', sub: 'With the phone\'s camera', icon: 'camera', run: takePhoto, feature: 'files' });
   for (const [view, label, glyph] of [['files', 'Browse phone files', 'folder'], ['contacts', 'Show contacts', 'user'], ['keyboard', 'Type on the phone', 'keyboard'], ['devices', 'Show devices', 'phone']])
-    cmds.push({ label, icon: glyph, run: () => showView(view) });
+    cmds.push({ label, icon: glyph, run: () => showView(view), feature: VIEW_FEATURE[view] });
   cmds.push({ label: 'Settings', icon: 'settings', run: () => showView('settings') });
   cmds.push({ label: 'Quit Tether', sub: 'Stops it until you open it again', icon: 'x', run: quitTether });
-  const quietCmd = quietCommand(); if (quietCmd) cmds.push(quietCmd);
-  if (apps.status?.device) {
+  const quietCmd = quietCommand(); if (quietCmd && featureOn('notifications')) cmds.push(quietCmd);
+  if (apps.status?.device && featureOn('apps')) {
     cmds.push({ label: 'Show phone screen', icon: 'phone', run: () => openApp(null) });
     for (const a of apps.list || []) cmds.push({ label: `Open ${a.name}`, sub: 'Phone app', icon: 'apps', run: () => openApp(a) });
   }
-  for (const m of heads()) cmds.push({ label: threadTitle(m.addresses), sub: 'Conversation', icon: 'message', run: () => selectThread(m.thread_id) });
-  for (const c of state.contacts) cmds.push({ label: `Text ${c.name}`, sub: prettyNumber(c.number), icon: 'send', run: () => openNew(c) });
-  cmds.push(...dialCommands());
-  return cmds;
+  for (const m of heads()) cmds.push({ label: threadTitle(m.addresses), sub: 'Conversation', icon: 'message', run: () => selectThread(m.thread_id), feature: 'messages' });
+  for (const c of state.contacts) cmds.push({ label: `Text ${c.name}`, sub: prettyNumber(c.number), icon: 'send', run: () => openNew(c), feature: 'messages' });
+  if (featureOn('calls')) cmds.push(...dialCommands());
+  return featureCommands(cmds);
 }
 
 function openPalette() {
@@ -2249,7 +2255,7 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'p')) { e.preventDefault(); openPalette(); }
-  else if (mod && e.key === 'n' && state.deviceId) { e.preventDefault(); openNew(); }
+  else if (mod && e.key === 'n' && state.deviceId && featureOn('messages')) { e.preventDefault(); openNew(); }
   else if (e.key === 'Escape' && state.feedOpen && window.innerWidth <= 1180) toggleFeed();
 });
 

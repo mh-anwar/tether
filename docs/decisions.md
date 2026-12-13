@@ -105,6 +105,25 @@
   screen read as a glitch.
 - **Positioning**: Tether's reason to exist is what other KDE Connect desktops can't do (phone apps, calls),
   not a nicer copy of what they do. See positioning.md.
+- **Features can be turned off, and off means stopped** (Settings > Features, 2026-12): the feature's
+  packet types leave our capabilities (the phone unloads its plugin), the service drops them and refuses to
+  send them, and its daemon task doesn't start. Hiding a page alone would leave the phone syncing texts and
+  the cache growing. Contacts stay on whatever is off: calls, notifications and the Contacts page use names.
+- **Messages stays on by default.** Phone Link and KDE Connect both lead with texts, and texts are what
+  people find missing on Linux; once the phone is linked the cost is small (texts come when they change,
+  not on a timer). Turning it off is one switch in Features for the people who don't use it.
+- **Feature changes restart the service** instead of applying live: capabilities only reach the phone in
+  the identity exchange when it connects, so a reconnect is needed anyway, and one start-up path is
+  simpler than stopping and starting each subsystem.
+- **Keep running in the background is on by default**: the tray, texts and notifications are why Tether
+  runs at all. Off, the close button quits everything (service and tray), for people who only want the
+  phone while the window is open.
+- **Event-driven over polling, where the platform gives events** (2026-12; numbers in performance.md):
+  XFixes for the X11 clipboard, `pactl subscribe` for volume, NameOwnerChanged for the tray watcher and
+  calls services, narrow D-Bus match rules for desktop players. Kept on timers: Wayland's clipboard (no
+  change signal for background apps through arboard), and the service's 5 s maintenance tick (pair
+  timeouts, redials, sleep and network checks; replacing it needs netlink and logind together, see
+  performance.md).
 
 ## Agents (`tether mcp`, 2026-12)
 - **MCP over stdio, written with serde_json, not the official Rust SDK (rmcp).** The server is one

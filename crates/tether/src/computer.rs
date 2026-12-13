@@ -41,10 +41,57 @@ fn enabled(cfg: &crate::config::Config, kind: &str) -> bool {
         _ => true,
     }
 }
+/// Set when the sound server reported a change (or nobody is watching it), so the next round reads
+/// the outputs again.
+static VOLUME_CHANGED: AtomicBool = AtomicBool::new(true);
+/// `pactl subscribe` is running and will say when something changed.
+static VOLUME_WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// Follows the sound server's change events, so the outputs are read when something changed rather
+/// than with two helper programs every three seconds. Ends when the server goes away; the caller
+/// starts it again on a later round.
+async fn watch_volume() {
+    use tokio::io::AsyncBufReadExt;
+    let child = Command::new("pactl")
+        .arg("subscribe")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn();
+    let Ok(mut child) = child else { return };
+    let Some(out) = child.stdout.take() else {
+        return;
+    };
+    let mut lines = tokio::io::BufReader::new(out).lines();
+    let changed = |line: &str| {
+        // "Event 'change' on sink #52", "... on server": volume, mute or the default output.
+        if line.contains(" sink #") || line.contains(" server") {
+            VOLUME_CHANGED.store(true, Ordering::Relaxed);
+        }
+    };
+    // pactl stays quiet until something changes, and quits at once when there's no sound server:
+    // still running after a second means it is following the server.
+    match tokio::time::timeout(Duration::from_secs(1), lines.next_line()).await {
+        Ok(Ok(Some(line))) => changed(&line),
+        Ok(_) => return,
+        Err(_) => {}
+    }
+    VOLUME_WATCHED.store(true, Ordering::Relaxed);
+    while let Ok(Some(line)) = lines.next_line().await {
+        changed(&line);
+    }
+    VOLUME_WATCHED.store(false, Ordering::Relaxed);
+    VOLUME_CHANGED.store(true, Ordering::Relaxed);
+}
+
 pub async fn run(service: Service) {
     let mut events = service.subscribe();
     let mut tick = tokio::time::interval(Duration::from_secs(3));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous = String::new();
+    let mut sinks_seen: Vec<systemvolume::Sink> = vec![];
+    let mut watcher: Option<(tokio::task::JoinHandle<()>, std::time::Instant)> = None;
     loop {
         tokio::select! {
         event=events.recv()=>match event {
@@ -58,10 +105,28 @@ pub async fn run(service: Service) {
         _=>{},
         },
         _=tick.tick()=> {
-        // Reading the state runs pactl twice and opens a D-Bus connection; nobody to tell, no work.
-        // A phone that connects gets the state from the Device event above.
-        if !any_phone_listening(&service.devices()) { previous.clear(); continue; }
-        let mut packets=state_packets().await;
+        // Nobody to tell: no helper programs, no D-Bus calls, no config reads. A phone that
+        // connects gets the state from the Device event above.
+        let cfg = if any_phone_listening(&service.devices()) { crate::config::Config::load().ok() } else { None };
+        // Volume is followed only while a phone may change it: no pactl at all otherwise.
+        if !cfg.as_ref().is_some_and(|c| c.allow_volume) {
+            if let Some((w, _)) = watcher.take() { w.abort(); }
+            VOLUME_WATCHED.store(false, Ordering::Relaxed);
+            sinks_seen.clear();
+        }
+        let Some(cfg) = cfg else { previous.clear(); continue; };
+        if cfg.allow_volume {
+            if watcher.as_ref().is_none_or(|(w, at)| w.is_finished() && at.elapsed() > Duration::from_secs(60)) {
+                // Read once now: changes while nobody watched weren't reported.
+                VOLUME_WATCHED.store(false, Ordering::Relaxed);
+                VOLUME_CHANGED.store(true, Ordering::Relaxed);
+                watcher = Some((tokio::spawn(watch_volume()), std::time::Instant::now()));
+            }
+            if !VOLUME_WATCHED.load(Ordering::Relaxed) || VOLUME_CHANGED.swap(false, Ordering::Relaxed) {
+                sinks_seen = sinks().await;
+            }
+        }
+        let mut packets=state_packets_for(&cfg, &sinks_seen).await;
         for packet in &mut packets { packet.id = 0; }
         let signature=serde_json::to_string(&packets).unwrap_or_default();
         if signature!=previous { previous=signature; broadcast(&service,packets,None); }
@@ -89,12 +154,23 @@ async fn state_packets() -> Vec<Packet> {
     let Ok(cfg) = crate::config::Config::load() else {
         return vec![];
     };
+    let sinks = if cfg.allow_volume {
+        sinks().await
+    } else {
+        vec![]
+    };
+    state_packets_for(&cfg, &sinks).await
+}
+async fn state_packets_for(
+    cfg: &crate::config::Config,
+    sinks: &[systemvolume::Sink],
+) -> Vec<Packet> {
     let mut packets = vec![];
     if cfg.allow_commands {
         packets.push(runcommand::list(&cfg.commands));
     }
     if cfg.allow_volume {
-        packets.push(systemvolume::list(&sinks().await));
+        packets.push(systemvolume::list(sinks));
     }
     if cfg.allow_lock {
         if let Some(locked) = locked().await {
@@ -259,7 +335,14 @@ fn notify(title: &str, body: &str) {
     });
 }
 async fn screensaver() -> Option<zbus::Proxy<'static>> {
-    let conn = zbus::Connection::session().await.ok()?;
+    // One connection for the service's life: the lock state is read every few seconds while a
+    // phone is connected, and a new connection each time is a full bus handshake.
+    static CONN: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+    let conn = CONN
+        .get_or_try_init(zbus::Connection::session)
+        .await
+        .ok()?
+        .clone();
     zbus::Proxy::new_owned(
         conn,
         "org.freedesktop.ScreenSaver",

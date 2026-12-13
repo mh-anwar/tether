@@ -57,6 +57,17 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// How long to sleep before looking again: until the next text is due, but at most a minute (the
+/// clock that sleeps stops while the computer is suspended, and a text due during a suspend should
+/// go soon after waking). None: nothing is waiting for its time, so no timer at all.
+fn next_look(list: &[Scheduled], now: i64) -> Option<Duration> {
+    list.iter()
+        .filter(|s| s.state == State::Scheduled && s.at > now)
+        .map(|s| s.at - now)
+        .min()
+        .map(|ms| Duration::from_millis(ms.clamp(0, 60_000) as u64))
+}
+
 pub fn is_due(s: &Scheduled, now: i64) -> bool {
     s.state == State::Scheduled && s.at <= now
 }
@@ -317,11 +328,18 @@ pub async fn run(service: Service) {
         return;
     }
     let mut events = service.subscribe();
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    // A deadline, not a duration: other events wake the loop without moving it.
+    let mut deadline = Some(tokio::time::Instant::now());
     let mut last_view = Value::Null;
     loop {
+        let timer = async {
+            match deadline {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            _ = tick.tick() => {}
+            _ = timer => {}
             _ = CHANGED.notified() => {}
             e = events.recv() => match e {
                 // A phone came back: send what waited for it right away.
@@ -348,11 +366,16 @@ pub async fn run(service: Service) {
                 },
                 |list| save(&path, list),
             );
-            Ok((sent, view(&s.list, now, &connected)))
+            Ok((
+                sent,
+                view(&s.list, now, &connected),
+                next_look(&s.list, now),
+            ))
         });
-        let Ok((sent, now_view)) = result else {
+        let Ok((sent, now_view, next)) = result else {
             continue;
         };
+        deadline = next.map(|d| tokio::time::Instant::now() + d);
         if !sent.is_empty() {
             info!("sent {} scheduled texts", sent.len());
         }
@@ -380,6 +403,27 @@ mod tests {
             at,
             state: State::Scheduled,
         }
+    }
+
+    #[test]
+    fn sleeps_until_the_next_text_and_not_at_all_without_one() {
+        let now = 1_000_000;
+        assert_eq!(next_look(&[], now), None);
+        let soon = item("a", "p", now + 10_000);
+        let later = item("b", "p", now + 3_600_000);
+        assert_eq!(
+            next_look(&[later.clone(), soon], now),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            next_look(std::slice::from_ref(&later), now),
+            Some(Duration::from_secs(60))
+        );
+        let mut sending = item("c", "p", now + 5_000);
+        sending.state = State::Sending;
+        assert_eq!(next_look(&[sending], now), None);
+        // Due already (its phone is away): the phone coming back wakes the loop, not the clock.
+        assert_eq!(next_look(&[item("d", "p", now - 1)], now), None);
     }
 
     fn temp_path() -> PathBuf {

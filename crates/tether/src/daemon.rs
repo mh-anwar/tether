@@ -19,27 +19,50 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
         eprintln!("Tether is already running.");
         return Ok(());
     }
+    crate::config::set_running_features(cfg.features);
     let service = Service::start(cfg.core()).await?;
     info!("running as \"{}\"", service.identity().device_name);
+    let off = cfg.features_off();
+    if !off.is_empty() || !cfg.features.apps {
+        let mut names: Vec<&str> = off.iter().map(|f| f.label()).collect();
+        if !cfg.features.apps {
+            names.push("Phone apps");
+        }
+        info!("turned off: {}", names.join(", "));
+    }
     crate::notify::ENABLED.store(
         cfg.mirror_notifications,
         std::sync::atomic::Ordering::Relaxed,
     );
     crate::notify::set_quiet(cfg.quiet_mode, cfg.quiet_interval);
+    // Pairing requests and calls pop up through it too, so it runs with Notifications off; the
+    // service drops the phone's notifications before they reach it.
     tokio::spawn(crate::notify::mirror(service.clone()));
-    tokio::spawn(crate::schedule::run(service.clone()));
-    tokio::spawn(crate::mprisd::run(service.clone()));
+    // Each of these only starts for a feature that is on: off means no task, no timer, no D-Bus
+    // connection.
+    if cfg.features.messages {
+        tokio::spawn(crate::schedule::run(service.clone()));
+    }
+    if cfg.features.media {
+        tokio::spawn(crate::mprisd::run(service.clone()));
+    }
+    // Media control, and pausing desktop players during calls; it decides which it serves.
     tokio::spawn(crate::desktopmedia::run(service.clone()));
-    tokio::spawn(crate::sendnotifications::run(service.clone()));
+    // A bus monitor sees every reply on the session bus; only worth it when asked for.
+    if cfg.send_notifications {
+        tokio::spawn(crate::sendnotifications::run(service.clone()));
+    }
     tokio::spawn(crate::received::run(service.clone()));
     tokio::spawn(crate::computer::run(service.clone()));
-    tokio::spawn(crate::calls::run(service.clone()));
+    if cfg.features.calls {
+        tokio::spawn(crate::calls::run(service.clone()));
+    }
     tokio::spawn(crate::agents::watch(service.clone()));
     if cfg.clipboard_sync {
         crate::clipsync::start(service.clone());
     }
     crate::tray::start(service.clone());
-    crate::apps::refresh_menu_entries();
+    crate::apps::refresh_menu_entries(cfg.features.apps);
     crate::update::start(cfg.update_url.clone(), cfg.auto_update);
     let path = crate::socket_path();
     // A login service is stopped with SIGTERM; leave no socket behind for clients to hit.

@@ -81,7 +81,8 @@ Traps that already cost time. Add new ones here with the symptom first.
   Rule: when the UI applies a reply and events about the same thing, the service's current state wins.
 - **`mdns_discovery_uses_tls_and_pairing` times out on this box**: another process holds UDP 5353 (an `adb`
   server started with mDNS, avahi) and answers or swallows the query. `ss -ulpn | grep 5353` shows who; it
-  passes on CI. Don't stop someone's adb server for it.
+  passes on CI. Don't stop someone's adb server for it; to run it here anyway, give it its own network:
+  `sudo unshare -n sh -c 'ip link set lo up; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups <test binary> mdns'`.
 - **`phone_cancels_mid_request_then_pairs` (and any test that re-pairs right after `paired()`) failed one run
   in eight**: the simulator's greeting (battery, player list, the track, the cover) was still arriving after
   the test asked to pair again, and a packet from a device that isn't paired cancels its pairing request
@@ -366,3 +367,14 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **`mdns_discovery_uses_tls_and_pairing` times out after Android work on the same machine**: the adb
   server (started by any `adb` command, for example for an emulator) listens on UDP 5353 for its own
   mDNS and takes the test's unicast queries. `adb kill-server`, then run the test again.
+
+## Idle cost and features
+- **`pactl subscribe` prints nothing for minutes**: it writes a line only when something changes, so
+  waiting for its first line to know it works hangs. `computer.rs` counts it as working once it is still
+  running after a second.
+- **`tether clip` says clipboard sync is turned off**: off means the phone was told we have no clipboard,
+  so it would drop what we send; the CLI refuses instead. The e2e test support starts the daemon with
+  `clipboard_sync` off, so tests that use the clipboard turn it on.
+- **A wakeup count that doesn't move after removing a timer**: something else on the same thread still
+  ticks. `testing/perf/measure.py` lists wakeups per thread name; the tokio workers carry everything async,
+  and `zruntime` is zbus's own thread.
