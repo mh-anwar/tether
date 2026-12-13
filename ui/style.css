@@ -513,7 +513,8 @@ h2 { font-size: 14px; }
 .app.view-settings .list, .app.view-settings .thread { display: none; }
 .app.view-settings .settings-page { display: flex; flex-direction: column; grid-column: 2 / span 2; min-width: 0; overflow-y: auto; }
 .settings-head { display: grid; gap: 14px; padding-bottom: 0 !important; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 2; background: var(--bg-raised); }
-.settings-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; }
+/* Wraps instead of scrolling: a hidden scrollbar cut the last tabs off with no cue when the side panel was open. */
+.settings-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -4px; }
 .settings-tabs button {
   border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13.5px; padding: 8px 10px 10px;
   border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; white-space: nowrap; cursor: pointer;

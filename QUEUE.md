@@ -9,21 +9,31 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
 ## Waiting on the owner
 
 - Q20 **Launch plan** (docs/positioning.md, "Going viral"): order agreed: public repo (done), Flathub,
-  demo video, then posts. 2026-12-06: Flathub is the owner's own step (Q17); v1.2.0 is the release to
-  launch with. Next for the owner: Flathub by hand or our own Flatpak repo (Q47), then the demo video.
-- Q17 **Flathub submission, by the owner** (docs/flathub.md, "Flathub's rules"): Flathub forbids
-  agent-written manifests and agent-opened or agent-answered submission PRs, wants AI-generated parts of
-  the app disclosed, everything built from source, and a longer public history. Owner decides: submit
-  personally now (expect questions on history and AI use), wait a few months of public releases, or ship
-  our own Flatpak repo first (Q47).
-- [~] Q39 **Phone apps without wireless debugging** (2026-12-06): the companion app "Tether Screen"
-  (android/tether-screen, docs/companion-app.md) and the desktop side are built, behind Settings > Phone
-  access > "Use Tether Screen (experimental)". Verified on an Android 14 emulator against the real daemon
-  and window: pairing, app list with icons, launch, live picture, taps, typing, back/home, scrolling,
-  rotation, turning sharing down, reconnecting. adb stays as the Advanced path. Waits on the owner: a
-  release (or pre-release) so the APK gets attached (android.yml does it), then install it on the phone
-  and try the steps; then decide whether the switch stops being experimental. The release signing key is
-  backed up outside the repo and stored as GitHub secrets (TETHER_SCREEN_*).
+  demo video, then posts. 2026-12-12: our own Flatpak repository is live (Q47), so people can install and
+  get updates without Flathub; the launch release is now 1.3.0 (Q48). Next for the owner: the demo video.
+- Q17 **Flathub submission, by the owner** (docs/flathub.md, "Flathub's rules"; the owner's checklist is
+  docs/flathub-submission.md): Flathub forbids agent-written manifests and agent-opened or agent-answered
+  submission PRs, wants AI-generated parts disclosed, everything built from source, and a longer public
+  history. 2026-12-12: the app side is ready (a build without adb and scrcpy works through the Tether app
+  on the phone; metainfo complete). Recommendation: submit personally after a few months of public
+  releases; until then the own repository covers installs and updates.
+- Q48 **Release 1.3.0** (2026-12-12): everything merged on 2026-12-12 (Codes, the Tether app on the
+  phone, agents, Messages links, new look and Calls page, feature switches, speed). The release attaches
+  the signed `tether-android.apk` (android.yml) and publishes the Flatpak repository update. Waits on the
+  owner's go-ahead.
+- Q49 **Defaults to confirm** (2026-12-12), each with the current choice: a phone can only lock this
+  computer, never unlock it; agents can't see texts that look like sign-in codes unless their codes switch
+  is on; agents may text by exact contact name; link previews fetch only for saved contacts and your own
+  texts; Messages is on by default; turning Clipboard sync off also blocks `tether clip`; a feature switch
+  restarts the service; the Codes item shows before the phone app is set up; the Flatpak repository's
+  signing key lives only in a GitHub secret (an offline backup would need a new key).
+- [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
+  (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
+  path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
+  owner: release 1.3.0 (Q48), then install the APK, follow the app's four steps and open an app from the
+  computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
+  wording, sharing stopping when the phone locks. F-Droid submission (draft recipe in
+  docs/companion-app.md) after that check.
 - Q40 **Logo**: "Links" is applied; "Orbit" and "Leash" are in docs/logo/ (sheet.png). Owner to confirm.
 
 ## Needs a real phone
@@ -62,13 +72,24 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   summary shows on the owner's desktop and opens the notifications.
 - [~] Q29 **Auto-update**: the repo is public, so installed copies can see new releases. Done
   when: a copy of 1.1.0 or 1.2.0 on the owner's laptop offers the next release.
+- [ ] Q50 **Codes on the real phone** (2026-12-12): Aegis encrypted import shared from Aegis, the
+  codes on the computer matching the phone, Samsung's battery limits with codes only, the fingerprint
+  lock, camera scanning, "Scan a QR code on this screen" on GNOME Wayland (portal). docs/authenticator.md.
+- [ ] Q51 **Agents on a real desktop**: add Tether to Claude Code and Codex from Settings > Agents, ask one
+  to read a conversation and send a text, try Allow and Deny on the pop-up (docs/agents.md).
+- [ ] Q52 **Messages links on the real phone**: a link from a contact shows a preview, a sign-in code's
+  desktop pop-up offers Copy, texts read on the phone lose the unread dot when the window comes forward.
+- [ ] Q53 **Calls page and call window for real**: call history from the phone's call events, contact
+  pictures from the phone's vCards, the always-on-top call window on GNOME, KDE and i3.
+- [ ] Q54 **Feature switches on the real phone**: the KDE Connect app stops a plugin when Tether stops
+  advertising it; window memory and start-up on the laptop (`testing/perf/window.py`).
 
 ## Next
 
-- [~] Q41 **Window redesign** (2026-11-19): tabbed Settings, Devices page that leads with what needs
-  fixing, Notifications panel closed until opened, draggable column widths, Quit in Settings and Ctrl+K,
-  tray tooltip names the right-click menu. Checked by the WebDriver tests and screenshots under Xvfb.
-  Done when: the owner is happy with it on their laptop.
+- [~] Q41 **Window redesign**: 2026-11-19 tabbed Settings and layout; 2026-12-12 new look (#31: tokens,
+  light and dark, Calls page with history and dialer, call window, contact pictures). Next: a bolder second
+  pass on the window and a design pass on the phone app's screens (they are plain), aiming clearly past
+  Phone Link. Done when: the owner is happy with it on their laptop and phone.
 - [~] Q4 **Calls on the PC**: Bluetooth hands-free (BlueZ + PipeWire HFP, the computer as the headset) for
   audio, answer, decline, hang up and dial; call banner in the window. KDE Connect only reports calls, so
   this is a separate channel (see docs/decisions.md). Done when: a call to the phone is answered and heard
@@ -82,10 +103,19 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   (SwapCalls), call rows and a tooltip line in the tray, Call back / Send a text on missed-call
   pop-ups, decline with a text, and a "Calls through this computer" status in Settings, Calls. Checked against fakes only; on the real phone also
   check that the keypad reaches phone menus, Mute silences the far end, and Switch works.
-- [ ] Q47 **Our own Flatpak repository** (idea, 2026-12-06): CI builds and signs a Flatpak repo, served
-  from GitHub Pages, installed from a `.flatpakref` link; GNOME Software and Discover then update Tether
-  like a store app. Gives store-style installs without Flathub. Done when: a fresh desktop installs from
-  the link and gets the next release as an update.
+- [~] Q47 **Our own Flatpak repository** (#27): built and signed by CI after each release, served at
+  https://mh-anwar.github.io/tether/ (install link `tether.flatpakref`), published for v1.2.0. Tested in a
+  container (install, then update 1.1.0 to 1.2.0). Done when: a fresh desktop installs from the link and
+  gets the next release as an update.
+- [~] Q55 **Codes** (#32, in progress 2026-12-12): authenticator in the phone app, Codes page, `tether
+  code`, imports from Aegis and other apps, and an agents tool behind its own switch.
+- [ ] Q56 **Lighter still** (docs/performance.md): the core's 5 s maintenance tick to netlink (network
+  changes) and logind PrepareForSleep (suspend); Wayland clipboard without the 1 s check (data-control
+  protocol where offered); hide Flatpak portal shortcuts while Phone apps is off.
+- [ ] Q57 **Flaky tests**: `edge_e2e::announcement_from_a_connected_phone_redials` timed out once in CI
+  (passes locally every time; three greetings in its log suggest an extra redial), and
+  `phone_cancels_mid_request_then_pairs` timed out once in 14 runs on a busy machine. Done when: each
+  passes 20 runs in a row under load or its race is fixed.
 
 ## Later
 
@@ -96,6 +126,12 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   on a pinned app opens it in that app on the phone.
 - [ ] Q16 **Forked Android app** only if a feature can't go through KDE Connect (for example call control
   without Bluetooth).
+- [ ] Q58 **Phone screen window shape**: when the phone rotates, the picture turns but the window keeps
+  its portrait shape, so a landscape picture is small.
+- [ ] Q59 **Flathub polish**: phone notifications through the notification portal instead of
+  `--talk-name=org.freedesktop.Notifications` (if it handles inline replies and in-place updates); store
+  screenshots as windows at most 1000x700; adb from source (android-tools) for wireless debugging on
+  aarch64.
 
 ## Later (small leftovers, from the Dec 3 batch)
 
@@ -108,13 +144,22 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   buttons, and with calls on two phones "Use this computer" moves the sound of the first call listed.
   Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop.
   Done when: each is fixed or dropped with a reason.
-- [ ] Q46 **Two stand-in test scripts fail on this box before any change** (2026-12-06):
-  `testing/media/e2e.py` (the desktop stand-in never becomes ready) and `testing/computer/test_computer.py`
-  (times out waiting for its first step, needs `python-xlib`). Both fail the same way on `main`.
-  Done when: each passes here or is removed from docs/testing.md.
+- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): scheduled texts to a phone without the SMS
+  plugin retry every 5 s (needs a "blocked" state); scheduled texts to a new recipient can't be seen or
+  cancelled in the window; clipboard sync doesn't reconnect after the display goes away; X11 remote input
+  types nothing for newlines and is slow for non-Latin text; desktop players muted for a call stay muted
+  if Tether restarts mid-call; clear the link-preview cache on unpair; arrow keys between pictures in the
+  viewer.
 
 ## Done
 
+- 2026-12-12 (nine parallel agents, one PR each): Q46 stand-in scripts fixed and five of them in CI
+  (#26); bug hunt, 19 fixes including a phone being able to unlock the computer, idle polling, caches that
+  only grew and a window that stopped hearing service events (#28); Flathub readiness, our own signed
+  Flatpak repository and an aarch64 Flatpak (#27); AI agents through `tether mcp` with Settings > Agents
+  (#29); Messages: clickable links, link previews, search across texts, faster long threads (#30); new
+  look, Calls page, call window, contact pictures (#31); the Tether phone app release-ready and the
+  default for phone apps (#34); feature switches, real Quit, 12 to 18 times fewer idle wakeups (#33).
 - 2026-12-06 Q17a: the repo is public. Flatpak (Q17, our side): GNOME 51 runtime, adb and scrcpy bundled
   (no download for phone apps), store screenshots in the metainfo, Flathub's linter in the release build,
   notifications-to-phone stays hidden in the Flatpak (decision in docs/flathub.md). v1.2.0 released
