@@ -363,3 +363,6 @@ Traps that already cost time. Add new ones here with the symptom first.
 - **The emulator stops by itself after 30 minutes**: a background command in the agent's shell has a 30
   minute limit unless started with a longer timeout, and `adb install`ed apps were gone after the
   restart (cold boot without saving). Start it with the longest timeout and reinstall after a restart.
+- **`mdns_discovery_uses_tls_and_pairing` times out after Android work on the same machine**: the adb
+  server (started by any `adb` command, for example for an emulator) listens on UDP 5353 for its own
+  mDNS and takes the test's unicast queries. `adb kill-server`, then run the test again.
