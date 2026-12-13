@@ -31,7 +31,7 @@ function agentsPanel(s) {
         'A pop-up on this computer shows the text with Allow and Deny. No answer within a minute counts as Deny.', !on || !s.agents_send),
       dependentSwitch('agents_files', 'Files and clipboard', "Send files and links to your phone, read and set its clipboard.", !on),
       featureOn('codes')
-        ? dependentSwitch('agents_codes', 'Two-factor codes', 'From the authenticator on your phone, which asks you before it sends each one. Sign-in codes in texts stay hidden.', !on)
+        ? dependentSwitch('agents_codes', 'Two-factor codes', 'From the authenticator on your phone, which asks you before it sends each one.', !on)
         : dependentSwitch('agents_codes', 'Two-factor codes', 'Two-factor codes are turned off in Features.', true)),
     agentSetup(),
     agentActivity()];

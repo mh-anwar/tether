@@ -177,12 +177,12 @@ async fn agents_reach_the_phone_only_as_settings_allow() -> Result<()> {
     let r = m.tool("list_conversations", json!({"limit": 5})).await?;
     let convs = ok(&r)["conversations"].as_array().ok_or("no list")?.clone();
     assert!(!convs.is_empty() && convs.len() <= 5);
-    // The bank's sign-in code stays hidden from reading tools.
+    // Sign-in codes in texts are readable like any other text (the owner's call, 2026-12-12).
     let bank = convs
         .iter()
         .find(|c| c["with"][0]["number"] == "72045")
         .ok_or("no conversation with the bank")?;
-    assert!(!bank["last_message"]["text"]
+    assert!(bank["last_message"]["text"]
         .as_str()
         .is_some_and(|t| t.contains("482913")));
     let maya = convs
