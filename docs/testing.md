@@ -353,6 +353,14 @@ window tests that job runs the daemon-level stand-in scripts (media `e2e.py`, `t
 scripts and `tray_e2e.sh`): about 25 s together, they reuse its builds, and 15 runs in a row passed here.
 The X tray scripts, `media/window.sh` and the Docker interop run stay manual (a bar or window each, Docker).
 
+The simulator keeps the phone's rule for a new connection while it still holds a link (kdeconnect-android
+`LanLinkProvider.kt` `addOrUpdateLink`): within 300 ms of the old one ending, or while it hasn't noticed the
+end, the new connection only replaces the socket and it doesn't greet (no battery or signal); after
+`disconnect()` or a longer gap it greets again. `miss_next_close()` makes it miss the daemon closing the link
+(a computer that lost power), `answer_announcements(udp)` dials the daemon on each UDP announcement (put the
+socket's address in the daemon's `addresses`), and `Daemon::restart()` restarts the service on the same
+folders and port. `edge_e2e::restart_gets_battery_and_signal_again` uses all three.
+
 Readiness: `Simulator::with_capabilities(dir, incoming, outgoing)` supplies phone-perspective capability lists. `FAKE_PHONE_OMIT_CAPABILITIES=kdeconnect.sms.messages` removes comma-separated types in the demo peer. The protocol integration suite checks missing SMS through both APIs. `test_window.py` checks the checklist and shared missing-capability hints and saves `readiness.png` / `readiness-dark.png` with `d.save_screenshot`. Use `WD_DISPLAY`, `WD_PORT`, `TETHER_UI_DIR`, and `TETHER_SHOTS` for isolation. Android plugin switches and permissions still need a real phone check.
 mDNS codec and malformed-packet coverage lives in `tether_core::mdns`.
 `protocol_e2e` additionally queries the real daemon's DNS-SD responder, advertises a simulator over
@@ -375,6 +383,29 @@ testing/kdeconnect-peer/interop.py --build     # later runs without --build; --q
 ```
 It exits 1 if any scenario fails; `findings.json` in the log folder lists log lines that point at protocol
 mismatches even when every scenario passed.
+
+## Stock KDE Connect on the emulator
+The real Android app against a test daemon, for link and plugin behaviour the simulator can't prove. F-Droid
+builds `org.kde.kdeconnect_tp` from source; check the download's SHA-256 against F-Droid's `index-v2.json`
+and its `.asc` against F-Droid's key (37D2C98789D8311948394E3E41E7044E1DBA2E89) before installing.
+```sh
+A="adb -s emulator-5590"   # always name the emulator: a real phone may be attached too
+~/android-sdk/emulator/emulator -avd ts34 -read-only -no-window -no-audio -gpu swiftshader_indirect -port 5590 -no-snapshot &
+$A install -r org.kde.kdeconnect_tp_13706.apk
+for p in POST_NOTIFICATIONS READ_PHONE_STATE READ_CONTACTS; do $A shell pm grant org.kde.kdeconnect_tp android.permission.$p; done
+$A shell settings put secure enabled_notification_listeners org.kde.kdeconnect_tp/org.kde.kdeconnect.plugins.notifications.NotificationReceiver
+$A emu redir add udp:1716:1716   # our announcements reach the phone; it sees them from 10.0.2.2
+$A forward tcp:1716 tcp:1716     # our redials reach the phone's listener
+$A shell cmd notification post -t "Test title" testtag "Test body"   # a notification to mirror
+```
+Run the daemon with its own `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_RUNTIME_DIR`, `TETHER_BIND=127.0.0.1`
+(no LAN broadcast, no mDNS), `TETHER_PORT` in 1716..1764 but not 1716 (the phone dials 10.0.2.2:port, which is
+the host's loopback), and `"addresses":["127.0.0.1:1716"]` in config.json. Pair with `tether pair` and tap
+Accept in the app (`$A shell uiautomator dump` gives the button's bounds for `input tap`). `adb logcat` shows
+the app's link decisions: `Creating a new link` (plugins start, battery and signal sent) versus `Reusing same
+link` (socket swapped, nothing sent). The emulator's TLS handshake takes ~500 ms, so after a plain restart the
+phone has always let go first; to make it reuse the link, `kill -STOP` the running daemon, start a second one on
+a copy of its data folder (same identity) and another port and runtime folder, then `kill -KILL` the first.
 
 ## Agents (`tether mcp`)
 

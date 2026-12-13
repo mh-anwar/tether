@@ -30,9 +30,14 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
   by unit tests and the stand-in phone only.
 - [~] Q63 **Battery, signal and notifications missing after the service restarts**: seen on the owner's
-  laptop with 1.3.1: the phone reconnects at once but sends nothing for 6+ minutes. Branch
-  `t3/restart-state` (agent reproducing with stock KDE Connect on the emulator). Done when: after
-  `systemctl --user restart tether` the window shows battery, signal and notifications within seconds.
+  laptop with 1.3.1: the phone reconnects at once but sends nothing for 6+ minutes. Cause found and fixed
+  on `t3/restart-state` (#44): the phone took the new connection as a replacement for the old one and kept
+  its plugins running, so battery and signal never came again (protocol.md 8, "A replaced link"); Tether
+  now waits 1.5 s after start and reconnects once if no battery comes. Checked on the emulator with the
+  stock app. The emulator answered the notification request on the reused link, so the report's 0
+  notifications wasn't reproduced. Done when: three restarts in a row on the owner's laptop each show
+  battery, signal and notifications within ~5 s; if not, capture `journalctl --user -u tether` at debug
+  and `adb logcat | grep -E "LanLink|KDE/"` from the phone.
 - Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
   made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
   account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
@@ -97,7 +102,9 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q53 **Calls page and call window for real**: call history from the phone's call events, contact
   pictures from the phone's vCards, the always-on-top call window on GNOME, KDE and i3.
 - [ ] Q54 **Feature switches on the real phone**: the KDE Connect app stops a plugin when Tether stops
-  advertising it; window memory and start-up on the laptop (`testing/perf/window.py`).
+  advertising it; window memory and start-up on the laptop (`testing/perf/window.py`). The phone only
+  applies new capabilities on a fresh link, not on a replaced one (protocol.md 8, "A replaced link"); since
+  the restart fix (Q63) a restarted service gets a fresh link.
 
 ## Next
 
@@ -168,6 +175,10 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Done
 
+- 2026-12-13: after a service restart the phone reconnected but kept its battery and signal to itself
+  for minutes: it took the new connection as a replacement for the old one and didn't restart its
+  plugins. Tether now waits 1.5 s after start before reaching out, and reconnects once if no battery comes
+  (Q63 checks it on the real phone).
 - 2026-12-13: 1.3.0 released (#40), then 1.3.1 (#42) after the first real agent install on the
   owner's laptop: the 2-minute broadcast made a connected phone reconnect every 2 minutes; `tether
   update` now restarts the service; `tether-app --version`; INSTALL.md checks for an existing install.

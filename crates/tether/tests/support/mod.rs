@@ -17,6 +17,8 @@ pub struct Daemon {
     pub dir: PathBuf,
     child: Child,
     pub port: u16,
+    mdns: bool,
+    env: Vec<(String, std::ffi::OsString)>,
 }
 impl Drop for Daemon {
     fn drop(&mut self) {
@@ -63,8 +65,33 @@ pub async fn start_daemon_configured(
             break port;
         }
     };
-    let log = std::fs::File::create(dir.join("daemon.log"))?;
-    let child = Command::new(env!("CARGO_BIN_EXE_tether"))
+    let env: Vec<(String, std::ffi::OsString)> = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_os_string()))
+        .collect();
+    let child = spawn(&dir, port, mdns, &env)?;
+    let daemon = Daemon {
+        dir,
+        child,
+        port,
+        mdns,
+        env,
+    };
+    daemon.ready().await?;
+    Ok(daemon)
+}
+
+fn spawn(
+    dir: &std::path::Path,
+    port: u16,
+    mdns: bool,
+    env: &[(String, std::ffi::OsString)],
+) -> std::io::Result<Child> {
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("daemon.log"))?;
+    Command::new(env!("CARGO_BIN_EXE_tether"))
         .arg("daemon")
         .env("XDG_CONFIG_HOME", dir.join("cfg"))
         .env("XDG_DATA_HOME", dir.join("data"))
@@ -76,32 +103,41 @@ pub async fn start_daemon_configured(
         // Loopback only, so a real phone or KDE Connect on the LAN can't find or join a test run.
         // The mDNS test needs the real network and is the one exception.
         .env("TETHER_BIND", if mdns { "0.0.0.0" } else { "127.0.0.1" })
-        .envs(env.iter().copied())
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
-        .spawn()?;
-    let daemon = Daemon { dir, child, port };
-    tokio::time::timeout(WAIT, async {
-        loop {
-            if daemon.call("identity", json!({})).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-    })
-    .await
-    .map_err(|e| {
-        format!(
-            "daemon startup: {e}: {}",
-            std::fs::read_to_string(daemon.dir.join("daemon.log")).unwrap_or_default()
-        )
-    })?;
-    Ok(daemon)
+        .spawn()
 }
+
 impl Daemon {
+    async fn ready(&self) -> Result<()> {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if self.call("identity", json!({})).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .map_err(|e| {
+            format!(
+                "daemon startup: {e}: {}",
+                std::fs::read_to_string(self.dir.join("daemon.log")).unwrap_or_default()
+            )
+        })?;
+        Ok(())
+    }
+    /// Stops the service and starts it again on the same folders and port, as an update does.
+    pub async fn restart(&mut self) -> Result<()> {
+        self.child.kill()?;
+        self.child.wait()?;
+        self.child = spawn(&self.dir, self.port, self.mdns, &self.env)?;
+        self.ready().await
+    }
     /// Waits for the service to end by itself; its exit status, or None if it's still running.
     pub async fn exited(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
         let end = std::time::Instant::now() + timeout;

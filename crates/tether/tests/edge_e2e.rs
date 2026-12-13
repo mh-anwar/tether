@@ -3,7 +3,7 @@
 mod support;
 use serde_json::json;
 use std::time::Duration;
-use support::{start_daemon, Daemon, WAIT};
+use support::{start_daemon, start_daemon_configured, Daemon, WAIT};
 use tether_core::{
     sim::{Result, Simulator},
     Packet,
@@ -182,6 +182,49 @@ async fn second_link_with_same_certificate_replaces_the_first() -> Result<()> {
     let devices = api.call("devices", json!({})).await?;
     assert_eq!(devices.as_array().map(Vec::len), Some(1));
     assert_eq!(devices[0]["connected"], true);
+    Ok(())
+}
+
+/// After the service restarts (an update), the phone has to send its battery and signal again,
+/// and there is no packet that asks for them. A phone still holding the old connection takes the
+/// new one as its replacement and sends nothing (kdeconnect-android `LanLinkProvider.kt`
+/// `addOrUpdateLink`, `LanLink.kt` `reset`). So the daemon waits before announcing after a start,
+/// and closes the connection once when the battery doesn't come, so the phone starts over.
+#[tokio::test]
+async fn restart_gets_battery_and_signal_again() -> Result<()> {
+    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let announce_to = udp.local_addr()?.to_string();
+    let mut api = start_daemon_configured(false, &[], json!({"addresses": [announce_to]})).await?;
+    let sim = api.paired().await?;
+    greeted(&api, &sim).await?;
+    sim.answer_announcements(udp);
+    let device = json!({"device": sim.identity().device_id});
+    let fresh = |v: &serde_json::Value| {
+        v["battery"]["charge"] == 82 && v["signal"]["1"]["network_type"] == "5G"
+    };
+
+    // The phone sees the old connection end and lets go before the restarted daemon announces.
+    api.restart().await?;
+    api.until("device_data", device.clone(), fresh).await?;
+
+    // This phone never noticed the old connection end, so it keeps its state to itself at first.
+    sim.miss_next_close();
+    api.restart().await?;
+    api.until("devices", json!({}), |v| v[0]["connected"] == true)
+        .await?;
+    assert!(api.call("device_data", device.clone()).await?["battery"].is_null());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !api
+            .call("device_data", device.clone())
+            .await
+            .is_ok_and(|v| fresh(&v))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    let log = std::fs::read_to_string(api.dir.join("daemon.log"))?;
+    assert_eq!(log.matches("reconnecting so it sends").count(), 1, "{log}");
     Ok(())
 }
 

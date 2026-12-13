@@ -380,6 +380,23 @@ Verified 2026-12-03 against `K:` @ `840e58c4` and `A:` @ `bd357fe9` (Release 1.3
   So we don't broadcast on a timer while a paired phone is connected: a 2-minute broadcast made the phone
   reconnect every 2 minutes, and each new link asked it again for notifications, conversations and
   contacts. Upstream desktop broadcasts only at start and on network changes.
+- **A replaced link doesn't restart the phone's plugins**: after a link's socket ends, the phone waits 300 ms
+  for a new one (`A:...LanLink.kt` `startListening`, "Wait a bit because we might receive a new socket
+  meanwhile") before `onConnectionLost`. A connection inside that window, or while the phone hasn't noticed the
+  old one end at all (the computer lost power, rebooted, or the phone heard the FIN late in Wi-Fi power save),
+  goes to `addOrUpdateLink`, which only swaps the socket (`LanLink.reset`) and calls `onDeviceInfoUpdated`.
+  `Device.addLink` doesn't run, so neither does `reloadPluginsFromSettings`; and even that would not restart a
+  running plugin (`A:plugins/Plugin.kt` `create` returns if already created; `updateDeviceInfo` changes
+  `supportedPlugins` without reloading). Battery and signal are only sent from a plugin's `onCreate` or on a
+  change (`A:plugins/battery/BatteryPlugin.kt`, `A:plugins/connectivityreport/ConnectivityReportPlugin.kt`),
+  so a restarted desktop that loses them in memory never gets them back while they hold still (seen on the
+  emulator: battery still missing 5.5 minutes later; signal came only when it changed). Requests (notifications,
+  conversations, contacts, players) are still answered. Tether starts in milliseconds, inside the window, where
+  kdeconnectd takes longer than 300 ms. So Tether waits 1.5 s after starting before announcing, dialing or
+  answering mDNS, and if a phone or tablet that sends battery hasn't sent one 3 s into a link while we have none,
+  closes that link once per run, waits 1.5 s and announces and dials again; the phone then starts its plugins
+  and sends everything (`service.rs` `PHONE_LETS_GO`, `start_over_if_silent`). Checked against `A:` 1.37.6
+  (`bd357fe9`).
 - **Rate limits**: desktop 500 ms per IP and per device id, table of 1024; phone 1 s, see 1.1.
 - **Dead links**: desktop and phone (Android 10+) set keepalive 30 s idle / 10 s interval / 3 probes and
   `TCP_USER_TIMEOUT` 60 s (`K:...lanlinkprovider.cpp` `configureSocket`, BUG 476747; `A:...LanLinkProvider.kt`
