@@ -60,12 +60,16 @@ front, so a trip to Settings and back moves on by itself:
    alive while the computer's window is open and for two minutes after it closes, so opening several apps
    in a row asks once. Android 14+ offers sharing "a single app"; Tether asks for the whole screen
    (`MediaProjectionConfig.createConfigForDefaultDisplay`, API 34) so apps opened from the computer show.
-   Turned down: the phone's overview and the window both say how to share again.
+   Turned down: the phone's main screen and the window both say how to share again.
 
-Then the phone shows "Tether is ready": two-factor codes (how many accounts, whether the computer may ask,
-Open), sharing state (with Stop sharing), paired computers (Remove), and any skipped step as a one-tap
-fix. Every step screen also opens two-factor codes, and the accessibility step can be skipped by someone
-who only wants codes (authenticator.md); the overview then says sharing is off and opens Accessibility.
+Then the phone shows its main screen (HubScreen.kt): a header with "Connected to <computer>" or "Not
+connected" (a dot and words), then cards in the desktop app's colours, light and dark: screen sharing
+(its state in words, with Stop sharing), two-factor codes (how many accounts, and a line when the
+computer may not ask) with every paired computer under it (connected or not, Remove), and "On this
+phone": accessibility, background use and notifications, each with a check when fine and a warning sign
+plus Fix when not, and the Samsung battery advice on Samsung phones. Every step screen also opens
+two-factor codes, and the accessibility step can be skipped by someone who only wants codes
+(authenticator.md); the main screen then says sharing is off and opens Accessibility.
 
 What the user never does: Developer options, Wireless debugging, pairing codes, cables, or anything again
 after a reboot or a network change.
