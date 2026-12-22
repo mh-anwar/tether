@@ -1,6 +1,6 @@
 //! Notices the computer waking from sleep and the network changing. `NetWatch::poll` compares
 //! cheap kernel state (boot clock against the monotonic clock, the routing table); `Wakeups` says
-//! when to poll: the kernel's route netlink group reports address, link and route changes, and a
+//! when to poll: the kernel's route netlink groups report link and route changes, and a
 //! timerfd armed with `TFD_TIMER_CANCEL_ON_SET` is cancelled when the wall clock jumps, which the
 //! kernel also does on resume (`timekeeping_resume` calls `timerfd_resume`). No D-Bus: it works the
 //! same on every desktop, with or without logind or NetworkManager. Where either source can't be
@@ -208,7 +208,10 @@ fn drain(fd: &OwnedFd) -> Option<bool> {
     }
 }
 
-/// A route netlink socket subscribed to link, address and route changes, IPv4 and IPv6.
+/// A route netlink socket subscribed to link and route changes, IPv4 and IPv6. Not address changes:
+/// the kernel reports every address lifetime refresh (20 a minute on a busy machine, each a wakeup
+/// for nothing), while a new network always changes routes too (a default or a subnet route). An
+/// address that changes with no route change is still caught by the minute's fallback tick.
 fn open_netlink() -> Option<OwnedFd> {
     // SAFETY: plain socket creation; the fd is owned right away.
     let raw = unsafe {
@@ -226,11 +229,7 @@ fn open_netlink() -> Option<OwnedFd> {
     // SAFETY: sockaddr_nl is plain data; all-zero is valid.
     let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-    addr.nl_groups = (libc::RTMGRP_LINK
-        | libc::RTMGRP_IPV4_IFADDR
-        | libc::RTMGRP_IPV6_IFADDR
-        | libc::RTMGRP_IPV4_ROUTE
-        | libc::RTMGRP_IPV6_ROUTE) as u32;
+    addr.nl_groups = (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV6_ROUTE) as u32;
     // SAFETY: `addr` is a valid sockaddr_nl and the length matches it.
     let r = unsafe {
         libc::bind(

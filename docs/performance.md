@@ -83,7 +83,7 @@ difference between before and after is within the noise there. Take real numbers
 
 | What | When | Notes |
 | --- | --- | --- |
-| Maintenance tick (`tether-core` `maintenance_loop`) | every 5 s while something is pending (a pair request, a paired phone away, texts to cache, UDP 1716 busy); otherwise once a minute | Was every 5 s always. Network changes and resume now wake it at once: a route netlink socket (links, addresses, routes) and a wall-clock timerfd with `TFD_TIMER_CANCEL_ON_SET`, which the kernel cancels on resume (`netwatch::Wakeups`). Where either can't be opened, it stays at 5 s |
+| Maintenance tick (`tether-core` `maintenance_loop`) | every 5 s while something is pending (a pair request, a paired phone away, texts to cache, UDP 1716 busy); otherwise once a minute | Was every 5 s always. Network changes and resume now wake it at once: a route netlink socket (links and routes; not addresses, whose lifetime refreshes came 20 times a minute on the test machine) and a wall-clock timerfd with `TFD_TIMER_CANCEL_ON_SET`, which the kernel cancels on resume (`netwatch::Wakeups`). Where either can't be opened, it stays at 5 s |
 | Announce (UDP 1716) | every 15 s while a paired phone is away, else every 2 min | So the phone can find us after it changes network |
 | mDNS | joins checked every 15 s; query and announcement back off 15 s to 4 min | Was a query and an announcement to the whole network every 15 s, which wakes every device listening, the phone included |
 | Clipboard sync | X11: on each copy (XFixes). Wayland: every second | Was every second everywhere; each read is a round trip to the app that copied |
