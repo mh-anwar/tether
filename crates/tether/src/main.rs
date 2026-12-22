@@ -12,6 +12,7 @@ mod codes;
 mod computer;
 mod config;
 mod daemon;
+mod debuglink;
 mod desktopmedia;
 mod exec;
 mod flatpak;

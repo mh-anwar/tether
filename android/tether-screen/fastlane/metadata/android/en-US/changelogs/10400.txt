@@ -1,0 +1,1 @@
+No more permanent "Ready for your computer" notification while Tether's accessibility switch is on.

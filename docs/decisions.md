@@ -139,7 +139,9 @@
 - **Unknown callers count as agents**: `from` missing or unknown means `agent`, so a new caller gets
   whatever an agent gets, including the phone's question when it's asked for.
 - **Codes run in a `connectedDevice` foreground service**, not the accessibility service: codes must work for
-  people who never turn that on, and it is the type Android allows for a link to a paired device.
+  people who never turn that on, and it is the type Android allows for a link to a paired device. It only runs
+  while the accessibility service is off (2026-12-22): the owner disliked its permanent notification, and that
+  service keeps the app reachable without one.
 - **Aegis vault for backups**: the owner's current app, a documented format, and a way back at any time.
 
 ## Agents (`tether mcp`, 2026-12)
@@ -162,6 +164,13 @@
   notify-rust) shows who wants to send what to whom, with Allow and Deny. Deny, closing it, no answer
   in 60 s, or no notification server at all means not sent; the agent is told which. The pop-up shows
   the text so the person can judge it; that is the screen, not a log.
+- **Debugging hands over adb itself, not a set of tools** (2026-12-22). Agents already know adb; wrapping
+  install, logcat, screenshots and shell would cover less and hide nothing, since shell alone is full
+  control. So one tool, one switch, off, with copy that says it is full control.
+- **A server reaches the phone through this computer's adb over SSH**, not by pairing with the phone itself.
+  Pairing each server needs the phone in hand and a route to it, and its key stays trusted on the phone; the
+  link ends with the switch. A Unix socket, not a port: any account on a shared server can open a loopback
+  port. Never through SSH connection sharing: the forward outlives our process there.
 - **Recipients by number or exact contact name only.** A name with several numbers, or no exact match,
   is refused with the choices, never guessed: a wrong recipient can't be unsent.
 - **Activity list: when, which agent, which tool, allowed/denied/didn't work.** Last 30 in

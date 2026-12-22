@@ -36,6 +36,8 @@ pub enum Perm {
     /// messages around it. No pop-up here: the phone itself asks before each code it sends to an
     /// agent (docs/authenticator.md), whatever its own settings say.
     Codes,
+    /// "Debug my phone": adb, which can do anything on the phone, so never part of another switch.
+    Debug,
 }
 
 impl Perm {
@@ -47,6 +49,7 @@ impl Perm {
             Perm::Send => Some(("agents_send", "Send texts")),
             Perm::Files => Some(("agents_files", "Files and clipboard")),
             Perm::Codes => Some(("agents_codes", "Two-factor codes")),
+            Perm::Debug => Some(("agents_debug", "Debug my phone")),
         }
     }
 
@@ -57,6 +60,7 @@ impl Perm {
             Perm::Send => cfg.agents_send,
             Perm::Files => cfg.agents_files,
             Perm::Codes => cfg.agents_codes,
+            Perm::Debug => cfg.agents_debug,
         }
     }
 }
@@ -292,6 +296,18 @@ pub fn tools() -> Vec<Tool> {
             )
         },
         Tool {
+            wait: crate::apps::DEBUG_WAIT + Duration::from_secs(30),
+            ..t(
+                "debug_phone",
+                "Debug the phone",
+                "Connects to the user's phone over Android's wireless debugging and returns the adb program and serial to use, for developing and testing Android apps: install a build, read logcat, take a screenshot, run shell commands. Tether has already paired the phone, so never run adb pair, adb connect or adb kill-server. Call this again when adb says the device is offline or not found: the serial changes when the phone reconnects.",
+                Perm::Debug,
+                Effect::Adds,
+                // No `phone`: this is the one phone set up for wireless debugging.
+                json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            )
+        },
+        Tool {
             wait: Duration::from_secs(90),
             ..t(
                 "open_phone_app",
@@ -447,6 +463,12 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
             bail!("Two-factor codes are turned off in Tether. The user can turn them on in the Tether window, Settings > Features.");
         }
         return two_factor_code(svc, text(a, "account")?).await;
+    }
+    if tool.name == "debug_phone" {
+        if !crate::config::running_features().apps {
+            bail!("Phone apps are turned off in Tether, and debugging needs them. The user can turn them on in the Tether window, Settings > Features.");
+        }
+        return crate::apps::debug_connection(svc).await;
     }
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;
     let ok = |done: String| Ok(json!({"done": true, "message": done}));
@@ -1016,7 +1038,7 @@ fn record(tool: &Tool, client: &str, outcome: Outcome, note: Option<String>) {
 /// The API method `agents_status`, for Settings > Agents: the setup lines and recent activity.
 pub fn status() -> Result<Value> {
     let activity = with_activity(|l| l.clone());
-    Ok(json!({"setup": setup()?, "activity": activity}))
+    Ok(json!({"setup": setup()?, "activity": activity, "debug": crate::debuglink::status()}))
 }
 
 /// The command that starts `tether mcp` on this install, and the lines to paste into each agent.
@@ -1056,7 +1078,7 @@ fn setup() -> Result<Value> {
     }))
 }
 
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     if !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@".contains(c))
@@ -1155,7 +1177,7 @@ mod tests {
         );
         cfg.agents_send = true;
         assert!(Perm::Send.allowed(&cfg) && !Perm::Read.allowed(&cfg));
-        assert!(Perm::Basic.allowed(&cfg));
+        assert!(Perm::Basic.allowed(&cfg) && !Perm::Debug.allowed(&cfg));
     }
 
     #[test]

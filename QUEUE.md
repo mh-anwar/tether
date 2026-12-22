@@ -103,6 +103,12 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   applies new capabilities on a fresh link, not on a replaced one (protocol.md 8, "A replaced link"); since
   the restart fix (Q63) a restarted service gets a fresh link.
 
+- [ ] Q67 **Debug my phone** (2026-12-22, docs/agents.md, "Debugging the phone"): checked with stand-ins, and
+  with real SSH and real adb without a phone. Done when: an agent on a server installs an app on the real
+  phone with `tether-adb`, and it works again after Wireless debugging was off and on.
+- [ ] Q68 **Turn Wireless debugging back on by itself** (idea): the Tether app on the phone could do it after a
+  restart if adb grants it WRITE_SECURE_SETTINGS once. Done when: it comes back on the real phone untouched.
+
 ## Next
 
 - [ ] Q64 **Move the window to GPUI** (docs/gpui-spike.md): the Messages test beat the WebKit window on

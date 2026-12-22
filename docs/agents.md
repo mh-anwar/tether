@@ -19,6 +19,7 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | `get_phone_clipboard` | What the phone last shared from its clipboard | Files and clipboard |
 | `set_phone_clipboard` | Puts text on the phone's clipboard | Files and clipboard |
 | `send_file_to_phone`, `send_link_to_phone` | A file to the phone's Downloads, a link to its browser | Files and clipboard |
+| `debug_phone` | Reconnects the phone's wireless debugging and gives the agent the adb program and serial to use | Debug my phone |
 | `get_two_factor_code` | A code from the authenticator in the Tether app on the phone, by part of the service or account name | Two-factor codes (+ the phone's yes, if asked for) |
 
 Sign-in codes that arrive in texts and notifications are read like any other text under "Read messages and
@@ -33,6 +34,8 @@ paired phone, or the only connected one, is used. The tool annotations say which
 - **Read messages and notifications**, **Send texts**, **Files and clipboard** (off), **Two-factor
   codes** (on, owner's decision 2026-12-12; still needs the first switch): each opens its row of the
   table above.
+- **Debug my phone** (off): adb can read the screen, install and remove apps and run commands, so it goes
+  further than all the other switches together. See Debugging below.
 - **Two-factor codes** has no pop-up on the computer: the service asks the phone as `from: agent`.
   **Ask on my phone before an agent gets a code** (off) adds `confirm: true`, and the phone asks its
   owner before every such code; it also asks when its own "Confirm on this phone" is on
@@ -48,6 +51,28 @@ A refused call tells the agent which switch to ask the user about, so agents don
 
 Settings > Agents also lists the last 30 calls: when, which agent, which tool, and Allowed, Denied or
 Didn't work. What was read or sent is never kept there or logged.
+
+## Debugging the phone
+
+For agents that build and test Android apps. The phone is paired for wireless debugging once, on the Apps
+page; after that Tether finds it again by itself whenever Wireless debugging is on. Android turns it off
+after a restart and may on a change of Wi-Fi; then the tool tells the agent to ask for it.
+
+- **An agent on this computer** calls `debug_phone` and runs the adb it is given with `-s SERIAL`.
+- **An agent on another computer**: "Also from a server" takes an SSH destination (`me@myserver`; config key
+  `debug_server`). While the switch is on, the service keeps one SSH connection to it, retried after 5 s
+  up to 2 minutes, and agents there run `tether-adb` exactly like `adb`. No pairing on the server, and the
+  phone and the server needn't share a network. The server needs adb installed; this computer needs an SSH
+  key the server accepts without a passphrase prompt, and must have connected to it once before.
+
+How the link works (`crates/tether/src/debuglink.rs`): `ssh -R` forwards a random-named Unix socket in the
+server's `/tmp` (mode 0600) to this computer's adb server. The command on the server writes
+`~/.local/bin/tether-adb` and `~/.tether/phone` (its pid, the socket, the phone's current serial, `-` while the
+phone is away), and removes the socket and `~/.tether/phone` when the connection ends.
+
+Limits: whoever can act as that user (or root) on the server controls the phone while the link is up, and can
+use anything else this computer's adb sees, such as an emulator. `tether-adb forward` opens its port on the
+computer with the phone, not on the server. Not in the Flatpak, which can't read SSH keys.
 
 ## Setup
 
@@ -86,5 +111,6 @@ if it isn't, tools answer at once that it isn't.
 `crates/tether/tests/mcp_e2e.rs` runs `tether mcp` against a real daemon and the simulated phone (the
 handshake, the list, reading, a text refused by the switch, then by the pop-up that can't show, then
 sent; a two-factor code refused by its switch, then by the phone, then given, with unclear names never
-reaching the phone). `testing/ui/test_agents.py` checks the tab in the real window: `testing/ui/wd.sh
+reaching the phone). The debug link is checked there with `testing/apps/ssh`, a
+stand-in that runs the server's side on this computer. `testing/ui/test_agents.py` checks the tab in the real window: `testing/ui/wd.sh
 testing/ui/test_agents.py`.

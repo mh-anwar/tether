@@ -80,7 +80,8 @@ least 8 characters is required.
   confirming is needed, `codes` leaves out current codes.
 - **Always reachable.** A foreground service (type `connectedDevice`, a quiet notification) runs the
   connection while codes are on and a computer is paired; it starts again after a reboot or app update.
-  When the accessibility service runs too, both share one listener on port 1765.
+  While the accessibility service is on it doesn't run, so there is no notification: that service keeps the
+  same listener (port 1765) open, and hands back when it is turned off.
 - **Computer side.** `crates/tether/src/codes/`: API methods `codes_status`, `codes_list`, `code_get`,
   `code_copy`, `codes_import`, `codes_scan_screen`. Copy puts the code on the clipboard, marked to stay
   out of clipboard history (KDE/GNOME managers honour `x-kde-passwordManagerHint`), clears it after 30 s if

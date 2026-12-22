@@ -110,7 +110,8 @@ page).
 - Tray menu to ring your phone, send files, pause notification pop-ups or quit; the unread count also shows on the dock icon.
 - A checklist in Settings > Devices of what to turn on in the KDE Connect app.
 - AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
-  as far as you allow in Settings > Agents. See [docs/agents.md](docs/agents.md).
+  as far as you allow in Settings > Agents. With "Debug my phone" on, they can also test Android apps on it
+  over adb, even from a server. See [docs/agents.md](docs/agents.md).
 
 ## Command line (for agents and scripts)
 

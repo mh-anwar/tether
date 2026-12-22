@@ -32,6 +32,7 @@ class ScreenService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         Server.acquire("screen", this)
+        LinkService.sync(this)
         // Connections made without us said "no screen" in their hello; the computer reconnects.
         Hub.sessions.forEach { it.close() }
         Hub.changed()
@@ -39,6 +40,7 @@ class ScreenService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        LinkService.sync(this)
         Server.release("screen")
         Hub.sessions.forEach { it.close() }
         Hub.changed()

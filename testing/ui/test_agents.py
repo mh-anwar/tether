@@ -21,7 +21,7 @@ CFG = Path(os.environ["XDG_CONFIG_HOME"]) / "tether/config.json"
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "tether"
 SHOTS = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
 TETHER = Path(os.environ["TETHER_APP"]).parent / "tether"
-KEYS = ["agents_enabled", "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_confirm_send"]
+KEYS = ["agents_enabled", "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "debug_server", "agents_confirm_send"]
 
 # Every run starts from the defaults: agents off, nothing in the activity list.
 cfg = json.loads(CFG.read_text())
@@ -87,7 +87,7 @@ try:
 
     # Off by default, and the narrower switches wait on the main one.
     assert not switch("agents_enabled").is_selected()
-    for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_confirm_send"]:
+    for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "agents_confirm_send"]:
         assert not switch(k).is_enabled(), k
     # Owner's decision, 2026-12-12: codes on, the phone's question off.
     assert switch("agents_codes").is_selected(), "two-factor codes are on by default"
@@ -123,6 +123,26 @@ try:
     assert any("List text conversations" in r and "Read messages and notifications" in r and "Denied" in r for r in rows[:2]), rows
     assert any("Phone status" in r and "Allowed" in r and "WebDriver agent" in r for r in rows[:2]), rows
     assert "Agents are off" in rows[2] and "Denied" in rows[2], rows
+
+    # Debugging: the server field only shows with its switch on, and says how the link is doing.
+    assert not d.find_elements(By.CSS_SELECTOR, "[data-key=set-debug_server]")
+    flip("agents_debug")
+    field = w.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=set-debug_server]")))
+    d.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
+    field.send_keys("me@devbox" + Keys.ENTER)
+    w.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-key=debug-link]"), "but not to your phone"))
+    if os.environ.get("WD_SHOTS", "1") != "0":
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        d.execute_script("document.querySelectorAll('#toasts > *').forEach((t) => t.remove())")
+        d.execute_script("document.querySelector('[data-key=debug-link]').scrollIntoView({block:'end'})")
+        d.save_screenshot(str(SHOTS / "agents-debug.png"))
+    (Path(os.environ["FAKE_APPS_DIR"]) / "sshfail").write_text("ssh: connect to host other port 22: Connection refused\n")
+    field = switch("debug_server")
+    field.clear()
+    field.send_keys("me@other" + Keys.ENTER)
+    w.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-key=debug-link]"), "me@other isn't answering."))
+    flip("agents_debug")
+    w.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "[data-key=set-debug_server]"))
 
     if os.environ.get("WD_SHOTS", "1") != "0":
         SHOTS.mkdir(parents=True, exist_ok=True)
