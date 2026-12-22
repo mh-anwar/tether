@@ -192,9 +192,10 @@ try:
     check("clicking a code copies it", copy_click)
 
     def search_and_keys():
-        f = key("codes-filter")
-        f.click()
-        f.send_keys("clo")
+        # The page redraws when a code period ends, which replaces the field; focus moves to the new one.
+        click_key("codes-filter")
+        wait.until(lambda _: d.execute_script("return document.activeElement.dataset.key") == "codes-filter")
+        d.switch_to.active_element.send_keys("clo")
         wait.until(lambda _: [r[0] for r in rows()] == ["Cloud"])
         # The page redraws as you type; focus stays in the field.
         assert d.execute_script("return document.activeElement.dataset.key") == "codes-filter"
@@ -202,7 +203,7 @@ try:
         assert d.execute_script("return document.activeElement.classList.contains('code-row')")
         d.switch_to.active_element.send_keys(Keys.ENTER)
         wait.until(lambda _: clipboard() in totp_valid("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 8, 60, "sha256"))
-        key("codes-filter").click()
+        click_key("codes-filter")
         d.switch_to.active_element.send_keys(Keys.ESCAPE)
         wait.until(lambda _: len(rows()) == 2)
     check("search, arrow keys and Enter copy without a mouse", search_and_keys)

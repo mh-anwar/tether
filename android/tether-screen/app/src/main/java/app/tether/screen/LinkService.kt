@@ -16,7 +16,8 @@ import android.util.Log
 /**
  * Keeps Tether Screen reachable for the computer's code requests without the accessibility service:
  * a foreground service that holds the TLS server open, with a quiet notification (Android requires
- * one; its channel is the lowest importance, so it sits collapsed at the bottom of the shade).
+ * one; its channel is the lowest importance, so it sits collapsed at the bottom of the shade). It only
+ * runs while the accessibility service doesn't: that one holds the same server open with no notification.
  *
  * Why a foreground service: a plain background service is stopped within a minute on Android 8+,
  * and only a visible service may keep a listening socket for hours. Type "connectedDevice": the
@@ -34,6 +35,11 @@ class LinkService : Service() {
         } catch (e: Exception) {
             // Android 12+ refuses a start from the background outside its exemptions.
             Log.w("TetherCodes", "couldn't start the code service: ${e.javaClass.simpleName}")
+            stopSelf()
+            return
+        }
+        // The accessibility service may have come up between the request to start and now.
+        if (!shouldRun(this)) {
             stopSelf()
             return
         }
@@ -83,13 +89,16 @@ class LinkService : Service() {
         @Volatile var running = false
             private set
 
-        /** On while a computer is paired and codes are switched on; off otherwise. */
-        fun shouldRun(ctx: Context) = Vault.enabled(ctx) && Store.desktops(ctx).isNotEmpty()
+        /** On while a computer is paired, codes are switched on and nothing else keeps Tether reachable. */
+        fun shouldRun(ctx: Context) =
+            ScreenService.instance == null && Vault.enabled(ctx) && Store.desktops(ctx).isNotEmpty()
 
         fun sync(ctx: Context) {
             val i = Intent(ctx, LinkService::class.java)
             try {
-                if (shouldRun(ctx)) ctx.startForegroundService(i) else ctx.stopService(i)
+                // Android crashes an app whose service is stopped before it reached the foreground, so one
+                // still starting is left to stop itself (onCreate).
+                if (shouldRun(ctx)) ctx.startForegroundService(i) else if (running) ctx.stopService(i)
             } catch (e: Exception) {
                 Log.w("TetherCodes", "couldn't start the code service: ${e.javaClass.simpleName}")
             }

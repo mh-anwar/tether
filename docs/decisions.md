@@ -139,7 +139,9 @@
 - **Unknown callers count as agents**: `from` missing or unknown means `agent`, so a new caller gets
   whatever an agent gets, including the phone's question when it's asked for.
 - **Codes run in a `connectedDevice` foreground service**, not the accessibility service: codes must work for
-  people who never turn that on, and it is the type Android allows for a link to a paired device.
+  people who never turn that on, and it is the type Android allows for a link to a paired device. It only runs
+  while the accessibility service is off (2026-12-22): the owner disliked its permanent notification, and that
+  service keeps the app reachable without one.
 - **Aegis vault for backups**: the owner's current app, a documented format, and a way back at any time.
 
 ## Agents (`tether mcp`, 2026-12)
