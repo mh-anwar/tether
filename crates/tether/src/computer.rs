@@ -350,7 +350,7 @@ async fn screensaver() -> Option<zbus::Proxy<'static>> {
     // phone is connected, and a new connection each time is a full bus handshake.
     static CONN: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
     let conn = CONN
-        .get_or_try_init(zbus::Connection::session)
+        .get_or_try_init(crate::bus::session)
         .await
         .ok()?
         .clone();

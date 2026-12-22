@@ -46,7 +46,7 @@ pub async fn serve(service: Service, path: &Path) -> Result<()> {
 }
 
 /// Copies a broadcast to one client's queue until either end closes. A client that fell behind
-/// misses what was dropped and keeps getting the rest.
+/// misses what was dropped, is told to reload everything (`resync`), and keeps getting the rest.
 async fn forward_broadcast<T: Clone>(
     mut from: tokio::sync::broadcast::Receiver<T>,
     to: mpsc::Sender<Value>,
@@ -60,7 +60,12 @@ async fn forward_broadcast<T: Clone>(
                     return;
                 }
             }
-            Err(RecvError::Lagged(n)) => warn!("client missed {n} events"),
+            Err(RecvError::Lagged(n)) => {
+                warn!("client missed {n} events; asking it to reload");
+                if to.send(json!({"event": "resync"})).await.is_err() {
+                    return;
+                }
+            }
             Err(RecvError::Closed) => return,
         }
     }
@@ -196,7 +201,7 @@ fn i(p: &Value, key: &str) -> Result<i64> {
 
 /// Events from the service itself (not from a phone) to every connected window.
 static UI_EVENTS: std::sync::LazyLock<tokio::sync::broadcast::Sender<Value>> =
-    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(16).0);
+    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(256).0);
 
 pub fn ui_event(event: Value) {
     let _ = UI_EVENTS.send(event);
@@ -561,7 +566,10 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                         Ok(json!({"path": path.map(|p| p.to_string_lossy().into_owned())}))
                     }
                     "sms_attachment_save" => {
-                        let to = svc.save_attachment(s(p, "unique_identifier")?)?;
+                        // Up to 200 MB: copied off the async workers.
+                        let (svc, uid) = (svc.clone(), s(p, "unique_identifier")?.to_string());
+                        let to = tokio::task::spawn_blocking(move || svc.save_attachment(&uid))
+                            .await??;
                         Ok(json!({"path": to.to_string_lossy()}))
                     }
                     "media_action" => {
@@ -704,6 +712,7 @@ mod limit_tests {
         bus.send(json!(1)).ok();
         bus.send(json!(2)).ok();
         let task = tokio::spawn(forward_broadcast(rx, tx, |v| v));
+        assert_eq!(client.recv().await, Some(json!({"event": "resync"})));
         assert_eq!(client.recv().await, Some(json!(2)));
         bus.send(json!(3)).ok();
         let next = tokio::time::timeout(std::time::Duration::from_secs(5), client.recv()).await;

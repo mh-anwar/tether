@@ -437,19 +437,30 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
         let _ = std::fs::remove_dir_all(&work);
         return Err(e);
     }
-    let got = hex::encode(Sha256::digest(std::fs::read(&file)?));
+    // Hashing and copying a download of up to a few hundred MB stays off the async workers (there
+    // are two; the phone's packets and the window's calls wait on them) and out of memory.
+    let got = {
+        let file = file.clone();
+        tokio::task::spawn_blocking(move || sha256_file(&file)).await??
+    };
     if got != want {
         let _ = std::fs::remove_dir_all(&work);
         bail!("the download was damaged on the way");
     }
 
     let result = match k {
-        Kind::AppImage(path) => replace(&file, path).map(|_| None),
+        Kind::AppImage(path) => {
+            let (file, path) = (file.clone(), path.clone());
+            tokio::task::spawn_blocking(move || replace(&file, &path))
+                .await?
+                .map(|_| None)
+        }
         Kind::Folder(dir) => replace_folder(&file, &work, dir).await.map(|_| None),
         Kind::Deb | Kind::Rpm => {
             let dest = downloads_dir().join(&asset.name);
             std::fs::create_dir_all(downloads_dir())?;
-            std::fs::copy(&file, &dest)?;
+            let (from, to) = (file.clone(), dest.clone());
+            tokio::task::spawn_blocking(move || std::fs::copy(from, to)).await??;
             open_installer(&dest);
             Ok(Some(dest))
         }
@@ -457,6 +468,22 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
     };
     let _ = std::fs::remove_dir_all(&work);
     result
+}
+
+/// The file's SHA-256 in hex, read a piece at a time.
+fn sha256_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// A single file name, safe to join onto a folder: no separators, not `..`, not hidden.

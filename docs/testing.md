@@ -1,7 +1,8 @@
 # Testing
 
 Climb only as far as the change reaches (see AGENTS.md "Checks"). Build with
-`box heavy -- cargo build -p tether -p tether-app` (always that pair, see gotchas.md).
+`box heavy -- cargo build -p tether -p tether-app` (always that pair, see gotchas.md). On NixOS, run every
+build and window test inside `nix-shell` (the repo's `shell.nix` has the system libraries CI installs).
 
 ## Unit tests
 `box heavy -- cargo test --workspace`: handshake in both TLS roles, cert/id mismatch, payload roundtrip, SMS

@@ -58,6 +58,24 @@ const scheduled = { items: [] };
 function loadSeen() {
   try { return JSON.parse(localStorage.getItem('tether.seen') || '{}'); } catch { return {}; }
 }
+/** True while the person can see this conversation: the window is in front and Messages shows it. */
+function lookingAt(thread) {
+  return thread !== null && thread !== 'new' && state.selected === thread && state.view === 'messages'
+    && !document.hidden && document.hasFocus();
+}
+/** Marks the open conversation read once it is actually seen (window back in front, page shown). */
+function markSelectedSeen() {
+  const id = state.selected;
+  if (!lookingAt(id)) return;
+  const msgs = threadMessages(id);
+  const last = msgs[msgs.length - 1]?.date;
+  if (!last || (state.seen[id] || 0) >= last) return;
+  state.seen[id] = last; saveSeen();
+  invalidate('list', 'rail');
+}
+window.addEventListener('focus', markSelectedSeen);
+document.addEventListener('visibilitychange', markSelectedSeen);
+
 function saveSeen() {
   // The service draws the tray icon's unread count from this.
   if (state.daemon) api('seen_set', { seen: state.seen }).catch(() => {});
@@ -245,6 +263,7 @@ function findCode(text) {
 function device() { return state.devices.find((d) => d.id === state.deviceId) || null; }
 
 function mergeMessages(list) {
+  if (list.length) headsCache = null;
   for (const m of list) {
     if (!state.threads.has(m.thread_id)) state.threads.set(m.thread_id, new Map());
     state.threads.get(m.thread_id).set(m._id, m);
@@ -271,7 +290,14 @@ function threadMessages(id) {
   return t ? [...t.values()].sort((a, b) => a.date - b.date) : [];
 }
 
+// The newest text of each conversation, newest first. Walking every text is the costly part, and
+// the list, the sidebar's count and the code card each ask on every redraw: kept until texts change.
+let headsCache = null;
 function heads() {
+  if (!headsCache) headsCache = computeHeads();
+  return headsCache;
+}
+function computeHeads() {
   const out = [];
   for (const [id, t] of state.threads) {
     let last = null;
@@ -285,7 +311,20 @@ function isUnread(head) {
   return head.type === 1 && head.read === 0 && head.date > (state.seen[head.thread_id] || 0);
 }
 
-async function loadAll() {
+// The service coming up, the 1.5 s check and the first direct call can each ask for a full load at
+// once; one runs, and one more follows if asked again meanwhile (its answer may be older than the ask).
+let loadAllRun = null, loadAllAgain = false;
+function loadAll() {
+  if (loadAllRun) { loadAllAgain = true; return loadAllRun; }
+  loadAllRun = (async () => {
+    try {
+      do { loadAllAgain = false; await loadAllOnce(); } while (loadAllAgain);
+    } finally { loadAllRun = null; }
+  })();
+  return loadAllRun;
+}
+
+async function loadAllOnce() {
   try {
     state.me = await api('identity');
     state.devices = await api('devices');
@@ -295,7 +334,7 @@ async function loadAll() {
   const paired = state.devices.filter((d) => d.pair === 'paired');
   if (!paired.find((d) => d.id === state.deviceId)) {
     state.deviceId = (paired.find((d) => d.connected) || paired[0] || {}).id || null;
-    state.threads.clear();
+    state.threads.clear(); headsCache = null;
     state.selected = null;
   }
   loadCalls();
@@ -465,7 +504,7 @@ function phoneFacts(d) {
 }
 
 function navButton(view, label, glyph, count = '') {
-  return h('button', { 'aria-current': state.view === view ? 'page' : null, 'aria-label': count ? `${label}, ${count}` : label, title: label, onclick: () => showView(view) },
+  return h('button', { 'data-key': `nav-${view}`, 'aria-current': state.view === view ? 'page' : null, 'aria-label': count ? `${label}, ${count}` : label, title: label, onclick: () => showView(view) },
     icon(glyph), h('span', { class: 'label', text: label }), count ? h('span', { class: 'count label', text: count.split(' ')[0] }) : null);
 }
 
@@ -710,8 +749,10 @@ function renderThreadPane(rebuild) {
   if (rebuild || pane.dataset.thread !== String(id)) {
     // The phone dropping out or coming back rebuilds the pane (the composer turns off and on);
     // what was being typed into this conversation stays.
-    const old = pane.dataset.thread === String(id) ? $('.composer textarea', pane) : null;
-    const draft = old?.value || '', hadFocus = old && document.activeElement === old;
+    const prev = $('.composer textarea', pane);
+    if (prev && pane.dataset.thread && pane.dataset.thread !== String(id)) keepDraft(pane.dataset.thread, prev.value);
+    const old = pane.dataset.thread === String(id) ? prev : null;
+    const draft = old?.value || drafts.get(draftKey(id)) || '', hadFocus = old && document.activeElement === old;
     pane.dataset.thread = String(id);
     const composer = id !== null ? buildComposer() : '';
     pane.replaceChildren(h('div', { class: 'banners' }), h('div', { class: 'thread-head' }), h('div', { class: 'messages', role: 'log', 'aria-label': 'Messages', 'aria-live': 'off', onscroll: threadScroll, onkeydown: threadKeys, oncontextmenu: threadContextMenu }), composer);
@@ -814,13 +855,23 @@ function sendingThumb(f) {
   return h('div', { class: 'attach', title: f.name }, src ? h('img', { src, alt: f.name }) : icon('image'));
 }
 
+// What was typed into each conversation and not sent, by phone and conversation, so switching
+// conversations or a service restart doesn't lose it.
+const drafts = new Map();
+const draftKey = (thread) => `${state.deviceId}|${thread}`;
+function keepDraft(thread, text) {
+  if (thread === null || thread === undefined) return;
+  if (text) drafts.set(draftKey(thread), text); else drafts.delete(draftKey(thread));
+}
+
 function buildComposer() {
   const d = device();
+  const thread = state.selected;
   // How it is sent and how to break a line, kept out of sight: a tooltip, and read out with the field.
   const ta = h('textarea', { rows: 1, 'data-key': 'composer', placeholder: d && d.connected ? 'Text message' : 'Your phone is out of reach', 'aria-label': 'Message',
     title: 'Sent as a text from your phone. Shift+Enter for a new line.', 'aria-describedby': 'composer-help',
     disabled: !(d && d.connected),
-    oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
+    oninput: () => { keepDraft(thread, ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(ta); } } });
   setTimeout(renderDraftFiles, 0);
   return h('div', { class: 'composer' },
@@ -839,6 +890,7 @@ async function send(ta) {
   const files = attached.slice();
   if (!body && !files.length) return;
   let addresses, thread = state.selected;
+  const draftThread = thread;
   if (thread === 'new') {
     addresses = state.newTo;
     if (!addresses.length) return toast('Add who the message is for first', 'error');
@@ -848,6 +900,7 @@ async function send(ta) {
   }
   ta.value = '';
   ta.style.height = 'auto';
+  keepDraft(draftThread, '');
   attached.length = 0;
   renderDraftFiles();
   const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending', files };
@@ -858,12 +911,27 @@ async function send(ta) {
     await api('sms_send', { device: state.deviceId, addresses, body, ...(files.length ? { attachments: files.map((f) => f.path) } : {}) });
   } catch (e) {
     p.state = 'failed';
+    if (thread === null) {
+      // A new conversation has no thread to show a failed bubble in: put the text back to retry.
+      state.pending.splice(state.pending.indexOf(p), 1);
+      const box = $('.composer textarea');
+      if (box && !box.value) { box.value = body; keepDraft(draftThread, body); }
+      if (files.length && !draftFiles().length) { draftFiles().push(...files); renderDraftFiles(); }
+    }
     renderThreadPane(false);
     return toast(String(e), 'error');
   }
   // No echo in time: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
   // A picture message goes out over mobile data and takes longer than a text.
-  setTimeout(() => { if (state.pending.includes(p)) { p.state = 'unconfirmed'; renderThreadPane(false); } }, files.length ? 120000 : 45000);
+  setTimeout(() => {
+    if (!state.pending.includes(p)) return;
+    if (p.thread === null) {
+      // Nowhere to show it: say so once and stop tracking it.
+      state.pending.splice(state.pending.indexOf(p), 1);
+      return toast("Your phone hasn't confirmed the text yet. Check it on your phone.", 'error');
+    }
+    p.state = 'unconfirmed'; renderThreadPane(false);
+  }, files.length ? 120000 : 45000);
 }
 
 function retry(m) {
@@ -1354,8 +1422,10 @@ async function loadPhotos() {
 
 // Previews are made a few at a time, newest first, for the folder being looked at.
 async function pumpThumbs() {
-  if (photos.pumping) return;
+  // One pump at a time; a call meanwhile (another phone, the page shown again) runs once more after.
+  if (photos.pumping) { photos.pumpAgain = true; return; }
   photos.pumping = true;
+  photos.pumpAgain = false;
   try {
     for (;;) {
       if (state.view !== 'photos' || photos.status !== 'ready') return;
@@ -1374,7 +1444,10 @@ async function pumpThumbs() {
         if (tile) fillTile(tile, p);
       }
     }
-  } finally { photos.pumping = false; }
+  } finally {
+    photos.pumping = false;
+    if (photos.pumpAgain) pumpThumbs();
+  }
 }
 
 const photoName = (path) => path.split('/').pop();
@@ -1505,12 +1578,12 @@ function showView(view) {
   view = state.view;
   clearTimeout(apps.timer);
   if (view === 'apps') pollApps();
-  if (view === 'photos' && photos.status !== 'ready') loadPhotos();
+  if (view === 'photos') { if (photos.status !== 'ready') loadPhotos(); else pumpThumbs(); }
   if (view === 'settings') loadSettings();
   if (view === 'codes') pollCodes();
   if (view === 'files') loadFiles(files.device === state.deviceId ? files.path : '');
   render();
-  if (view === 'messages') $('#filter')?.focus();
+  if (view === 'messages') { $('#filter')?.focus(); markSelectedSeen(); }
   if (view === 'calls') $('#dial-input')?.focus();
 }
 
@@ -1924,8 +1997,12 @@ function recentCode() {
 }
 
 function renderFeed() {
-  learnAppIcons();
   const feed = $('.feed');
+  // Closed, it isn't seen; opening it renders it. Saves rebuilding every card on each text.
+  if (!feed || !state.feedOpen) return;
+  learnAppIcons();
+  // The body is the part that scrolls, and it is built anew: keep where the person had scrolled to.
+  const scrolled = $('.feed-body', feed)?.scrollTop || 0;
   const notes = Object.values(state.notifications).sort((a, b) => b.time - a.time);
   const clearable = notes.filter((n) => n.dismissable);
   const code = recentCode();
@@ -1942,6 +2019,8 @@ function renderFeed() {
       receivedPanel(),
       notes.length ? notes.map(noteCard) : h('div', { class: 'empty' }, icon('bell'), h('p', { text: device()?.connected ? 'No notifications on your phone.' : 'Notifications show here when your phone is in reach.' }))),
   ]);
+  const body = $('.feed-body', feed);
+  if (body) body.scrollTop = scrolled;
 }
 
 function fileSize(n) {
@@ -2028,16 +2107,16 @@ function noteCard(n) {
     h('div', { class: 'app-row' }, appBadge(n), h('span', { dir: 'auto', text: n.app }), h('time', { text: ago(n.time) })),
     n.title ? h('div', { class: 't', dir: 'auto', text: n.title }) : null,
     n.text ? h('div', { class: 'b', dir: 'auto', text: n.text }) : null);
-  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'aria-label': `Dismiss ${n.app}${n.title ? `: ${n.title}` : ''}`, title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
+  if (n.dismissable) card.append(h('button', { class: 'btn ghost icon-only x', 'data-key': `note-${n.id}-dismiss`, 'aria-label': `Dismiss ${n.app}${n.title ? `: ${n.title}` : ''}`, title: 'Dismiss on phone', onclick: () => dismiss(n) }, icon('x', 'sm')));
   const acts = [];
   if (n.reply_id) acts.push(h('button', { class: 'btn', 'data-key': `${replyKey(n)}-open`, 'aria-expanded': String(replies.has(n.id)), onclick: () => (replies.has(n.id) ? closeReply(n) : openReply(n)) }, icon('reply', 'sm'), 'Reply'));
   const code = findCode(`${n.title} ${n.text}`);
-  if (code) acts.push(h('button', { class: 'chip code', onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
+  if (code) acts.push(h('button', { class: 'chip code', 'data-key': `note-${n.id}-code`, onclick: () => copy(code, 'Code copied') }, icon('key', 'sm'), `Copy ${code}`));
   if (isScreenshot(n)) {
-    acts.push(h('button', { class: 'btn', onclick: (e) => screenshot(e.currentTarget, 'copy') }, icon('copy', 'sm'), 'Copy'));
-    acts.push(h('button', { class: 'btn', onclick: (e) => screenshot(e.currentTarget, 'save') }, icon('download', 'sm'), 'Save'));
+    acts.push(h('button', { class: 'btn', 'data-key': `note-${n.id}-copy`, onclick: (e) => screenshot(e.currentTarget, 'copy') }, icon('copy', 'sm'), 'Copy'));
+    acts.push(h('button', { class: 'btn', 'data-key': `note-${n.id}-save`, onclick: (e) => screenshot(e.currentTarget, 'save') }, icon('download', 'sm'), 'Save'));
   }
-  for (const a of n.actions || []) acts.push(h('button', { class: 'btn', onclick: () => noteAction(n, a) }, a));
+  for (const a of n.actions || []) acts.push(h('button', { class: 'btn', 'data-key': `note-${n.id}-action-${a}`, onclick: () => noteAction(n, a) }, a));
   if (acts.length) card.append(h('div', { class: 'acts' }, acts));
   if (n.reply_id && replies.has(n.id)) card.append(replyBox(n));
   return card;
@@ -2384,6 +2463,8 @@ function onEvent(ev) {
   // "Send a text" on a missed-call pop-up: a new message to that number.
   if (ev.event === 'compose') { if (ev.number) openNew({ number: ev.number, name: ev.name || '' }); return; }
   if (ev.event === 'settings') { loadSettings(); return; }
+  // The service dropped events for this window (it fell behind): reload rather than show stale state.
+  if (ev.event === 'resync') { loadAll(); return; }
   if (ev.event === 'agent_activity') { loadAgents(); return; }
   if (ev.event === 'computer_ring') { state.computerRinging = ev.ringing; renderRail(); return; }
   if (ev.event === 'calls') { onCalls(ev); return; }
@@ -2395,13 +2476,14 @@ function onEvent(ev) {
     const becamePaired = ev.pair === 'paired' && (!before || before.pair !== 'paired');
     const cameBack = ev.id === state.deviceId && ev.connected && before && !before.connected;
     const lost = ev.id === state.deviceId && ev.pair !== 'paired';
-    if (lost) { state.deviceId = state.devices.find((x) => x.pair === 'paired')?.id || null; state.threads.clear(); state.notifications = {}; photos.status = 'idle'; photos.folders = []; photos.thumbs.clear(); photos.tiles.clear(); }
+    if (lost) resetDeviceState(state.devices.find((x) => x.pair === 'paired')?.id || null);
     if (lost && state.deviceId) loadDevice().then(render);
     if (becamePaired && !state.deviceId) { state.deviceId = ev.id; loadDevice().then(render); }
     else if (cameBack) loadDevice().then(render);
     if (!state.deviceId || !$('.rail')) return render();
     renderRail(); renderBanners(); if (state.view === 'settings' && SETTINGS_VIEWS.includes(settings.tab)) renderSettings();
-    if (cameBack || !ev.connected) renderThreadPane(true);
+    // Only this phone going away or coming back turns the composer off or on.
+    if (ev.id === state.deviceId && (cameBack || (before?.connected && !ev.connected))) renderThreadPane(true);
     return;
   }
   if (ev.event !== 'update' || ev.device_id !== state.deviceId) return;
@@ -2421,8 +2503,9 @@ function onEvent(ev) {
         // Only a new text is read out; a live message list read the whole conversation on opening.
         for (const m of u.messages) if (m.thread_id === state.selected && m.type === 1 && Date.now() - m.date < 60e3) announce(`${nameFor(m.addresses?.[0]?.address)}: ${m.body || attachmentWord(m.attachments)}`);
         state.loadingThread = null;
-        const msgs = threadMessages(state.selected);
-        state.seen[state.selected] = msgs[msgs.length - 1].date; saveSeen();
+        // Read only if someone is looking; otherwise it stays unread (tray badge included) until
+        // the window comes back to the front.
+        markSelectedSeen();
         invalidate('thread');
       }
       // A confirmed text of ours removes its "Sending" bubble, wherever it was.
@@ -2430,7 +2513,8 @@ function onEvent(ev) {
       invalidate('list', 'rail', 'feed');
       break;
     case 'contacts':
-      api('contacts', { device: state.deviceId }).then((c) => { state.contacts = c; invalidate('list', 'thread'); if (state.view === 'contacts') renderTools(); }).catch(() => {});
+      { const id = state.deviceId;
+        api('contacts', { device: id }).then((c) => { if (state.deviceId !== id) return; state.contacts = c; invalidate('list', 'thread'); if (state.view === 'contacts') renderTools(); }).catch(() => {}); }
       break;
     case 'call': state.call = u.state === 'missed' ? null : u; renderRail(); break;
     case 'call_ended': state.call = null; renderRail(); break;
@@ -2707,12 +2791,18 @@ function keyboardKey(e) {
     sendKey({ key: specialKey ? '' : e.key, specialKey, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, super: e.metaKey });
   }
 }
-async function switchDevice(id) {
-  if (id === state.deviceId) return;
-  state.deviceId = id; state.threads.clear(); state.selected = null; state.pending = []; resetSearch();
-  state.battery = null; state.contacts = []; state.notifications = {}; state.keyboardActive = null;
+/** Forgets everything that belonged to the previous phone; thread ids and paths are per phone. */
+function resetDeviceState(id) {
+  state.deviceId = id; state.threads.clear(); headsCache = null; state.selected = null; state.pending = []; resetSearch();
+  state.battery = null; state.signal = {}; state.media = {}; state.contacts = []; state.notifications = {}; state.keyboardActive = null;
+  state.newTo = []; state.loadingThread = null;
   photos.status = 'idle'; photos.folders = []; photos.thumbs.clear(); photos.tiles.clear();
   files.generation++; files.device = null; files.entries = []; files.path = '';
+}
+
+async function switchDevice(id) {
+  if (id === state.deviceId) return;
+  resetDeviceState(id);
   await loadDevice(); render(); if (state.view === 'files') loadFiles();
 }
 
@@ -3064,7 +3154,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
       // been sent already, and the service sends no event for a list that looks the same as before.
       try { scheduled.items = await api('scheduled_list'); }
       catch { scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }]; }
-      if (composer) { composer.value = ''; composer.style.height = 'auto'; }
+      if (composer) { composer.value = ''; composer.style.height = 'auto'; keepDraft(state.selected, ''); }
       close();
       invalidate('thread');
       toast(`It will send ${whenLabel(saved.at)}`);

@@ -44,6 +44,12 @@ impl Store {
         };
         entries
             .flatten()
+            // Only `<id>.json`; a temporary file left by a crash mid-save is not a device.
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                !name.starts_with('.') && name.ends_with(".json")
+            })
             .filter_map(|e| fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice::<TrustedDevice>(&b).ok())
             .filter(|d| is_valid_device_id(&d.identity.device_id) && d.cert_der().is_some())
@@ -55,10 +61,8 @@ impl Store {
             return Ok(());
         };
         fs::create_dir_all(&self.dir)?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(d)?)?;
-        fs::rename(tmp, path)?;
-        Ok(())
+        // A torn record would make the phone look unpaired after a power cut.
+        crate::cert::write_atomic_private(&path, &serde_json::to_vec_pretty(d)?)
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {

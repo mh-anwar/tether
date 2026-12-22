@@ -4,6 +4,7 @@ mod agents;
 mod api;
 mod apps;
 mod autostart;
+mod bus;
 mod calls;
 mod client;
 mod clipsync;

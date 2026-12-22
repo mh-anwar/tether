@@ -39,7 +39,12 @@ pub const PAIR: &str = "kdeconnect.pair";
 const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
 /// kdeconnect-kde:core/pairinghandler.cpp: pair timestamps more than 30 min off are refused.
 const PAIR_MAX_SKEW_SECS: i64 = 1800;
+/// How often the maintenance loop runs while something is pending: a pair request that can expire,
+/// a paired phone to redial, texts to cache, UDP 1716 to take over.
 const TICK: Duration = Duration::from_secs(5);
+/// With nothing pending, a safety net only: network changes and resume wake the loop at once
+/// (`netwatch::Wakeups`). Where those can't be watched, the loop keeps the 5 s `TICK`.
+const IDLE_TICK: Duration = Duration::from_secs(60);
 /// While a paired device is away, announce and dial its last address this often.
 const RECONNECT_EVERY: Duration = Duration::from_secs(15);
 /// Tries of a redial that follows a start, a lost link or a network change, and the pause between
@@ -47,6 +52,8 @@ const RECONNECT_EVERY: Duration = Duration::from_secs(15);
 /// `RECONNECT_EVERY` for the next made a restart take up to half a minute to reconnect.
 const QUICK_TRIES: u32 = 3;
 const QUICK_RETRY_AFTER: Duration = Duration::from_secs(2);
+/// kdeconnect-kde:core/backends/lan/lanlinkprovider.cpp `MAX_UNPAIRED_CONNECTIONS`.
+const MAX_UNPAIRED_LINKS: usize = 42;
 /// With no paired device connected, announce occasionally so phones find us.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(120);
 /// How long a phone may keep a connection we closed, waiting for a new one to replace it, before
@@ -82,6 +89,16 @@ fn pair_timeout() -> Duration {
 
 fn tick_interval() -> Duration {
     test_duration_ms("TETHER_TEST_TICK_MS", TICK)
+}
+
+/// Tests that speed up the tick keep it fast at rest too.
+fn idle_tick_interval() -> Duration {
+    let fast = tick_interval();
+    if fast < TICK {
+        fast
+    } else {
+        IDLE_TICK
+    }
 }
 
 fn phone_lets_go() -> Duration {
@@ -249,6 +266,8 @@ struct Inner {
     /// False while another app (KDE Connect, Valent) holds UDP 1716; retried every tick.
     listening: AtomicBool,
     announce_now: tokio::sync::Notify,
+    /// Something became pending (see `TICK`): the maintenance loop goes back to its short tick.
+    maintenance_due: tokio::sync::Notify,
 }
 
 #[derive(Clone)]
@@ -267,6 +286,9 @@ fn save_contact_photos(
     new: &[(String, Vec<u8>)],
     keep: &std::collections::HashSet<String>,
 ) -> Result<()> {
+    // One save at a time: each one's cleanup would delete another's half-written pictures.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if new.is_empty() && !dir.exists() {
         return Ok(());
     }
@@ -275,7 +297,8 @@ fn save_contact_photos(
     for (name, bytes) in new {
         let path = dir.join(name);
         if keep.contains(name) && !path.exists() {
-            crate::cert::write_private(&path, bytes)?;
+            // In one step: a picture torn by a crash would be kept, since only missing ones are written.
+            crate::cert::write_atomic_private(&path, bytes)?;
         }
     }
     for entry in std::fs::read_dir(dir)?.flatten() {
@@ -360,6 +383,7 @@ impl Service {
             udp: udp.clone(),
             listening: AtomicBool::new(udp_listening),
             announce_now: tokio::sync::Notify::new(),
+            maintenance_due: tokio::sync::Notify::new(),
         });
 
         tokio::spawn(accept_loop(inner.clone(), listener));
@@ -511,6 +535,7 @@ impl Service {
         {
             plugins::telephony::log_call(&mut d.data.call_log, rec.clone());
             d.cache_dirty = true;
+            self.inner.maintenance_due.notify_one();
             self.inner.emit(Event::Update {
                 device_id: d.identity.device_id.clone(),
                 update: Update::CallLog {
@@ -553,6 +578,7 @@ impl Service {
             ts,
             at: Instant::now(),
         };
+        self.inner.maintenance_due.notify_one();
         let s = self.inner.summary(d);
         drop(devs);
         self.inner.emit(Event::Device(s));
@@ -957,6 +983,16 @@ impl Inner {
                 );
                 return;
             }
+        } else if devs
+            .values()
+            .filter(|d| !matches!(d.pair, Pair::Paired) && d.link.is_some())
+            .count()
+            >= MAX_UNPAIRED_LINKS
+        {
+            // Each finished handshake with a new id would otherwise hold a socket, two tasks and
+            // a device entry for good; enough of them and the real phone can't connect.
+            warn!("too many unpaired devices connected; refusing another");
+            return;
         }
 
         let (rd, mut wr) = tokio::io::split(stream);
@@ -1391,6 +1427,7 @@ impl Inner {
                 .any(|u| matches!(u, Update::CallLog { .. }))
         {
             d.cache_dirty = true;
+            self.maintenance_due.notify_one();
         }
         // Fill in icons we already have on disk.
         if p.kind == plugins::notification::NOTIFICATION {
@@ -1447,9 +1484,12 @@ impl Inner {
         }
         drop(devs);
         if let (Some((new, keep)), Some(dir)) = (photos, contact_photo_dir(&self.config, id)) {
-            if let Err(e) = save_contact_photos(&dir, &new, &keep) {
-                warn!("could not save contact pictures: {e}");
-            }
+            // A full contact sync writes hundreds of pictures: not on the connection's task.
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = save_contact_photos(&dir, &new, &keep) {
+                    warn!("could not save contact pictures: {e}");
+                }
+            });
         }
     }
 
@@ -1509,6 +1549,7 @@ impl Inner {
             ts,
             at: Instant::now(),
         };
+        self.maintenance_due.notify_one();
     }
 
     async fn receive_file(
@@ -1790,10 +1831,12 @@ impl Inner {
             .any(|d| matches!(d.pair, Pair::Paired) && d.link.is_some())
     }
 
-    fn tick(self: &Arc<Self>) -> bool {
+    /// Expires pair requests, saves texts, redials paired phones that are away.
+    fn tick(self: &Arc<Self>) -> Tick {
         let mut changed = vec![];
         let mut dial = vec![];
         let mut any_missing = false;
+        let mut any_pairing = false;
         let mut to_cache = vec![];
         let mut devs = self.lock();
         for d in devs.values_mut() {
@@ -1807,6 +1850,11 @@ impl Inner {
                 }
                 _ => false,
             };
+            any_pairing |= !expired
+                && matches!(
+                    d.pair,
+                    Pair::RequestedByUs { .. } | Pair::RequestedByPeer { .. }
+                );
             if expired {
                 // kdeconnect-kde:core/backends/pairinghandler.cpp `pairingTimeout` tells the peer.
                 if let Some(l) = &d.link {
@@ -1848,7 +1896,10 @@ impl Inner {
         for (addr, target, tries) in dial {
             tokio::spawn(self.clone().redial(addr, target, tries));
         }
-        any_missing
+        Tick {
+            missing: any_missing,
+            pending: any_missing || any_pairing,
+        }
     }
 
     /// Reach a paired device that is away at the address it last used, up to `tries` times.
@@ -2114,8 +2165,20 @@ async fn mdns_loop(inner: Arc<Inner>) {
     }
 }
 
+/// What `Inner::tick` found.
+struct Tick {
+    /// A paired device is away.
+    missing: bool,
+    /// The next tick has work to do (see `TICK`).
+    pending: bool,
+}
+
 async fn maintenance_loop(inner: Arc<Inner>) {
     let mut watch = crate::netwatch::NetWatch::new();
+    let mut wakeups = crate::netwatch::Wakeups::new();
+    if !wakeups.complete() {
+        info!("can't watch the network for changes here; checking every few seconds instead");
+    }
     // After a restart the phone still holds our previous run's connection for a moment. Reaching
     // it within that time makes it reuse that connection and keep its battery and signal to itself
     // (see `PHONE_LETS_GO`), so wait before announcing or dialing. Phones that dial us are still
@@ -2123,14 +2186,19 @@ async fn maintenance_loop(inner: Arc<Inner>) {
     tokio::time::sleep(phone_lets_go()).await;
     inner.announce().await;
     let mut last_announce = Instant::now();
-    let mut interval = tokio::time::interval(tick_interval());
+    let mut next = tokio::time::Instant::now() + tick_interval();
     loop {
         tokio::select! {
-            _ = interval.tick() => {}
+            _ = tokio::time::sleep_until(next) => {}
+            _ = inner.maintenance_due.notified() => {
+                next = next.min(tokio::time::Instant::now() + tick_interval());
+                continue;
+            }
             _ = inner.announce_now.notified() => {
                 inner.announce().await;
                 last_announce = Instant::now();
             }
+            _ = wakeups.changed() => {}
         }
         if !inner.listening.load(Ordering::Relaxed) {
             if let Ok(sock) = discovery::bind() {
@@ -2153,12 +2221,24 @@ async fn maintenance_loop(inner: Arc<Inner>) {
             inner.announce().await;
             last_announce = Instant::now();
         }
-        let missing = inner.tick();
-        let every = announce_interval(missing, inner.paired_connected());
+        let tick = inner.tick();
+        let every = announce_interval(tick.missing, inner.paired_connected());
         if every.is_some_and(|e| last_announce.elapsed() >= e) && !inner.letting_go() {
             inner.announce().await;
             last_announce = Instant::now();
         }
+        let busy = tick.pending || !inner.listening.load(Ordering::Relaxed) || inner.letting_go();
+        let mut wait = if busy || !wakeups.complete() {
+            tick_interval()
+        } else {
+            idle_tick_interval()
+        };
+        if let Some(e) = every {
+            wait = wait.min(e.saturating_sub(last_announce.elapsed()));
+        }
+        // A blocked announcement (the phone still letting go) would otherwise come due at once.
+        let floor = tick_interval().min(Duration::from_secs(1));
+        next = tokio::time::Instant::now() + wait.max(floor);
     }
 }
 
@@ -2171,7 +2251,7 @@ fn load_or_create_id(dir: &Path) -> Result<String> {
         }
     }
     let id = identity::new_device_id();
-    std::fs::write(&path, &id)?;
+    crate::cert::write_atomic_private(&path, id.as_bytes())?;
     Ok(id)
 }
 
