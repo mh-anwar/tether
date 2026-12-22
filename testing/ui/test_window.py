@@ -584,6 +584,8 @@ try:
 
     def notification_icons():
         # The fake phone sends WhatsApp's and Spotify's icons as payloads; other apps keep a letter.
+        # Cards are only drawn while the drawer is open.
+        d.execute_script("if (!state.feedOpen) toggleFeed(false);")
         try:
             wait.until(lambda _: d.execute_script(
                 "return [...document.querySelectorAll('.note-card .app-row img.app-icon-img')]"
@@ -605,6 +607,7 @@ try:
         wait.until(lambda _: d.find_elements(
             By.XPATH, f"//article[contains(@class,'note-card')][starts-with(@aria-label, \"{app}:\")]"
                       "//span[contains(@class,'app-badge')]"))
+        d.execute_script("if (state.feedOpen) toggleFeed(false);")
     check("notifications show app icons, letters otherwise", notification_icons)
 
     def take_photo():
