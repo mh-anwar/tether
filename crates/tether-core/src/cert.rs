@@ -25,8 +25,9 @@ impl LocalCert {
         }
         let cert = Self::generate(device_id)?;
         fs::create_dir_all(dir)?;
-        fs::write(&cert_path, &cert.cert_der)?;
-        write_private(&key_path, &cert.key_der)?;
+        // The key first: a certificate without its key would be loaded and fail every handshake.
+        write_atomic_private(&key_path, &cert.key_der)?;
+        write_atomic_private(&cert_path, &cert.cert_der)?;
         Ok(cert)
     }
 
@@ -103,6 +104,33 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(not(unix))]
 pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(fs::write(path, data)?)
+}
+
+/// Replaces `path` with `data` in one step, readable by this user only: a crash or a full disk
+/// leaves either the old file or the new one, never half of one. The temporary name is unique,
+/// so two writers of the same file can't tear each other's copy.
+pub(crate) fn write_atomic_private(path: &Path, data: &[u8]) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let res = (|| {
+        write_private(&tmp, data)?;
+        fs::File::open(&tmp)?.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
 }
 
 struct DerTlv<'a> {

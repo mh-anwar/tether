@@ -84,10 +84,7 @@ impl Cache {
             .recursive(true)
             .mode(0o700)
             .create(&self.dir)?;
-        let tmp = path.with_extension("json.tmp");
-        crate::cert::write_private(&tmp, &serde_json::to_vec(snap)?)?;
-        fs::rename(tmp, path)?;
-        Ok(())
+        crate::cert::write_atomic_private(&path, &serde_json::to_vec(snap)?)
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
