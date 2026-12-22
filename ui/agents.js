@@ -34,9 +34,28 @@ function agentsPanel(s) {
         ? dependentSwitch('agents_codes', 'Two-factor codes', 'Sign-in codes from the authenticator in the Tether app on your phone.', !on)
         : dependentSwitch('agents_codes', 'Two-factor codes', 'Two-factor codes are turned off in Features.', true),
       dependentSwitch('agents_codes_confirm', 'Ask on my phone before an agent gets a code',
-        'Your phone shows which account and waits for your yes. No answer within a minute counts as no.', !on || !s.agents_codes || !featureOn('codes'))),
+        'Your phone shows which account and waits for your yes. No answer within a minute counts as no.', !on || !s.agents_codes || !featureOn('codes')),
+      dependentSwitch('agents_debug', 'Debug my phone', featureOn('apps')
+        ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page.'
+        : 'Phone apps are turned off in Features.', !on || !featureOn('apps')),
+      on && s.agents_debug && featureOn('apps') && agents.status?.debug.available ? debugServer(s) : null),
     agentSetup(),
     agentActivity()];
+}
+
+// The same connection for an agent on another computer, over SSH (crates/tether/src/debuglink.rs).
+function debugServer(s) {
+  const { state: link, phone, error } = agents.status.debug;
+  const row = settingText('debug_server', 'Also from a server',
+    'For an agent that runs on another computer. Type it as you would for SSH, like me@myserver, or leave it empty. Agents there use the command tether-adb.');
+  if (!s.debug_server || link === 'off') return row;
+  const text = link === 'connecting' ? 'Connecting'
+    : link === 'failed' ? `${error} Trying again by itself.`
+      : phone ? 'Connected. Agents there can reach your phone.'
+        : 'Connected to the server, but not to your phone. Turn on Wireless debugging on the phone.';
+  row.append(h('p', { class: `debug-link ${link}`, role: 'status', 'data-key': 'debug-link' },
+    link === 'connecting' ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon(link === 'connected' && phone ? 'check' : 'alert', 'sm'), text));
+  return row;
 }
 
 function agentsRetry() {

@@ -24,7 +24,7 @@ const MODERN: &str = "2026-07-28";
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Tether connects this computer to the user's Android phone (through KDE Connect). \
-The tools read and act on that phone: its status, notifications, text messages, contacts, clipboard, files, media and apps. \
+The tools read and act on that phone: its status, notifications, text messages, contacts, clipboard, files, media and apps, and debug_phone opens it to adb for app development. \
 The user decides in the Tether window (Settings > Agents) what agents may do; when a tool says a switch is off, tell the user \
 which one instead of retrying. Texts may need the user's approval in a pop-up on this computer; a denied text was not sent.";
 

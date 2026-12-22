@@ -59,6 +59,10 @@ pub struct Config {
     pub agents_codes: bool,
     /// Code requests from agents carry `confirm`, so the phone asks before each one.
     pub agents_codes_confirm: bool,
+    /// The phone's debugging connection (adb): full control of the phone.
+    pub agents_debug: bool,
+    /// Where else that connection is offered, as an SSH destination; empty for nowhere (debuglink.rs).
+    pub debug_server: String,
     /// A desktop pop-up with Allow and Deny before each text an agent sends.
     pub agents_confirm_send: bool,
     /// Link previews under every text with a link, like Google Messages (owner's decision,
@@ -181,6 +185,8 @@ impl Default for Config {
             agents_files: false,
             agents_codes: true,
             agents_codes_confirm: false,
+            agents_debug: false,
+            debug_server: String::new(),
             agents_confirm_send: true,
             link_previews: true,
             features: Features::default(),
@@ -363,6 +369,8 @@ pub fn settings() -> Result<Value> {
         "agents_files": cfg.agents_files,
         "agents_codes": cfg.agents_codes,
         "agents_codes_confirm": cfg.agents_codes_confirm,
+        "agents_debug": cfg.agents_debug,
+        "debug_server": cfg.debug_server,
         "agents_confirm_send": cfg.agents_confirm_send,
         "features": cfg.features,
         "keep_running": cfg.keep_running,
@@ -454,6 +462,13 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
                 restart = true;
                 json!(value.as_bool().context("must be on or off")?)
             }
+            "debug_server" => {
+                let server = value.as_str().context("debug_server must be text")?.trim();
+                if !crate::debuglink::valid_server(server) {
+                    bail!("That isn't a server's name. It looks like me@myserver.");
+                }
+                json!(server)
+            }
             "pause_media" => {
                 let mode = value
                     .as_str()
@@ -486,6 +501,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_files"
             | "agents_codes"
             | "agents_codes_confirm"
+            | "agents_debug"
             | "agents_confirm_send"
             | "keep_running"
             | "link_previews"
@@ -609,6 +625,7 @@ mod tests {
         let (cfg, _) = parse(b"{}", path);
         assert!(cfg.link_previews && cfg.allow_unlock && cfg.agents_codes);
         assert!(!cfg.agents_codes_confirm && !cfg.agents_enabled);
+        assert!(!cfg.agents_debug && cfg.debug_server.is_empty());
         for (old, on) in [("contacts", true), ("all", true), ("off", false)] {
             let (cfg, problems) = parse(format!(r#"{{"link_previews":"{old}"}}"#).as_bytes(), path);
             assert!(problems.is_empty(), "{problems:?}");

@@ -163,7 +163,7 @@ an Android 9 phone sharing the phone screen window, and missing or too-old helpe
 `$FAKE_APPS_DIR` and every call is logged to `calls.log`. Export before `run.sh start` (the window starts the
 daemon, which inherits them):
 ```sh
-export FAKE_APPS_DIR=/tmp/tether-ui-$USER/apps TETHER_ADB=$PWD/testing/apps/adb TETHER_SCRCPY=$PWD/testing/apps/scrcpy
+export FAKE_APPS_DIR=/tmp/tether-ui-$USER/apps TETHER_ADB=$PWD/testing/apps/adb TETHER_SCRCPY=$PWD/testing/apps/scrcpy TETHER_SSH=$PWD/testing/apps/ssh
 ```
 Act as the phone scanning the QR: decode it from a screenshot (`uv run --no-project --with zxing-cpp --with
 pillow`), write `"<name> <password>" > $FAKE_APPS_DIR/scanned`. Pair-by-code accepts `123456`. The package

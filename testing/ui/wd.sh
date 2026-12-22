@@ -20,7 +20,7 @@ mkdir -p "$W"/cfg/tether "$W"/data "$W"/run && chmod 700 "$W"/run
 [ -f "$W/cfg/tether/config.json" ] || echo "{\"device_name\":\"Workstation\",\"mirror_notifications\":false,\"downloads_dir\":\"$W/dl\"}" > "$W/cfg/tether/config.json"
 
 # Every run starts from the same phone-apps state: stand-in adb/scrcpy, never paired for apps.
-export FAKE_APPS_DIR=$W/apps-wd TETHER_ADB=$ROOT/testing/apps/adb TETHER_SCRCPY=$ROOT/testing/apps/scrcpy
+export FAKE_APPS_DIR=$W/apps-wd TETHER_ADB=$ROOT/testing/apps/adb TETHER_SCRCPY=$ROOT/testing/apps/scrcpy TETHER_SSH=$ROOT/testing/apps/ssh
 rm -rf "$FAKE_APPS_DIR" "$W/data/tether/apps-paired" "$W/data/tether/apps-connect-address" && mkdir -p "$FAKE_APPS_DIR"
 # WD_FLATPAK=1: as inside a Flatpak built without adb and scrcpy (Flathub's build, aarch64).
 if [ "${WD_FLATPAK:-0}" = 1 ]; then

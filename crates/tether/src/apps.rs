@@ -886,6 +886,65 @@ async fn serial(svc: &Service) -> Result<String> {
         .ok_or_else(|| anyhow!("Your phone isn't connected for apps. Turn on Wireless debugging."))
 }
 
+/// How long an agent's `debug_phone` waits for the phone to come back.
+pub(crate) const DEBUG_WAIT: Duration = Duration::from_secs(25);
+
+/// The port of the adb server Tether's adb talks to; adb reads the same variable.
+pub(crate) fn adb_port() -> u16 {
+    std::env::var("ANDROID_ADB_SERVER_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(5037)
+}
+
+/// The connected phone's serial. When there is none, starts looking for it and says None for now.
+pub(crate) async fn debug_serial(svc: &Service) -> Option<String> {
+    let found = online_device(svc).await.ok().flatten();
+    if found.is_none() {
+        maybe_autoconnect(svc);
+    }
+    found.map(|d| d.serial)
+}
+
+/// What an agent needs to run adb itself.
+pub(crate) async fn debug_connection(svc: &Service) -> Result<Value> {
+    let prog = tool("adb").ok_or_else(|| {
+        anyhow!("adb isn't set up. The user sets up phone apps with wireless debugging once, on the Apps page of the Tether window.")
+    })?;
+    let until = Instant::now() + DEBUG_WAIT;
+    let dev = loop {
+        if let Some(d) = online_device(svc).await? {
+            break d;
+        }
+        if !paired_marker().exists() {
+            bail!("The phone isn't paired for wireless debugging. The user does it once, on the Apps page of the Tether window.");
+        }
+        maybe_autoconnect(svc);
+        if Instant::now() >= until {
+            bail!("The phone can't be reached. Android turns Wireless debugging off after a restart or a change of Wi-Fi: ask the user to turn it on (on the phone, Settings > Developer options > Wireless debugging), then try again.");
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    let mut v = json!({
+        "serial": dev.serial,
+        "model": dev.model,
+        "android": android_sdk(&dev.serial).await.map(android_release),
+        "example": format!("adb -s {} shell getprop ro.product.model", dev.serial),
+    });
+    // A sandboxed copy can't be run from outside; any adb on the computer reaches the same server.
+    if crate::flatpak::active() {
+        v["note"] = json!("Use the adb installed on this computer.");
+    } else {
+        v["adb"] = json!(prog);
+        v["example"] = json!(format!(
+            "{} -s {} shell getprop ro.product.model",
+            crate::agents::shell_quote(&prog.to_string_lossy()),
+            dev.serial
+        ));
+    }
+    Ok(v)
+}
+
 pub async fn list(svc: &Service) -> Result<Value> {
     if crate::screen::active(svc).await {
         return crate::screen::list(svc).await;

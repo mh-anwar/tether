@@ -372,6 +372,7 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
             if let Some(on) = p.get("auto_update").and_then(Value::as_bool) {
                 crate::update::set_auto(on);
             }
+            crate::debuglink::refresh(svc);
             if p.get("allow_ring") == Some(&json!(false)) {
                 crate::computer::stop_ring();
             }

@@ -261,6 +261,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   `while let Ok(..) = rx.recv()` ends at the first burst.
 
 ## Phone apps (adb)
+- **An SSH forward still works after the `ssh` that made it was stopped**: with `ControlMaster auto` the
+  shared process owns the forward. The debug link passes `-S none -o ControlMaster=no`.
+- **adb says "daemon started" and lists no phone when pointed at a dead `ADB_SERVER_SOCKET`**: for a local
+  socket it starts an empty server on that path. `tether-adb` checks the link is up before running adb.
 - **QR pairing never finds the phone**: adb (37, from the scrcpy bundle) finds phones over multicast DNS
   (Openscreen, on by default; `ADB_MDNS_OPENSCREEN=0` switches to the system's Bonjour). A firewall that
   drops UDP 5353 hides the phone. Tether now also asks the phone directly (unicast to its port 5353).

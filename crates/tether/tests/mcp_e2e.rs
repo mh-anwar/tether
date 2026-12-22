@@ -470,3 +470,122 @@ async fn without_the_service_tools_say_so_at_once() -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+fn stand_in(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testing/apps")
+        .join(name)
+}
+
+/// `tether-adb` as an agent on the server would run it: whether it worked, and all it printed.
+async fn on_server(fake: &std::path::Path) -> Result<(bool, String)> {
+    let home = fake.join("server");
+    let out = tokio::process::Command::new(home.join(".local/bin/tether-adb"))
+        .arg("devices")
+        .env("HOME", &home)
+        .env("FAKE_APPS_DIR", fake)
+        .env(
+            "PATH",
+            format!("{}:{}", stand_in("").display(), std::env::var("PATH")?),
+        )
+        .output()
+        .await?;
+    let text = [out.stdout, out.stderr].concat();
+    Ok((
+        out.status.success(),
+        String::from_utf8_lossy(&text).into_owned(),
+    ))
+}
+
+#[tokio::test]
+async fn agents_debug_the_phone_here_and_from_a_server() -> Result<()> {
+    let dir = tempfile_dir()?;
+    let (adb, ssh) = (stand_in("adb"), stand_in("ssh"));
+    let d = start_daemon_with(
+        false,
+        &[
+            ("FAKE_APPS_DIR", dir.as_os_str()),
+            ("TETHER_ADB", adb.as_os_str()),
+            ("TETHER_SSH", ssh.as_os_str()),
+        ],
+    )
+    .await?;
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+
+    // Its own switch: everything else on doesn't open it.
+    set(
+        &d,
+        json!({"agents_enabled": true, "agents_read": true, "agents_send": true, "agents_files": true}),
+    )
+    .await?;
+    let r = m.tool("debug_phone", json!({})).await?;
+    assert!(error_text(&r).contains("\"Debug my phone\" is off"), "{r}");
+    set(&d, json!({"agents_debug": true})).await?;
+    let r = m.tool("debug_phone", json!({})).await?;
+    assert!(error_text(&r).contains("isn't paired for wireless debugging"));
+
+    d.call(
+        "apps_pair_code",
+        json!({"address": "127.0.0.1:41234", "code": "123456"}),
+    )
+    .await?;
+    d.until("apps_status", json!({}), |s| !s["device"].is_null())
+        .await?;
+    let r = m.tool("debug_phone", json!({})).await?;
+    let got = ok(&r);
+    assert_eq!(got["serial"], "127.0.0.1:37199");
+    assert_eq!(got["android"], "15");
+    assert_eq!(got["adb"], json!(adb));
+
+    // A server's name can't smuggle in an ssh option, and nothing connects until one is given.
+    assert!(d
+        .call("settings_set", json!({"debug_server": "-oProxyCommand=x"}))
+        .await
+        .is_err());
+    assert!(!dir.join("ssh.log").exists());
+    set(&d, json!({"debug_server": "me@server"})).await?;
+    d.until("agents_status", json!({}), |s| s["debug"]["phone"] == true)
+        .await?;
+    let (worked, said) = on_server(&dir).await?;
+    assert!(worked && said.contains("127.0.0.1:37199"), "{said}");
+
+    // Turning the switch off cuts the server off at once, and it is told why.
+    set(&d, json!({"agents_debug": false})).await?;
+    let mut last = String::new();
+    for _ in 0..50 {
+        let (worked, said) = on_server(&dir).await?;
+        last = said;
+        if !worked {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(last.contains("no link to the computer"), "{last}");
+    let st = d.call("agents_status", json!({})).await?;
+    assert_eq!(st["debug"]["state"], "off");
+
+    // A refused key reads as a sentence.
+    std::fs::write(
+        dir.join("sshfail"),
+        "me@server: Permission denied (publickey).\n",
+    )?;
+    set(&d, json!({"agents_debug": true})).await?;
+    let st = d
+        .until("agents_status", json!({}), |s| {
+            s["debug"]["state"] == "failed"
+        })
+        .await?;
+    assert_eq!(
+        st["debug"]["error"],
+        "me@server didn't accept this computer's SSH key."
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn tempfile_dir() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!("tether-debug-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}

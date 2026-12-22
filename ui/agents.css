@@ -17,3 +17,5 @@
 .agent-activity .outcome { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 550; }
 .agent-activity .outcome.allowed { color: var(--text-2); }
 .agent-activity .outcome.denied, .agent-activity .outcome.failed { color: var(--danger); }
+.debug-link { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.debug-link.failed { color: var(--danger); }

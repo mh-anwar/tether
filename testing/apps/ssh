@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stand-in for ssh, for testing the debug link without a server: runs the command on this computer
+# with $FAKE_APPS_DIR/server as the server's home. State in $FAKE_APPS_DIR:
+#   sshfail    its text is printed as ssh's error and the connection fails
+# Every call is appended to ssh.log.
+D=${FAKE_APPS_DIR:?set FAKE_APPS_DIR}
+mkdir -p "$D/server"; echo "ssh ${*:1:$#-1}" >> "$D/ssh.log"
+[ -f "$D/sshfail" ] && { cat "$D/sshfail" >&2; exit 255; }
+echo "Welcome to the server"
+HOME="$D/server" exec sh -c "${!#}"
