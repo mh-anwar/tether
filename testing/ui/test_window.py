@@ -874,8 +874,31 @@ try:
         box.send_keys("Not finished yet")
         d.execute_script("renderThreadPane(true)")
         assert d.find_element(By.CSS_SELECTOR, ".composer textarea").get_attribute("value") == "Not finished yet"
-        d.execute_script("const t = document.querySelector('.composer textarea'); t.value = '';")
-    check("a half-typed text survives the phone reconnecting", draft_survives_reconnect)
+        # Another conversation and back: the text is still there, and the other one's box is empty.
+        heads = d.execute_script("return heads().map((m) => m.thread_id)")
+        if len(heads) > 1:
+            d.execute_script(f"selectThread({heads[1]!r})")
+            other = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+            assert other.get_attribute("value") == "", "a draft leaked into another conversation"
+            d.execute_script(f"selectThread({heads[0]!r})")
+            back = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+            assert back.get_attribute("value") == "Not finished yet", "the draft was lost"
+        d.execute_script("const t = document.querySelector('.composer textarea'); t.value = ''; keepDraft(state.selected, '');")
+    check("a half-typed text survives the phone reconnecting and switching conversations", draft_survives_reconnect)
+
+    def unread_until_seen():
+        # A text arriving in the open conversation while another page shows stays unread (and so on the
+        # tray's count) until Messages is shown again.
+        d.execute_script("selectThread(heads()[0].thread_id); showView('settings');"
+                         "mergeMessages([{...heads()[0], _id: 999999, date: Date.now(), type: 1, read: 0, body: 'Later'}]);"
+                         "onEvent({event: 'update', device_id: state.deviceId, update: {kind: 'messages', messages: []}});")
+        try:
+            assert d.execute_script("return isUnread(heads()[0])"), "marked read while another page showed"
+            d.execute_script("showView('messages')")
+            wait.until(lambda _: not d.execute_script("return isUnread(heads()[0])"))
+        finally:
+            d.execute_script("state.threads.get(heads()[0].thread_id)?.delete(999999); headsCache = null; renderList();")
+    check("a text that arrives while another page shows stays unread until seen", unread_until_seen)
 
     def calls_page():
         # The phone reports a call that rang out: the Calls page lists it as missed, with a count
