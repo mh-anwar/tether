@@ -169,7 +169,7 @@ struct Desk {
 
 impl Desk {
     async fn open() -> Option<(Desk, Option<zbus::MessageStream>)> {
-        let conn = zbus::Connection::session().await.ok()?;
+        let conn = crate::bus::session().await.ok()?;
         let caps = conn
             .call_method(
                 Some(NOTIFICATIONS),

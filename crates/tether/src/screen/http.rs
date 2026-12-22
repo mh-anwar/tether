@@ -54,12 +54,22 @@ pub(crate) fn server_for(svc: &Service) -> Result<&'static Server> {
     }
     let listener = TcpListener::from_std(std_listener)?;
     tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                if let Err(e) = handle(stream).await {
-                    debug!("phone screen feed: {e:#}");
+        loop {
+            // An accept error (out of file descriptors, a client gone mid-accept) is about one
+            // connection; ending the loop would leave `SERVER` pointing at a dead listener.
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(async move {
+                        if let Err(e) = handle(stream).await {
+                            debug!("phone screen feed: {e:#}");
+                        }
+                    });
                 }
-            });
+                Err(e) => {
+                    debug!("phone screen feed: accept failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
         }
     });
     SERVER.get().ok_or_else(|| anyhow!("local server missing"))

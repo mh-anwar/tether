@@ -13,7 +13,17 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     std::fs::create_dir_all(&cfg.data_dir)?;
     let lock =
         std::fs::File::create(cfg.data_dir.join("daemon.lock")).context("creating lock file")?;
-    if lock.try_lock().is_err() {
+    // On a restart (a setting that needs one, an update, the window bringing the service back) the
+    // old process can still hold the lock for a moment; giving up at once left no service at all.
+    let mut locked = lock.try_lock().is_ok();
+    for _ in 0..30 {
+        if locked {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        locked = lock.try_lock().is_ok();
+    }
+    if !locked {
         // Exit cleanly: a login service set to restart on failure would otherwise retry forever
         // while the window's copy runs.
         eprintln!("Tether is already running.");

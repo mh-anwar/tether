@@ -191,7 +191,9 @@ pub async fn file_operation(
                 bail!("The phone did not send this file.");
             }
             if action == "save" {
-                let saved = svc.save_to_downloads(&local, file_name(path));
+                let (from, name, s) = (local.clone(), file_name(path).to_string(), svc.clone());
+                let saved =
+                    tokio::task::spawn_blocking(move || s.save_to_downloads(&from, &name)).await?;
                 // The copy in Downloads is the one kept.
                 let _ = std::fs::remove_dir_all(&dir);
                 return Ok(serde_json::json!({"path": saved?}));
@@ -410,7 +412,8 @@ pub async fn copy_picture(svc: &Service, dev: &str, remote: &str) -> Result<()> 
 /// Saves a phone picture into the downloads folder under its own name; returns where it went.
 pub async fn save_picture(svc: &Service, dev: &str, remote: &str) -> Result<PathBuf> {
     let path = full_picture(svc, dev, remote).await?;
-    Ok(svc.save_to_downloads(&path, file_name(remote))?)
+    let (name, svc) = (file_name(remote).to_string(), svc.clone());
+    Ok(tokio::task::spawn_blocking(move || svc.save_to_downloads(&path, &name)).await??)
 }
 
 async fn newest_screenshot(svc: &Service, dev: &str) -> Result<String> {

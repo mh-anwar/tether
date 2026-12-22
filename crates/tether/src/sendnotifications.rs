@@ -7,6 +7,7 @@ use tether_core::{
     plugins::{notification, Update},
     Event, Packet, PairState, Service,
 };
+use tracing::debug;
 use zbus::{Connection, OwnedVariant, Proxy};
 type Notify = (
     String,
@@ -140,7 +141,7 @@ async fn forward(s: &Service, id: u32, n: Notify) {
     }
 }
 pub async fn run(s: Service) {
-    let Ok(control) = Connection::session().await else {
+    let Ok(control) = crate::bus::session().await else {
         return;
     };
     let Ok(monitor) = Connection::session().await else {
@@ -182,7 +183,12 @@ pub async fn run(s: Service) {
     loop {
         tokio::select! {
             message = stream.next() => {
-                let Some(Ok(message)) = message else { return };
+                // One bad message is skipped; only the end of the stream (the bus went away) ends this.
+                let message = match message {
+                    Some(Ok(m)) => m,
+                    Some(Err(e)) => { debug!("notification monitor: {e}"); continue; }
+                    None => return,
+                };
                 let h = message.header();
                 if h.member().map(|m|m.as_str()) == Some("Notify") {
                     if let Ok(n) = message.body().deserialize::<Notify>() { if allowed(&n) {

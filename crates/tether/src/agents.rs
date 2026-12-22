@@ -883,7 +883,7 @@ async fn approve(
 }
 
 async fn close_popup(id: u32) {
-    let Ok(conn) = zbus::Connection::session().await else {
+    let Ok(conn) = crate::bus::session().await else {
         return;
     };
     let _ = conn
