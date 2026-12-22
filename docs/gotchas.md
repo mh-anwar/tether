@@ -3,6 +3,10 @@
 Traps that already cost time. Add new ones here with the symptom first.
 
 ## Building
+- **`The system library glib-2.0 required by crate glib-sys was not found` (NixOS)**: the GTK and WebKit
+  headers aren't on the default `pkg-config` path there. Build inside the repo's `shell.nix`:
+  `nix-shell --run 'box heavy -- cargo build -p tether -p tether-app'`. It also puts `WebKitWebDriver`,
+  `Xvfb` and `xdotool` on `PATH` for `testing/ui/wd.sh` (2026-12-22, after the box moved to NixOS).
 - **5-minute rebuild for no reason**: building `-p tether` and `-p tether-app` in separate commands changes
   dependency features, so everything recompiles. Always build them together.
 - **Change not picked up**: `cargo build ... --example fake_phone` builds only the example, not the listed

@@ -141,9 +141,19 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   gets the next release as an update.
 - [~] Q55 **Codes** (#32, in progress 2026-12-12): authenticator in the phone app, Codes page, `tether
   code`, imports from Aegis and other apps, and an agents tool behind its own switch.
-- [ ] Q56 **Lighter still** (docs/performance.md): the core's 5 s maintenance tick to netlink (network
-  changes) and logind PrepareForSleep (suspend); Wayland clipboard without the 1 s check (data-control
-  protocol where offered); hide Flatpak portal shortcuts while Phone apps is off.
+- [~] Q56 **Lighter still** (docs/performance.md): 2026-12-22 the 5 s maintenance tick runs only while
+  something is pending and once a minute otherwise; network changes (route netlink) and resume (a
+  cancel-on-set timerfd) wake it at once, without D-Bus. Left: Wayland clipboard without the 1 s check
+  (data-control protocol where offered); hide Flatpak portal shortcuts while Phone apps is off. Check on
+  the laptop: suspend and resume, and switching Wi-Fi, still reconnect within seconds.
+- [ ] Q66 **Window tests on NixOS**: since the box moved to NixOS (2026-12-21), `testing/ui/wd.sh` inside
+  `nix-shell` runs, but 22 of 42 checks fail the same way with the old and the new window code (clicks
+  that open the Apps setup, Files (no `/usr/sbin/sshd` for the stand-in sftp server), the drawer's close
+  button over Settings, column drags). WebKitGTK here is 2.54; CI on Ubuntu stays the reference and
+  passes. Done when: the suite passes here, or each remaining failure is explained in docs/gotchas.md.
+- [ ] Q65 **Left from the 2026-12-22 review**: the phone's music row is rebuilt on each media event, which
+  breaks a drag of the seek slider; unpaired links that never ask to pair stay open (now capped at 42, as
+  upstream). Done when: a drag survives a media update, and idle unpaired links close after a while.
 - [ ] Q57 **Flaky tests**: the mDNS test is fixed (#38). `edge_e2e::announcement_from_a_connected_phone_redials`
   is half-fixed: it now pings until the new link is up, but 2 of 40 heavily loaded runs still timed out
   after 8 s; next step is keeping the service's log from a failing run. `phone_cancels_mid_request_then_pairs`

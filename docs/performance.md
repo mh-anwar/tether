@@ -63,7 +63,8 @@ read again only when it reports a change; nothing runs while the phone is away.
 
 Memory is the same within a megabyte either way; the gain is in wakeups, CPU and helper programs.
 Turning every feature off saves 2 threads and a few more wakeups on top; most of the remaining cost is
-the connection to the phone itself and the 5 s maintenance tick, which stay while Tether runs at all.
+the connection to the phone itself, which stays while Tether runs at all (the 5 s maintenance tick that was
+also counted here became a minute at rest on 2026-12-22).
 
 | Window (WebKitGTK, X11 virtual screen, software drawing) | Before | After |
 | --- | --- | --- |
@@ -82,7 +83,7 @@ difference between before and after is within the noise there. Take real numbers
 
 | What | When | Notes |
 | --- | --- | --- |
-| Maintenance tick (`tether-core` `maintenance_loop`) | every 5 s | Pair requests expiring, redials (every 15 s while a paired phone is away), the texts cache write, sleep and network checks (`netwatch`: boot clock vs monotonic clock, routing table). Kept: see below |
+| Maintenance tick (`tether-core` `maintenance_loop`) | every 5 s while something is pending (a pair request, a paired phone away, texts to cache, UDP 1716 busy); otherwise once a minute | Was every 5 s always. Network changes and resume now wake it at once: a route netlink socket (links, addresses, routes) and a wall-clock timerfd with `TFD_TIMER_CANCEL_ON_SET`, which the kernel cancels on resume (`netwatch::Wakeups`). Where either can't be opened, it stays at 5 s |
 | Announce (UDP 1716) | every 15 s while a paired phone is away, else every 2 min | So the phone can find us after it changes network |
 | mDNS | joins checked every 15 s; query and announcement back off 15 s to 4 min | Was a query and an announcement to the whole network every 15 s, which wakes every device listening, the phone included |
 | Clipboard sync | X11: on each copy (XFixes). Wayland: every second | Was every second everywhere; each read is a round trip to the app that copied |
@@ -107,7 +108,7 @@ window is already a separate, on-demand process; what is left is the service.
 
 | Option | Benefit | Cost | Verdict |
 | --- | --- | --- | --- |
-| **Event-driven everything** (this change, and next: netlink for network changes and logind's `PrepareForSleep` for suspend, so the 5 s maintenance tick can become a timer that only runs while something is pending) | Wakeups at rest drop to what the phone's own traffic causes | netlink needs raw sockets in `tether-core`; logind is D-Bus, which the core doesn't use (it would come from the daemon). Both fall back to the tick where missing | Done for the expensive ones; the tick is next, it is 12 wakeups a minute |
+| **Event-driven everything** (netlink for network changes, a cancel-on-set timerfd for resume, the maintenance tick only while something is pending) | Wakeups at rest drop to what the phone's own traffic causes | netlink and timerfd are plain kernel interfaces (no D-Bus, no logind), so it works the same on every desktop and in the Flatpak; where they can't be opened the 5 s tick stays | Done (2026-12-22): the tick went from 12 wakeups a minute to 1 at rest |
 | **Features off means nothing runs** (this change) | People who don't use texts, media or calls pay nothing for them, and the phone stops syncing them | Small: a switch per feature, a restart to apply | Done |
 | **Split a tiny always-on core from on-demand helpers** (phone apps, photos and files, updates as separate processes started when used) | Less code mapped in the service | Little real gain: code that isn't run isn't resident, and those parts already start their work (adb, scrcpy, sftp, curl) as child processes on demand. Costs a second IPC layer | Not worth it |
 | **Socket activation** (systemd starts the service when the phone or the window first connects) | Zero memory while the phone is away | The phone only reconnects when it hears our announcements, which a stopped service doesn't send; first contact would be slow and unreliable. Needs systemd (not Flatpak, not every distro) | No |
@@ -115,4 +116,5 @@ window is already a separate, on-demand process; what is left is the service.
 | **Smaller release binary** (`opt-level = "s"`, `panic = "abort"`, fat LTO) | A few MB on disk | Slower builds; abort loses the "one task's panic doesn't take the service down" safety | No |
 
 Recommendation: keep one small service and the window as an on-demand process (as now), keep moving
-timers to events, and keep features switchable. The next step worth doing is the maintenance tick.
+timers to events, and keep features switchable. Left: the Wayland clipboard's 1 s check (data-control
+protocol where offered).
