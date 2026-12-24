@@ -22,7 +22,7 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | `debug_phone` | Reconnects the phone's wireless debugging and gives the agent the adb program and serial to use | Debug my phone |
 | `get_two_factor_code` | A code from the authenticator in the Tether app on the phone, by part of the service or account name | Two-factor codes (+ the phone's yes, if asked for) |
 
-Sign-in codes that arrive in texts and notifications are read like any other text under "Read messages and
+`list_conversations` leaves out the Spam folder. Sign-in codes that arrive in texts and notifications are read like any other text under "Read messages and
 notifications"; only the authenticator's codes go through Two-factor codes. Times are ISO 8601 in UTC. With several paired phones, tools take `phone` (a name or id); otherwise the
 paired phone, or the only connected one, is used. The tool annotations say which only read
 (`readOnlyHint`), which replace something (`destructiveHint`: the clipboard) and which reach other people

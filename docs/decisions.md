@@ -259,3 +259,15 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   the GPUI window is built beside the old one and replaces it in one release.
 - **Not chosen**: GTK 4 + libadwaita (a native look, but a second rewrite of the design and weaker on
   i3 and other bare window managers); staying on WebKit (it costs most of what Tether uses while open).
+
+## Spam: sorted on the computer, with rules (2026-12)
+- **Why at all**: Google Messages keeps its spam verdict in its own database. Android's text store has no
+  field for it, so KDE Connect sends spam like any other text.
+- **Rules, not a model or an online list**: rules can be read and tested, and no text or number leaves the
+  computer. They miss some spam; the Spam button covers those, per sender.
+- **Hidden, never deleted**, and only for strangers the user never wrote to: a wrongly hidden text costs more
+  than a spam text shown. A sign-in code without a link is never spam.
+- **A pop-up isn't filtered by the rules**: the phone's texting app shows none for its own spam, so a
+  pop-up means the phone thinks the text is fine.
+- **Not chosen**: treating a text without a phone notification as spam. The phone also shows none while
+  the conversation is open or notifications are off, so real texts would vanish.

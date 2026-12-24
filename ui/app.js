@@ -31,6 +31,8 @@ const state = {
   notifications: {},
   transfers: [],
   threads: new Map(), // thread_id -> Map(message id -> message)
+  spam: new Set(), // thread ids in the Spam folder, as the service sorts them
+  spamOpen: false, // the list shows the Spam folder
   contacts: [], // [{name, number}] numbers are digits only
   selected: null, // thread id, or 'new'
   filter: '',
@@ -293,10 +295,12 @@ function threadMessages(id) {
 // The newest text of each conversation, newest first. Walking every text is the costly part, and
 // the list, the sidebar's count and the code card each ask on every redraw: kept until texts change.
 let headsCache = null;
-function heads() {
+function allHeads() {
   if (!headsCache) headsCache = computeHeads();
   return headsCache;
 }
+/** The conversations outside the Spam folder: what counts, shows and suggests codes. */
+function heads() { return state.spam.size ? allHeads().filter((m) => !state.spam.has(m.thread_id)) : allHeads(); }
 function computeHeads() {
   const out = [];
   for (const [id, t] of state.threads) {
@@ -359,8 +363,8 @@ async function loadDevice() {
   const id = state.deviceId;
   loadsInFlight++;
   try {
-    const [data, threads, contacts] = await Promise.all([
-      api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }),
+    const [data, threads, contacts, spam] = await Promise.all([
+      api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }), api('spam_list', { device: id }),
     ]);
     if (state.deviceId !== id) return; // another phone was picked meanwhile
     const received = await api('received_list');
@@ -374,6 +378,7 @@ async function loadDevice() {
     state.media = data.media || {};
     state.keyboardActive = data.keyboard_active;
     state.contacts = contacts;
+    state.spam = new Set(spam);
     mergeMessages(threads);
   } catch (e) {
     toast(String(e), 'error');
@@ -423,6 +428,7 @@ function buildLayout(app) {
           h('input', { id: 'filter', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations and texts', title: 'Search conversations and texts',
             oninput: (e) => { state.filter = e.target.value; listLimit = LIST_STEP; renderList(); },
             onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); $('.thread-item')?.focus(); } } }))),
+      h('div', { class: 'spam-bar' }),
       h('div', { class: 'threads', role: 'listbox', 'aria-label': 'Conversations', onkeydown: listKeys, onscroll: listScroll })),
     h('main', { class: 'thread' }),
     h('main', { class: 'apps-page', 'aria-label': 'Phone apps' }),
@@ -647,7 +653,9 @@ setInterval(() => { if (state.daemon) loadUpdate(); }, 30 * 60 * 1000);
 function renderList() {
   const list = $('.threads');
   const q = state.filter.trim().toLowerCase();
-  const items = heads().filter((m) => !q || threadTitle(m.addresses).toLowerCase().includes(q) || (m.body || '').toLowerCase().includes(q));
+  renderSpamBar(q);
+  // A search looks everywhere; otherwise the list is either the conversations or the Spam folder.
+  const items = (q ? allHeads() : state.spamOpen ? allHeads().filter((m) => state.spam.has(m.thread_id)) : heads()).filter((m) => !q || threadTitle(m.addresses).toLowerCase().includes(q) || (m.body || '').toLowerCase().includes(q));
   swap(list, () => {
     if (!state.threads.size) {
       const d = device();
@@ -669,6 +677,7 @@ function renderList() {
         } }, icon('refresh', 'sm'), 'Ask again') : null);
     }
     clearTimeout(textsWait.timer); textsWait.since = 0;
+    if (!items.length && !q) return h('div', { class: 'empty' }, h('p', { text: state.spamOpen ? 'No spam.' : 'No conversations besides spam.' }));
     if (!items.length) return textSearch(q, h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` })));
     // The selected conversation is always drawn, however far down it is.
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
@@ -676,8 +685,8 @@ function renderList() {
     const rows = new Map();
     const nodes = shown.map((m) => {
       const title = threadTitle(m.addresses);
-      const unread = isUnread(m);
-      const preview = (m.type === 2 ? 'You: ' : '') + (m.body || attachmentWord(m.attachments));
+      const unread = isUnread(m) && !state.spam.has(m.thread_id);
+      const preview = (q && state.spam.has(m.thread_id) ? 'Spam: ' : '') + (m.type === 2 ? 'You: ' : '') + (m.body || attachmentWord(m.attachments));
       const selected = state.selected === m.thread_id;
       const time = shortTime(m.date);
       // Rows that look the same as last time are reused, so one new text builds one row, not all.
@@ -779,7 +788,8 @@ function renderThreadPane(rebuild) {
     avatar(title, addrs.length > 1, '', addrs[0]?.address),
     h('div', { class: 'title' }, h('b', { dir: 'auto', text: title }), subtitle(title, addrs)),
     h('div', { class: 'actions' },
-      addrs.length === 1 ? callButton(addrs[0].address, title) : null),
+      spamButton(id, addrs),
+      addrs.length === 1 && !state.spam.has(id) ? callButton(addrs[0].address, title) : null),
   ]);
   drawThread(box, id, msgs, rebuild);
 }
@@ -2499,6 +2509,7 @@ function onEvent(ev) {
     case 'notification_removed': delete state.notifications[u.id]; if (loadsInFlight) liveNotes.set(u.id, null); replies.delete(u.id); invalidate('feed', 'rail'); break;
     case 'messages':
       mergeMessages(u.messages);
+      refreshSpam();
       if (u.messages.some((m) => m.thread_id === state.selected)) {
         // Only a new text is read out; a live message list read the whole conversation on opening.
         for (const m of u.messages) if (m.thread_id === state.selected && m.type === 1 && Date.now() - m.date < 60e3) announce(`${nameFor(m.addresses?.[0]?.address)}: ${m.body || attachmentWord(m.attachments)}`);
@@ -2514,7 +2525,7 @@ function onEvent(ev) {
       break;
     case 'contacts':
       { const id = state.deviceId;
-        api('contacts', { device: id }).then((c) => { if (state.deviceId !== id) return; state.contacts = c; invalidate('list', 'thread'); if (state.view === 'contacts') renderTools(); }).catch(() => {}); }
+        api('contacts', { device: id }).then((c) => { if (state.deviceId !== id) return; state.contacts = c; refreshSpam(); invalidate('list', 'thread'); if (state.view === 'contacts') renderTools(); }).catch(() => {}); }
       break;
     case 'call': state.call = u.state === 'missed' ? null : u; renderRail(); break;
     case 'call_ended': state.call = null; renderRail(); break;
@@ -2793,7 +2804,7 @@ function keyboardKey(e) {
 }
 /** Forgets everything that belonged to the previous phone; thread ids and paths are per phone. */
 function resetDeviceState(id) {
-  state.deviceId = id; state.threads.clear(); headsCache = null; state.selected = null; state.pending = []; resetSearch();
+  state.deviceId = id; state.threads.clear(); headsCache = null; state.spam = new Set(); state.spamOpen = false; state.selected = null; state.pending = []; resetSearch();
   state.battery = null; state.signal = {}; state.media = {}; state.contacts = []; state.notifications = {}; state.keyboardActive = null;
   state.newTo = []; state.loadingThread = null;
   photos.status = 'idle'; photos.folders = []; photos.thumbs.clear(); photos.tiles.clear();

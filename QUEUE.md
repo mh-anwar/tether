@@ -50,7 +50,7 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid: see Q69.
 - Q69 **F-Droid** (2026-12-24): recipe, store text and screenshots are ready (docs/fdroid/, docs/companion-app.md
-  "Release and F-Droid"). Waits for a release after 1.4.0, which carries the new store text, and for
+  "Release and F-Droid"). 1.5.0 carries the new store text. Waits for
   2027-05-11 (F-Droid's six months in public) or proof of users; the owner approves the text before it goes in.
 - Q40 **Logo**: the owner keeps "Links" (2026-12-12) and may switch to "Orbit" later; both are in
   docs/logo/ (sheet.png, gen.py regenerates).
@@ -108,6 +108,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 - [ ] Q67 **Debug my phone** (2026-12-22, docs/agents.md, "Debugging the phone"): checked with stand-ins, and
   with real SSH and real adb without a phone. Done when: an agent on a server installs an app on the real
   phone with `tether-adb`, and it works again after Wireless debugging was off and on.
+- [ ] Q70 **Spam filter on real texts** (2026-12-24, spam.rs): the rules were written from known scams, not from
+  a real inbox. Done when: a week of real use shows no real text in Spam, and misses are added to the rules.
 - [ ] Q68 **Turn Wireless debugging back on by itself** (idea): the Tether app on the phone could do it after a
   restart if adb grants it WRITE_SECURE_SETTINGS once. Done when: it comes back on the real phone untouched.
 

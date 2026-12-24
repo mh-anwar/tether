@@ -267,13 +267,19 @@ function messagesSettings(s) {
       h('span', {}, h('b', { text: 'Show link previews' }),
         h('small', { text: 'To show one, this computer opens the link, so the website can tell it was opened.' })),
       h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-key': 'set-link_previews', checked: s.link_previews !== false,
-        onchange: (e) => setPreviews(e.target.checked) })));
+        onchange: (e) => setPreviews(e.target.checked) })),
+    h('label', { class: 'setting check' },
+      h('span', {}, h('b', { text: 'Filter spam' }),
+        h('small', { text: 'Texts from strangers that look like spam go to a Spam list. It is sorted on this computer, and nothing is deleted from your phone.' })),
+      h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-key': 'set-filter_spam', checked: s.filter_spam !== false,
+        onchange: (e) => setSpamFilter(e.target.checked) })));
 }
 
 /** The first web link of a text gets a place for its preview under the bubble. */
 function previewSlot(m, out, parts) {
   const link = parts.find((p) => p.kind === 'url');
-  if (!link) return null;
+  // Opening a spammer's link, even for a preview, tells them someone is reading.
+  if (!link || state.spam.has(m.thread_id)) return null;
   const slot = h('div', { class: 'link-preview', 'data-url': link.href });
   const known = previews.get(link.href);
   // Already fetched: drawn at once, so opening a conversation again doesn't shift it.
@@ -600,6 +606,73 @@ function zoomButton() {
     btn.replaceChildren(...label(full));
   } }, ...label(false));
   return btn;
+}
+
+// ---------- spam ----------
+// The service sorts the conversations (spam.rs); the window shows its answer and sends the user's own
+// choices. Nothing on the phone changes.
+let spamTimer = 0;
+function refreshSpam() {
+  clearTimeout(spamTimer);
+  spamTimer = setTimeout(async () => {
+    const id = state.deviceId;
+    if (!id) return;
+    try {
+      const list = await api('spam_list', { device: id });
+      if (state.deviceId === id) setSpam(list);
+    } catch { /* the next text asks again */ }
+  }, 150);
+}
+
+function setSpam(list) {
+  if (list.length === state.spam.size && list.every((t) => state.spam.has(t))) return;
+  state.spam = new Set(list);
+  if (!list.length) state.spamOpen = false;
+  invalidate('list', 'rail', 'thread', 'feed');
+}
+
+async function markSpam(threadId, spam) {
+  try {
+    setSpam(await api('spam_mark', { device: state.deviceId, thread_id: threadId, spam }));
+  } catch (e) { return toast(String(e), 'error'); }
+  toast(spam ? 'Moved to Spam' : 'Moved to your conversations');
+  if (spam && state.selected === threadId) state.selected = null;
+  if (!spam) state.spamOpen = false;
+  renderList(); renderRail(); renderThreadPane(true);
+}
+
+/** In a conversation's header: for strangers, and for anything already in Spam. */
+function spamButton(id, addrs) {
+  const spam = state.spam.has(id);
+  const known = addrs.some((a) => nameFor(a.address) !== prettyNumber(a.address));
+  if (!addrs.length || (known && !spam)) return null;
+  return h('button', { class: 'btn ghost', 'data-key': 'spam-mark', onclick: () => markSpam(id, !spam),
+    title: spam ? 'Show this conversation with the others again' : 'Move this conversation to Spam on this computer' }, spam ? 'Not spam' : 'Spam');
+}
+
+function openSpam(open) {
+  state.spamOpen = open;
+  listLimit = LIST_STEP;
+  renderList();
+  $('.threads').scrollTop = 0;
+  $('.spam-bar button')?.focus();
+}
+
+/** Above the list: the way into the Spam folder while it has something, and back out. */
+function renderSpamBar(searching) {
+  const bar = $('.spam-bar');
+  if (!bar) return;
+  const n = state.spam.size;
+  bar.hidden = !!searching || (!n && !state.spamOpen);
+  swap(bar, () => (bar.hidden ? [] : state.spamOpen
+    ? [h('button', { class: 'btn ghost', 'data-key': 'spam-back', onclick: () => openSpam(false) }, icon('back', 'sm'), 'All conversations'),
+      h('p', { text: 'Texts from strangers that look like spam. Nothing is deleted from your phone.' })]
+    : h('button', { class: 'btn ghost', 'data-key': 'spam-open', onclick: () => openSpam(true) }, `Spam (${n})`)));
+}
+
+async function setSpamFilter(on) {
+  if (settings.data) settings.data.filter_spam = on;
+  if (await saveSettings({ filter_spam: on })) refreshSpam();
 }
 
 // ---------- unread state ----------

@@ -69,6 +69,8 @@ pub struct Config {
     /// 2026-12-12). Older configs have "contacts", "all" (on) or "off".
     #[serde(deserialize_with = "link_previews_on")]
     pub link_previews: bool,
+    /// Texts from strangers that look like spam go to the Spam folder (spam.rs).
+    pub filter_spam: bool,
     /// Whole features turned off (Settings > Features). Clipboard sync is `clipboard_sync`.
     pub features: Features,
     /// Closing the window leaves the service running (tray, texts, notifications). Off: closing
@@ -189,6 +191,7 @@ impl Default for Config {
             debug_server: String::new(),
             agents_confirm_send: true,
             link_previews: true,
+            filter_spam: true,
             features: Features::default(),
             keep_running: true,
             data_dir: PathBuf::new(),
@@ -362,6 +365,7 @@ pub fn settings() -> Result<Value> {
         "screen_companion": cfg.screen_companion || crate::apps::adb_unavailable(),
         "screen_only": crate::apps::adb_unavailable(),
         "link_previews": cfg.link_previews,
+        "filter_spam": cfg.filter_spam,
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
         "agents_enabled": cfg.agents_enabled,
         "agents_read": cfg.agents_read,
@@ -505,6 +509,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_confirm_send"
             | "keep_running"
             | "link_previews"
+            | "filter_spam"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
             }

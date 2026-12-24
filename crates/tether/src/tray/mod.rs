@@ -235,7 +235,12 @@ fn unread(service: &Service, phones: &[Phone]) -> usize {
     let seen = guard.as_ref();
     phones
         .iter()
-        .flat_map(|d| service.threads(&d.id).unwrap_or_default())
+        .flat_map(|d| {
+            let spam = crate::spam::threads(service, &d.id).unwrap_or_default();
+            let mut heads = service.threads(&d.id).unwrap_or_default();
+            heads.retain(|m| !spam.contains(&m.thread_id));
+            heads
+        })
         .filter(|m| {
             m.kind == sms::TYPE_INBOX
                 && m.read == 0

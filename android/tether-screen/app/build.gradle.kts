@@ -37,7 +37,7 @@ android {
         targetSdk = 36
         // Written out because F-Droid's update check reads it from this file without running Gradle.
         // Raise it with the version in Cargo.toml; the check below stops a build where they differ.
-        versionCode = 10401
+        versionCode = 10500
         check(versionCode == versionCodeOf(tetherVersion)) {
             "versionCode is $versionCode, but version $tetherVersion needs ${versionCodeOf(tetherVersion)}: change it in app/build.gradle.kts"
         }

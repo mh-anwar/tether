@@ -162,6 +162,40 @@ pub fn thread(data: &DeviceData, thread_id: i64) -> Vec<Message> {
     v
 }
 
+/// A conversation in short, for telling strangers and spam apart without copying every text.
+#[derive(Debug, Clone)]
+pub struct Glance {
+    pub thread_id: i64,
+    pub addresses: Vec<String>,
+    /// Whether anything in it was sent from this phone.
+    pub wrote: bool,
+    /// The newest received texts, at most `GLANCE_TEXTS`.
+    pub recent: Vec<String>,
+}
+
+const GLANCE_TEXTS: usize = 5;
+
+pub fn glances(data: &DeviceData) -> Vec<Glance> {
+    data.threads
+        .iter()
+        .filter_map(|(&thread_id, t)| {
+            let newest = t.values().max_by_key(|m| m.date)?;
+            let mut received: Vec<&Message> = t.values().filter(|m| m.kind == TYPE_INBOX).collect();
+            received.sort_by_key(|m| std::cmp::Reverse(m.date));
+            Some(Glance {
+                thread_id,
+                addresses: newest.addresses.iter().map(|a| a.address.clone()).collect(),
+                wrote: t.values().any(|m| m.kind != TYPE_INBOX),
+                recent: received
+                    .iter()
+                    .take(GLANCE_TEXTS)
+                    .map(|m| m.body.clone())
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
 /// Texts on this computer (every conversation) whose body contains `query`, ignoring case;
 /// newest first, at most `limit`. Only what the phone has sent so far: KDE Connect has no search
 /// on the phone.

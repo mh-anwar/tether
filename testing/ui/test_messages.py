@@ -148,7 +148,7 @@ try:
         text(1, 880001, "+15555550101", f"This is the one I meant: http://{SITE}/trail (the lake loop).", 6),
         text(1, 880002, "+15555550101", f"Dinner after? http://{SITE}/old or call +1 555 010 2233", 5),
         text(1, 880003, "+15555550101", "Sounds good, see you at 6!", 4, sent=True),
-        text(8, 880004, "+15555550199", f"Your parcel is waiting: http://{SITE}/stranger", 3),
+        text(8, 880004, "+15555550199", f"The flyer is here: http://{SITE}/stranger", 3),
     ]}})
 
     def links_are_links():
@@ -205,6 +205,31 @@ try:
         assert not d.find_elements(By.XPATH, "//button[normalize-space(.)='Show preview']")
         assert hits.count("/stranger") == 1
     check("a link from an unknown number gets a preview too", stranger_gets_a_preview_too)
+
+    def spam_folder():
+        phone_sends("20-spam", {"type": "kdeconnect.sms.messages", "body": {"version": 2, "messages": [
+            {**text(70, 880070, "+15555550177", f"Canada Post: your parcel is held. Pay within 24 hours: http://{SITE}/bait", 1), "read": 0}]}})
+        listed = lambda: css(".threads .thread-item[data-key=t70]")
+        opener = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=spam-open]")))
+        wait.until(lambda _: not listed())
+        d.execute_script("arguments[0].click()", opener)
+        wait.until(lambda _: len(css(".threads .thread-item")) == 1 and listed())
+        d.execute_script("arguments[0].click()", listed()[0])
+        wait.until(EC.visibility_of_element_located((By.XPATH, "//div[contains(@class,'bubble')][contains(., 'parcel is held')]")))
+        if SHOTS_WANTED:
+            d.save_screenshot(str(SHOTS / "messages-spam.png"))
+        time.sleep(1)
+        assert "/bait" not in hits, "a spam link was opened for a preview"
+        d.execute_script("document.querySelector('[data-key=spam-mark]').click()")  # Not spam
+        wait.until(lambda _: listed() and not css("[data-key=spam-open]"))
+        d.execute_script("selectThread(70)")
+        wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=spam-mark]")))
+        d.execute_script("document.querySelector('[data-key=spam-mark]').click()")  # Spam
+        wait.until(lambda _: not listed() and css("[data-key=spam-open]"))
+        # A saved contact has no Spam button.
+        open_thread(1)
+        assert not css("[data-key=spam-mark]")
+    check("spam goes to its own list, and can be moved both ways", spam_folder)
 
     def preview_setting():
         d.execute_script("showView('settings'); settings.tab = 'general'; renderSettings();")

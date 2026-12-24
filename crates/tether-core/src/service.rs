@@ -499,6 +499,14 @@ impl Service {
         Ok(sms::thread(&d.data, thread_id))
     }
 
+    pub fn thread_glances(&self, id: &str) -> Result<Vec<sms::Glance>> {
+        let devs = self.inner.lock();
+        let d = devs
+            .get(id)
+            .ok_or_else(|| Error::UnknownDevice(id.into()))?;
+        Ok(sms::glances(&d.data))
+    }
+
     pub fn search_messages(
         &self,
         id: &str,

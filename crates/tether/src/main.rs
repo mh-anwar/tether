@@ -28,6 +28,7 @@ mod remoteinput;
 mod schedule;
 mod screen;
 mod sendnotifications;
+mod spam;
 mod tray;
 mod update;
 

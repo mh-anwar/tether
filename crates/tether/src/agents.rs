@@ -483,6 +483,9 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         }
         "list_conversations" => {
             let mut heads = svc.threads(&dev)?;
+            // Spam is mostly bait; an agent has no use for it.
+            let spam = crate::spam::threads(svc, &dev)?;
+            heads.retain(|m| !spam.contains(&m.thread_id));
             heads.truncate(limit(a, 20)?);
             Ok(json!({"conversations": heads.iter().map(|m| json!({
                 "thread_id": m.thread_id,

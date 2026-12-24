@@ -65,9 +65,9 @@
     <color type="primary" scheme_preference="dark">#1f2a40</color>
   </branding>
   <releases>
-    <release version="1.4.1" date="2026-12-24">
+    <release version="1.5.0" date="2026-12-24">
       <description>
-        <p>A small update for the phone app: the two-factor settings now say correctly when Android shows Tether's notification. Nothing else changes on the computer.</p>
+        <p>Texts from strangers that look like spam now go to a Spam list instead of your conversations. You can move a conversation in or out yourself, nothing is deleted from your phone, and Settings has a switch for it. Spam no longer counts as unread, and its links are never opened for a preview.</p>
       </description>
     </release>
     <release version="1.4.0" date="2026-12-22">

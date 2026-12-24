@@ -366,6 +366,7 @@ pub async fn mirror(service: Service) {
                     || PAUSED.load(Ordering::Relaxed)
                     || (refresh_only && on_screen.is_none())
                     || (n.title.is_empty() && n.text.is_empty())
+                    || crate::spam::muted(&n.app, &n.title)
                 {
                     continue;
                 }
