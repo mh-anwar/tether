@@ -1,0 +1,31 @@
+Categories:
+  - Connectivity
+  - Password & 2FA
+License: GPL-3.0-or-later
+AuthorName: mh-anwar
+SourceCode: https://github.com/mh-anwar/tether
+IssueTracker: https://github.com/mh-anwar/tether/issues
+Changelog: https://github.com/mh-anwar/tether/releases
+
+AutoName: Tether
+
+RepoType: git
+Repo: https://github.com/mh-anwar/tether.git
+Binaries: https://github.com/mh-anwar/tether/releases/download/v%v/tether-android.apk
+
+Builds:
+  - versionName: 1.4.0
+    versionCode: 10400
+    commit: aca71ac3eb924a332db90a132a0e8884be924fc6
+    subdir: android/tether-screen/app
+    gradle:
+      - yes
+
+AllowedAPKSigningKeys: a4623e709360c909ec57fbc92489f66c23050195840bc8d51923429a11be3d2c
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+UpdateCheckData: android/tether-screen/app/build.gradle.kts|versionCode = (\d+)|Cargo.toml|version
+  = "([0-9.]+)"
+CurrentVersion: 1.4.0
+CurrentVersionCode: 10400

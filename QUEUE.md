@@ -48,8 +48,10 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
   owner: install the APK (on the 1.3.1 release page), follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
-  wording, sharing stopping when the phone locks. F-Droid submission (draft recipe in
-  docs/companion-app.md) after that check.
+  wording, sharing stopping when the phone locks. F-Droid: see Q69.
+- Q69 **F-Droid** (2026-12-24): recipe, store text and screenshots are ready (docs/fdroid/, docs/companion-app.md
+  "Release and F-Droid"). Waits for a release after 1.4.0, which carries the new store text, and for
+  2027-05-11 (F-Droid's six months in public) or proof of users; the owner approves the text before it goes in.
 - Q40 **Logo**: the owner keeps "Links" (2026-12-12) and may switch to "Orbit" later; both are in
   docs/logo/ (sheet.png, gen.py regenerates).
 
