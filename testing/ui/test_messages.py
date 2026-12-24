@@ -206,6 +206,35 @@ try:
         assert hits.count("/stranger") == 1
     check("a link from an unknown number gets a preview too", stranger_gets_a_preview_too)
 
+    def chats_from_other_apps():
+        chat = "com.whatsapp|one|Leo Park"
+        row = f".threads .thread-item[data-key='t{chat}']"
+        wait.until(lambda _: css(row))
+        note = {"id": "0|com.whatsapp|1|leo", "appName": "WhatsApp", "title": "Leo Park", "text": "Bring the tickets", "isClearable": True,
+                "time": str(int(time.time() * 1000)), "requestReplyId": "reply-leo",
+                "conversation": [{"sender": "Leo Park", "content": "Are you still coming to the game tonight?"}, {"sender": "Leo Park", "content": "Bring the tickets"}]}
+        phone_sends("30-chat", {"type": "kdeconnect.notification", "body": note})
+        said = lambda el: el.get_attribute("textContent")
+        wait.until(lambda _: all(t in said(css(row)[0]) for t in ["Bring the tickets", "WhatsApp"]))
+        d.execute_script("arguments[0].click()", css(row)[0])
+        bubbles = lambda: [said(b) for b in css(".messages .bubble")]
+        wait.until(lambda _: bubbles() == ["Are you still coming to the game tonight?", "Bring the tickets"])
+        assert not css("[data-key=attach]") and not css("[data-key=spam-mark]")
+        box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".composer textarea")))
+        box.send_keys("Got them", Keys.ENTER)
+        wait.until(lambda _: bubbles()[-1] == "Got them")
+        if SHOTS_WANTED:
+            d.save_screenshot(str(SHOTS / "messages-chat.png"))
+        # Only WhatsApp, then everything.
+        d.execute_script("document.querySelector('[data-key=app-filter-WhatsApp]').click()")
+        wait.until(lambda _: len(css(".threads .thread-item")) == 1)
+        d.execute_script("document.querySelector('[data-key=app-filter-all]').click()")
+        wait.until(lambda _: len(css(".threads .thread-item")) > 1)
+        # Cleared on the phone: the chat stays, answering doesn't.
+        phone_sends("31-chat-gone", {"type": "kdeconnect.notification", "body": {"id": "0|com.whatsapp|1|leo", "isCancel": True}})
+        wait.until(lambda _: css(".chat-closed") and not css(".composer textarea"))
+    check("a WhatsApp chat shows, can be answered, and closes with its notification", chats_from_other_apps)
+
     def spam_folder():
         phone_sends("20-spam", {"type": "kdeconnect.sms.messages", "body": {"version": 2, "messages": [
             {**text(70, 880070, "+15555550177", f"Canada Post: your parcel is held. Pay within 24 hours: http://{SITE}/bait", 1), "read": 0}]}})
@@ -223,7 +252,7 @@ try:
         d.execute_script("document.querySelector('[data-key=spam-mark]').click()")  # Not spam
         wait.until(lambda _: listed() and not css("[data-key=spam-open]"))
         d.execute_script("selectThread(70)")
-        wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=spam-mark]")))
+        wait.until(lambda _: [b.get_attribute("textContent") for b in css("[data-key=spam-mark]")] == ["Spam"])
         d.execute_script("document.querySelector('[data-key=spam-mark]').click()")  # Spam
         wait.until(lambda _: not listed() and css("[data-key=spam-open]"))
         # A saved contact has no Spam button.

@@ -26,6 +26,7 @@ Click a picture to see it full size.
   send one (you approve each), find a contact, send a file or fetch a sign-in code, only as far as you
   allow in Settings.
 - **Texts on the computer**, with photos, link previews, search, a spam filter and names from your contacts.
+- **WhatsApp, Signal and Telegram chats** in the same list, as they arrive on your phone, with replies.
 - **Two-factor codes** from your phone with Ctrl+K. The secrets never leave the phone; imports Aegis,
   2FAS, Google Authenticator and more.
 - **Calls through the computer**: answer, talk on your speakers and microphone, dial.

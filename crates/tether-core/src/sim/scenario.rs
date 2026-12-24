@@ -410,6 +410,7 @@ pub(super) fn seed() -> Phone {
         "0|com.whatsapp|1|leo",
         json!({"id": "0|com.whatsapp|1|leo", "appName": "WhatsApp", "title": "Leo Park",
         "text": "Are you still coming to the game tonight?", "isClearable": true, "time": (now - 6 * min).to_string(),
+        "conversation": [{"sender": "Leo Park", "content": "Are you still coming to the game tonight?"}],
         "requestReplyId": "reply-leo", "actions": ["Mark as read"]}),
     );
     add(

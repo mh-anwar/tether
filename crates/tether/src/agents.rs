@@ -177,6 +177,48 @@ pub fn tools() -> Vec<Tool> {
             ),
         ),
         t(
+            "list_chats",
+            "List WhatsApp, Signal and Telegram chats",
+            "Chats from WhatsApp, Signal and Telegram that arrived on the phone in the last 30 days, newest first, with the last message. can_reply says whether reply_in_chat works right now. Use chat_id with read_chat and reply_in_chat.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "app": {"type": "string", "enum": ["WhatsApp", "WhatsApp Business", "Signal", "Telegram"], "description": "Only this app's chats."},
+                    "limit": limit_param("chats", 20),
+                }),
+                &[],
+            ),
+        ),
+        t(
+            "read_chat",
+            "Read a chat",
+            "The newest messages of one WhatsApp, Signal or Telegram chat, oldest first. Only what arrived while Tether was connected, and replies sent from Tether: older messages, and what the user wrote on the phone, may be missing.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "chat_id": {"type": "string", "description": "From list_chats."},
+                    "limit": limit_param("messages", 30),
+                }),
+                &["chat_id"],
+            ),
+        ),
+        t(
+            "search_messages",
+            "Search messages",
+            "Finds text messages and WhatsApp, Signal and Telegram messages that contain some words, newest first. Searches what Tether has on this computer, not the phone's whole history.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "query": {"type": "string", "minLength": 1, "description": "Words as they appear in the message."},
+                    "limit": limit_param("messages", 20),
+                }),
+                &["query"],
+            ),
+        ),
+        t(
             "find_contact",
             "Look up a contact",
             "Finds the phone's contacts by part of a name or number. Returns names and numbers.",
@@ -204,6 +246,24 @@ pub fn tools() -> Vec<Tool> {
                         "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
                     }),
                     &["to", "message"],
+                ),
+            )
+        },
+        Tool {
+            open_world: true,
+            wait: Duration::from_secs(APPROVAL_WAIT.as_secs() + 30),
+            ..t(
+                "reply_in_chat",
+                "Reply in a chat",
+                "Answers a WhatsApp, Signal or Telegram chat through the app on the phone. Works only while the chat's notification is on the phone (can_reply in list_chats), and can't start a new chat. The user may have to allow each one in a pop-up on this computer; a denied reply was not sent, so don't retry it unless the user asks.",
+                Perm::Send,
+                Effect::Adds,
+                schema(
+                    json!({
+                        "chat_id": {"type": "string", "description": "From list_chats."},
+                        "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
+                    }),
+                    &["chat_id", "message"],
                 ),
             )
         },
@@ -513,6 +573,51 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
                 "messages": msgs.iter().map(|m| message(svc, &dev, m, group)).collect::<Vec<_>>(),
             }))
         }
+        "list_chats" => {
+            let app = a.get("app").and_then(Value::as_str);
+            let list = crate::chats::for_agent(&dev, app, limit(a, 20)?);
+            Ok(json!({"chats": list}))
+        }
+        "read_chat" => crate::chats::read_for_agent(&dev, text(a, "chat_id")?, limit(a, 30)?),
+        "search_messages" => {
+            let q = text(a, "query")?;
+            let n = limit(a, 20)?;
+            let spam = crate::spam::threads(svc, &dev)?;
+            // Spam is left out after the search, so ask for more than is wanted.
+            let mut found: Vec<(i64, Value)> = svc
+                .search_messages(&dev, q, n + 200)?
+                .iter()
+                .filter(|m| !spam.contains(&m.thread_id))
+                .map(|m| {
+                    let mut v = message(svc, &dev, m, false);
+                    v["app"] = json!("Text");
+                    v["thread_id"] = json!(m.thread_id);
+                    v["with"] = json!(people(svc, &dev, m));
+                    (m.date, v)
+                })
+                .chain(crate::chats::search_for_agent(&dev, q))
+                .collect();
+            found.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
+            found.truncate(n);
+            Ok(json!({"messages": found.into_iter().map(|(_, v)| v).collect::<Vec<_>>()}))
+        }
+        "reply_in_chat" => {
+            let chat = text(a, "chat_id")?;
+            let body = text(a, "message")?;
+            if body.chars().count() > MAX_TEXT {
+                bail!("The message is longer than {MAX_TEXT} characters.");
+            }
+            // Before asking the user: a chat that can't be answered needs no pop-up.
+            let (title, app) = crate::chats::answerable(&dev, chat)?;
+            if cfg.agents_confirm_send {
+                let summary = format!("{client} wants to reply on {app}");
+                approve(&summary, svc, &dev, &title, body).await?;
+            }
+            crate::chats::reply(svc, &dev, chat, body)?;
+            ok(format!(
+                "The phone is sending the reply to {title} on {app}."
+            ))
+        }
         "find_contact" => {
             let q = text(a, "query")?;
             Ok(json!({"contacts": find_contacts(&name_numbers(svc.contacts(&dev)?), q)}))
@@ -524,7 +629,8 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
             }
             let to = recipients(svc, &dev, a)?;
             if cfg.agents_confirm_send {
-                approve(client, svc, &dev, &to, body).await?;
+                let summary = format!("{client} wants to send a text");
+                approve(&summary, svc, &dev, &names_of(&to), body).await?;
             }
             let numbers: Vec<String> = to.iter().map(|(n, _)| n.clone()).collect();
             svc.send(&dev, sms::send(&numbers, body, None))?;
@@ -842,34 +948,23 @@ fn names_of(to: &[(String, Option<String>)]) -> String {
 
 /// Asks the user with a desktop pop-up: Allow sends, Deny, closing it, no answer within
 /// `APPROVAL_WAIT` or no notification server all refuse.
-async fn approve(
-    client: &str,
-    svc: &Service,
-    dev: &str,
-    to: &[(String, Option<String>)],
-    body: &str,
-) -> Result<()> {
+async fn approve(summary: &str, svc: &Service, dev: &str, to: &str, body: &str) -> Result<()> {
     let phone = svc
         .devices()
         .into_iter()
         .find(|d| d.id == dev)
         .map(|d| d.name)
         .unwrap_or_default();
-    let summary = format!("{client} wants to send a text");
     let shown: String = body.chars().take(300).collect();
     let more = if body.chars().count() > 300 {
         "..."
     } else {
         ""
     };
-    let text = format!(
-        "To {} from {phone}:\n{}{more}",
-        escape(&names_of(to)),
-        escape(&shown)
-    );
+    let text = format!("To {} from {phone}:\n{}{more}", escape(to), escape(&shown));
     let mut n = notify_rust::Notification::new();
     n.appname("Tether")
-        .summary(&summary)
+        .summary(summary)
         .body(&text)
         .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
         .action("allow", "Allow")
@@ -1100,7 +1195,7 @@ fn now_ms() -> i64 {
 }
 
 /// Unix milliseconds as an ISO 8601 UTC time, which agents read without guessing the unit.
-fn iso_time(ms: i64) -> String {
+pub(crate) fn iso_time(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Howard Hinnant's days-to-civil.

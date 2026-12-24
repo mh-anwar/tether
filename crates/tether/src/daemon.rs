@@ -54,6 +54,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     // Each of these only starts for a feature that is on: off means no task, no timer, no D-Bus
     // connection.
     if cfg.features.messages {
+        tokio::spawn(crate::chats::run(service.clone(), cfg.chats));
         tokio::spawn(crate::schedule::run(service.clone()));
     }
     if cfg.features.media {

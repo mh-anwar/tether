@@ -289,6 +289,28 @@ pub(crate) async fn link(svc: &Service) -> Result<Arc<Link>> {
     }
 }
 
+/// Asks the phone app to turn Wireless debugging back on; false when it can't (an older app, or one
+/// that was never given the permission, see `apps::allow_debugging`).
+pub(crate) async fn turn_on_debugging(svc: &Service) -> bool {
+    if load(svc).is_none() {
+        return false;
+    }
+    let Ok(l) = link(svc).await else { return false };
+    if !l.hello.has("debugging") {
+        return false;
+    }
+    match l
+        .request(json!({"type": "debugging"}), Duration::from_secs(5))
+        .await
+    {
+        Ok(_) => true,
+        Err(e) => {
+            debug!("wireless debugging not turned on: {e:#}");
+            false
+        }
+    }
+}
+
 /// Starts a connection attempt in the background unless one ran in the last few seconds, so the
 /// Apps page's polling notices the phone app without waiting on it.
 pub(crate) fn poke(svc: &Service) {

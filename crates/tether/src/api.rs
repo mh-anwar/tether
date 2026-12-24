@@ -376,6 +376,9 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                 crate::spam::FILTER.store(on, std::sync::atomic::Ordering::Relaxed);
                 crate::tray::refresh();
             }
+            if let Some(on) = p.get("chats").and_then(Value::as_bool) {
+                crate::chats::set_on(svc, on);
+            }
             crate::debuglink::refresh(svc);
             if p.get("allow_ring") == Some(&json!(false)) {
                 crate::computer::stop_ring();
@@ -466,6 +469,8 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
                     "device_data" => Ok(serde_json::to_value(svc.device_data(dev)?)?),
                     "threads" => Ok(serde_json::to_value(svc.threads(dev)?)?),
                     "thread" => Ok(serde_json::to_value(svc.thread(dev, i(p, "thread_id")?)?)?),
+                    "chats" => Ok(crate::chats::list(dev)),
+                    "chat_reply" => crate::chats::reply(svc, dev, s(p, "chat")?, s(p, "message")?),
                     "spam_list" => crate::spam::list(svc, dev),
                     "spam_mark" => {
                         let spam = p

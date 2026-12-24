@@ -272,14 +272,20 @@ function messagesSettings(s) {
       h('span', {}, h('b', { text: 'Filter spam' }),
         h('small', { text: 'Texts from strangers that look like spam go to a Spam list. It is sorted on this computer, and nothing is deleted from your phone.' })),
       h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-key': 'set-filter_spam', checked: s.filter_spam !== false,
-        onchange: (e) => setSpamFilter(e.target.checked) })));
+        onchange: (e) => setSpamFilter(e.target.checked) })),
+    h('label', { class: 'setting check' },
+      h('span', {}, h('b', { text: 'Chats from other apps' }),
+        h('small', { text: 'Shows WhatsApp, Signal and Telegram messages that arrive as notifications on your phone. Tether keeps them on this computer for 30 days, disappearing messages too. Turning this off deletes them here.' })),
+      h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-key': 'set-chats', checked: s.chats !== false,
+        onchange: (e) => setChats(e.target.checked) })));
 }
 
 /** The first web link of a text gets a place for its preview under the bubble. */
 function previewSlot(m, out, parts) {
   const link = parts.find((p) => p.kind === 'url');
-  // Opening a spammer's link, even for a preview, tells them someone is reading.
-  if (!link || state.spam.has(m.thread_id)) return null;
+  // Opening a spammer's link, even for a preview, tells them someone is reading. Links in chats stay
+  // between the people in them.
+  if (!link || state.spam.has(m.thread_id) || state.chats.has(m.thread_id)) return null;
   const slot = h('div', { class: 'link-preview', 'data-url': link.href });
   const known = previews.get(link.href);
   // Already fetched: drawn at once, so opening a conversation again doesn't shift it.
@@ -405,7 +411,8 @@ function firstVisible(box) {
 
 function messageNodes(id, msgs) {
   if (thread.id !== id) Object.assign(thread, { id, limit: THREAD_FIRST, rows: new Map(), days: new Map(), older: null, stop: null });
-  const group = (msgs[0]?.addresses || []).length > 1;
+  const chat = state.chats.get(id);
+  const group = chat ? chat.group : (msgs[0]?.addresses || []).length > 1;
   const all = [...msgs, ...state.pending.filter((p) => p.thread === id && p.device === state.deviceId).map((p) => ({ ...p, type: 2, _pending: true }))];
   if (thread.jump) {
     const i = all.findIndex((m) => m._id === thread.jump);
@@ -415,7 +422,8 @@ function messageNodes(id, msgs) {
   const start = Math.max(0, all.length - thread.limit);
   const nodes = [];
   if ((state.loadingThread === id && msgs.length < 3) || thread.older === id) nodes.push(loadingNote());
-  const senderOf = (m) => (m.type === 2 ? '' : m.addresses?.[0]?.address || '');
+  if (chat && start === 0) nodes.push(h('div', { class: 'day', text: `Messages from before Tether saw this chat are in ${chat.app}.` }));
+  const senderOf = (m) => (m.type === 2 ? '' : m.sender || m.addresses?.[0]?.address || '');
   const rows = new Map();
   const days = new Map();
   let stop = null;
@@ -434,7 +442,7 @@ function messageNodes(id, msgs) {
     const sender = senderOf(m);
     const first = !prev || prev.type !== m.type || m.date - prev.date > 10 * 60e3 || (group && senderOf(prev) !== sender);
     const last = !next || next.type !== m.type || next.date - m.date > 10 * 60e3 || (group && senderOf(next) !== sender);
-    const name = group && !out ? nameFor(sender) : '';
+    const name = group && !out ? m.sender || nameFor(sender) : '';
     const key = m._pending ? m.key : `m${m._id}`;
     const src = m._pending ? m.state : m;
     const sig = `${first}|${last}|${name}|${linkPrefs.version}`;
@@ -608,6 +616,102 @@ function zoomButton() {
   return btn;
 }
 
+// ---------- chats from other apps ----------
+// WhatsApp, Signal and Telegram as the phone's notifications show them (chats.rs). In the list and the
+// conversation they are texts with a string for a thread id; only answering differs.
+function mergeChats(list) {
+  const ids = new Set(list.map((c) => c.id));
+  for (const id of state.chats.keys()) if (!ids.has(id)) state.threads.delete(id);
+  if (typeof state.selected === 'string' && state.chats.has(state.selected) && !ids.has(state.selected)) state.selected = null;
+  state.chats = new Map(list.map(({ messages, ...c }) => [c.id, c]));
+  for (const c of list) {
+    const old = state.threads.get(c.id);
+    // The same objects for the same messages, so an unchanged row isn't drawn again.
+    state.threads.set(c.id, new Map(c.messages.map((m) => [m.id, old?.get(m.id) || {
+      _id: m.id, thread_id: c.id, body: m.text, date: m.date, type: m.out ? 2 : 1, sender: m.sender || '',
+      read: 0, addresses: [{ address: c.title, name: c.title }], attachments: [],
+    }])));
+    // Read or cleared on the phone: read here too.
+    const last = c.messages[c.messages.length - 1];
+    if (!c.can_reply && last) state.seen[c.id] = Math.max(state.seen[c.id] || 0, last.date);
+  }
+  headsCache = null;
+  if (state.appFilter && !appsInList().includes(state.appFilter)) state.appFilter = '';
+}
+
+async function loadChats() {
+  const id = state.deviceId;
+  try {
+    const list = await api('chats', { device: id });
+    if (state.deviceId !== id) return;
+    const before = state.selected, could = state.chats.get(before)?.can_reply;
+    mergeChats(list);
+    if (before !== state.selected || (state.chats.has(before) && state.chats.get(before).can_reply !== could)) renderThreadPane(true);
+    markSelectedSeen();
+    invalidate('list', 'rail', 'thread', 'feed');
+  } catch { /* the next message asks again */ }
+}
+
+/** The apps with conversations, texts first. */
+function appsInList() {
+  return state.chats.size ? ['texts', ...[...new Set([...state.chats.values()].map((c) => c.app))].sort()] : [];
+}
+function inAppFilter(m) {
+  return !state.appFilter || (state.chats.get(m.thread_id)?.app || 'texts') === state.appFilter;
+}
+
+function renderAppFilter(searching) {
+  const bar = $('.app-filter');
+  if (!bar) return;
+  const list = appsInList();
+  bar.hidden = !!searching || !list.length || state.spamOpen;
+  swap(bar, () => (bar.hidden ? [] : ['', ...list].map((a) => h('button', {
+    'data-key': `app-filter-${a || 'all'}`, 'aria-pressed': String(state.appFilter === a),
+    onclick: () => { state.appFilter = a; listLimit = LIST_STEP; renderList(); },
+  }, a === '' ? 'All' : a === 'texts' ? 'Texts' : a))));
+}
+
+function openChatApp(chat) { return openApp({ package: chat.package, name: chat.app }); }
+
+function chatHead(chat) {
+  return [
+    avatar(chat.title, chat.group),
+    h('div', { class: 'title' }, h('b', { dir: 'auto', text: chat.title }), h('span', { text: chat.app })),
+    h('div', { class: 'actions' }, featureOn('apps') ? h('button', { class: 'btn ghost', 'data-key': 'chat-open', onclick: () => openChatApp(chat) }, icon('popout', 'sm'), `Open ${chat.app}`) : null),
+  ];
+}
+
+function chatComposer(id) {
+  const chat = state.chats.get(id);
+  if (!chat.can_reply) {
+    return h('div', { class: 'composer' }, h('p', { class: 'chat-closed', text: `The notification has left your phone, so reply in ${chat.app}. You can answer here again when a new message comes.` }));
+  }
+  const online = !!device()?.connected;
+  const ta = h('textarea', { rows: 1, 'data-key': 'composer', placeholder: online ? `Reply on ${chat.app}` : 'Your phone is out of reach', 'aria-label': `Reply on ${chat.app}`, disabled: !online,
+    oninput: () => { keepDraft(id, ta.value); ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; },
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(id, ta); } } });
+  return h('div', { class: 'composer' }, h('div', { class: 'composer-box' }, ta,
+    h('button', { class: 'btn primary icon-only', 'aria-label': 'Send', title: 'Send (Enter)', disabled: !online, onclick: () => sendChat(id, ta) }, icon('send'))));
+}
+
+async function sendChat(id, ta) {
+  const message = ta.value.trim();
+  if (!message) return;
+  ta.value = ''; ta.style.height = 'auto'; keepDraft(id, '');
+  try {
+    await api('chat_reply', { device: state.deviceId, chat: id, message });
+  } catch (e) {
+    // The words come back, unless something else is being written already.
+    if (!ta.value) { ta.value = message; keepDraft(id, message); }
+    toast(String(e), 'error');
+  }
+}
+
+async function setChats(on) {
+  if (settings.data) settings.data.chats = on;
+  if (await saveSettings({ chats: on })) loadChats();
+}
+
 // ---------- spam ----------
 // The service sorts the conversations (spam.rs); the window shows its answer and sends the user's own
 // choices. Nothing on the phone changes.
@@ -645,7 +749,7 @@ async function markSpam(threadId, spam) {
 function spamButton(id, addrs) {
   const spam = state.spam.has(id);
   const known = addrs.some((a) => nameFor(a.address) !== prettyNumber(a.address));
-  if (!addrs.length || (known && !spam)) return null;
+  if (!addrs.length || state.chats.has(id) || (known && !spam)) return null;
   return h('button', { class: 'btn ghost', 'data-key': 'spam-mark', onclick: () => markSpam(id, !spam),
     title: spam ? 'Show this conversation with the others again' : 'Move this conversation to Spam on this computer' }, spam ? 'Not spam' : 'Spam');
 }

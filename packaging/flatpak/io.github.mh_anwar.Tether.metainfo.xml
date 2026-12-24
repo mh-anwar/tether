@@ -67,7 +67,7 @@
   <releases>
     <release version="1.5.0" date="2026-12-24">
       <description>
-        <p>Texts from strangers that look like spam now go to a Spam list instead of your conversations. You can move a conversation in or out yourself, nothing is deleted from your phone, and Settings has a switch for it. Spam no longer counts as unread, and its links are never opened for a preview.</p>
+        <p>WhatsApp, Signal and Telegram messages that arrive on your phone now show in Messages, and you can reply there. Texts from strangers that look like spam now go to a Spam list instead of your conversations. You can move a conversation in or out yourself, nothing is deleted from your phone, and Settings has a switch for it. Spam no longer counts as unread, and its links are never opened for a preview. With Debug my phone on, Tether turns Wireless debugging back on when Android switches it off.</p>
       </description>
     </release>
     <release version="1.4.0" date="2026-12-22">

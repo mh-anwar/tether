@@ -14,8 +14,11 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | `list_phone_apps`, `open_phone_app` | Phone apps in windows (needs the Apps page set up) | Main switch |
 | `recent_notifications` | Notifications showing on the phone | Read messages and notifications |
 | `list_conversations`, `read_conversation` | Text conversations and their newest 30 messages | Read messages and notifications |
+| `list_chats`, `read_chat` | WhatsApp, Signal and Telegram chats as Tether has them (architecture.md, "Chats from other apps") | Read messages and notifications |
+| `search_messages` | Texts and chats that contain some words, spam left out | Read messages and notifications |
 | `find_contact` | Contacts by part of a name or number | Read messages and notifications |
 | `send_text` | Sends a text to numbers or exact contact names | Send texts (+ the pop-up, see below) |
+| `reply_in_chat` | Answers a chat while its notification is on the phone | Send texts (+ the same pop-up) |
 | `get_phone_clipboard` | What the phone last shared from its clipboard | Files and clipboard |
 | `set_phone_clipboard` | Puts text on the phone's clipboard | Files and clipboard |
 | `send_file_to_phone`, `send_link_to_phone` | A file to the phone's Downloads, a link to its browser | Files and clipboard |
@@ -69,6 +72,11 @@ How the link works (`crates/tether/src/debuglink.rs`): `ssh -R` forwards a rando
 server's `/tmp` (mode 0600) to this computer's adb server. The command on the server writes
 `~/.local/bin/tether-adb` and `~/.tether/phone` (its pid, the socket, the phone's current serial, `-` while the
 phone is away), and removes the socket and `~/.tether/phone` when the connection ends.
+
+Android turns Wireless debugging off when Wi-Fi drops or changes and after a restart. While the switch is on,
+Tether asks its phone app to turn it on again (`debugging` in companion-app.md); that needs the Tether app 1.5.0 or
+later on the phone, and one connection first, when Tether gives the app the permission over adb. To keep
+debugging off, turn the switch off.
 
 Limits: whoever can act as that user (or root) on the server controls the phone while the link is up, and can
 use anything else this computer's adb sees, such as an emulator. `tether-adb forward` opens its port on the

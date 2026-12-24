@@ -232,6 +232,36 @@ async fn agents_reach_the_phone_only_as_settings_allow() -> Result<()> {
     )
     .await?;
 
+    // Chats from other apps: read, found by search next to texts, and answered through the phone.
+    let r = m.tool("list_chats", json!({"app": "WhatsApp"})).await?;
+    let chat = ok(&r)["chats"][0].clone();
+    assert_eq!(
+        (&chat["with"], &chat["can_reply"]),
+        (&json!("Leo Park"), &json!(true))
+    );
+    let id = &chat["chat_id"];
+    let r = m.tool("read_chat", json!({"chat_id": id})).await?;
+    assert_eq!(ok(&r)["messages"][0]["from_me"], false);
+    let r = m
+        .tool("search_messages", json!({"query": "GAME tonight"}))
+        .await?;
+    assert_eq!(ok(&r)["messages"][0]["app"], "WhatsApp", "{r}");
+    let before = sim.received().len();
+    let r = m
+        .tool(
+            "reply_in_chat",
+            json!({"chat_id": id, "message": "On my way"}),
+        )
+        .await?;
+    ok(&r);
+    sim.wait_for(
+        "kdeconnect.notification.reply",
+        json!({"requestReplyId": "reply-leo", "message": "On my way"}),
+        before,
+        WAIT,
+    )
+    .await?;
+
     // Files and clipboard: off until switched on.
     let r = m
         .tool("set_phone_clipboard", json!({"text": "from agent"}))

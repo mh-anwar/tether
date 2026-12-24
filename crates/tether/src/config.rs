@@ -71,6 +71,8 @@ pub struct Config {
     pub link_previews: bool,
     /// Texts from strangers that look like spam go to the Spam folder (spam.rs).
     pub filter_spam: bool,
+    /// WhatsApp, Signal and Telegram chats in Messages, from the phone's notifications (chats.rs).
+    pub chats: bool,
     /// Whole features turned off (Settings > Features). Clipboard sync is `clipboard_sync`.
     pub features: Features,
     /// Closing the window leaves the service running (tray, texts, notifications). Off: closing
@@ -192,6 +194,7 @@ impl Default for Config {
             agents_confirm_send: true,
             link_previews: true,
             filter_spam: true,
+            chats: true,
             features: Features::default(),
             keep_running: true,
             data_dir: PathBuf::new(),
@@ -366,6 +369,7 @@ pub fn settings() -> Result<Value> {
         "screen_only": crate::apps::adb_unavailable(),
         "link_previews": cfg.link_previews,
         "filter_spam": cfg.filter_spam,
+        "chats": cfg.chats,
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
         "agents_enabled": cfg.agents_enabled,
         "agents_read": cfg.agents_read,
@@ -510,6 +514,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "keep_running"
             | "link_previews"
             | "filter_spam"
+            | "chats"
             | "tray_note_dismissed" => {
                 json!(value.as_bool().context("must be on or off")?)
             }

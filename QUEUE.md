@@ -110,10 +110,15 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   phone with `tether-adb`, and it works again after Wireless debugging was off and on.
 - [ ] Q70 **Spam filter on real texts** (2026-12-24, spam.rs): the rules were written from known scams, not from
   a real inbox. Done when: a week of real use shows no real text in Spam, and misses are added to the rules.
-- [ ] Q68 **Turn Wireless debugging back on by itself** (idea): the Tether app on the phone could do it after a
-  restart if adb grants it WRITE_SECURE_SETTINGS once. Done when: it comes back on the real phone untouched.
+- [~] Q68 **Turn Wireless debugging back on by itself** (2026-12-24): built, checked on an emulator. Done when: it
+  comes back on the real phone after Wi-Fi was off and on.
+- [ ] Q71 **Chats on the real phone** (2026-12-24, chats.rs): WhatsApp, Signal and Telegram each show a one-to-one
+  chat and a group, a reply arrives, and nothing shows twice. Written from KDE Connect's source and a stand-in.
 
 ## Next
+
+- [ ] Q72 **Telegram in full**: history, new chats, files, through Telegram's API (grammers). Needs an `api_id`.
+- [ ] Q73 **Signal in full**: as a linked device (presage). After Q72.
 
 - [ ] Q64 **Move the window to GPUI** (docs/gpui-spike.md): the Messages test beat the WebKit window on
   every measure here (first frame 1.07 s -> 0.20 s, memory a third, opening a 600-text conversation

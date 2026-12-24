@@ -6,6 +6,7 @@ mod apps;
 mod autostart;
 mod bus;
 mod calls;
+mod chats;
 mod client;
 mod clipsync;
 mod codes;

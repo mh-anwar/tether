@@ -271,3 +271,19 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
   pop-up means the phone thinks the text is fine.
 - **Not chosen**: treating a text without a phone notification as spam. The phone also shows none while
   the conversation is open or notifications are off, so real texts would vanish.
+
+## Chats: notifications first, then Telegram and Signal properly (2026-12)
+- **In Messages, not a page of its own** (owner's decision, 2026-12-24): one list of people, with the app named on
+  each row and a filter.
+- **From notifications first**: all three apps at once, with no sign-in and nothing the apps could object to. The
+  price is no history, no new chats, and nothing written on the phone.
+- **WhatsApp stays that way**: it has no API for personal accounts, and people report bans for unofficial clients.
+- **Next**: Telegram through its own API (needs our `api_id` from my.telegram.org), then Signal as a linked device
+  (presage; AGPL, and old builds stop being accepted after about 90 days).
+
+## Wireless debugging: turned back on by the phone app (2026-12)
+- Android switches it off when Wi-Fi drops or changes and after a restart. The phone app may switch it on again
+  once adb granted it `WRITE_SECURE_SETTINGS`; Tether grants it on the first connection.
+- **Only while "Debug my phone" is on**, and only when the computer asks: an app that keeps debugging on for
+  itself would be a trap for someone who set it up once and forgot. Developer options off is respected.
+- **Not chosen**: `adb tcpip 5555`, which survives a Wi-Fi change but leaves a fixed port open on every network.

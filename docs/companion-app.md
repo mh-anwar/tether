@@ -206,6 +206,9 @@ scrolls. Typed characters go as text, Enter and Backspace as keys, Escape is Bac
 
 ## App list and icons
 
+`debugging` turns Android's Wireless debugging back on (`ok`, or `error` with the reason); it needs
+`WRITE_SECURE_SETTINGS`, granted over adb. The app lists it in `features`.
+
 `apps` returns the launchable apps (`<queries>` for the launcher intent, so no `QUERY_ALL_PACKAGES`). Icons
 come one at a time as PNG and are saved where notification icons already go, which closes most of Q18 for
 phones with Tether Screen.
