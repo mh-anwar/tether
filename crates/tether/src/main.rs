@@ -6,6 +6,7 @@ mod apps;
 mod autostart;
 mod bus;
 mod calls;
+mod chats;
 mod client;
 mod clipsync;
 mod codes;
@@ -28,6 +29,7 @@ mod remoteinput;
 mod schedule;
 mod screen;
 mod sendnotifications;
+mod spam;
 mod tray;
 mod update;
 

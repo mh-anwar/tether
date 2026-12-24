@@ -54,6 +54,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     // Each of these only starts for a feature that is on: off means no task, no timer, no D-Bus
     // connection.
     if cfg.features.messages {
+        tokio::spawn(crate::chats::run(service.clone(), cfg.chats));
         tokio::spawn(crate::schedule::run(service.clone()));
     }
     if cfg.features.media {
@@ -75,6 +76,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     if cfg.clipboard_sync {
         crate::clipsync::start(service.clone());
     }
+    crate::spam::start(&service, cfg.filter_spam);
     crate::tray::start(service.clone());
     crate::apps::refresh_menu_entries(cfg.features.apps);
     crate::update::start(cfg.update_url.clone(), cfg.auto_update);

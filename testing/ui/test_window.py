@@ -244,7 +244,8 @@ try:
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".contact-card")))
         name = d.find_element(By.CSS_SELECTOR, ".contact-card h2").text
         d.find_element(By.CSS_SELECTOR, "[aria-label='Search contacts']").send_keys(name)
-        click("Text")
+        # The card's own button: rows in the conversation list say "Text" too.
+        wait.until(EC.element_to_be_clickable((By.XPATH, "//*[contains(@class,'contact-card')]//button[normalize-space(.)='Text']"))).click()
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".composer textarea")))
         assert d.execute_script("return state.newTo.length") == 1
     check("Contacts search and Text starts a conversation", contacts_page)

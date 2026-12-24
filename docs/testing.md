@@ -219,6 +219,11 @@ show. Codes screens block screenshots (FLAG_SECURE); in a debug build,
 for checking them by eye. `uiautomator` restarts the accessibility service, which drops the computer's
 connection; don't run it while a request waits.
 
+## GitHub Actions
+System packages come from a cache (`.github/actions/apt`): the mirror once took 8 of the window job's 10 minutes.
+The window job fills it, and a new runner image (about weekly) starts a new one. A push to main that has the same
+files as its tested pull request skips the tests, unless Cargo.lock changed: that run refills the build cache.
+
 ## Window pages: Files, Contacts, Keyboard, Devices
 `test_window.py` covers each and checks that 720 and 1000 px wide windows don't scroll sideways. Unless
 `WD_SHOTS=0`, it writes light and dark screenshots of each page and the narrow layouts to

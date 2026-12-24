@@ -25,10 +25,10 @@ function agentsPanel(s) {
       settingSwitch('agents_enabled', 'Let agents use my phone',
         on ? 'They can see its battery and signal, ring it, control what it plays and open its apps.' : "Off: agents can't reach your phone.")),
     group('What agents can do', on ? '' : 'Turn on "Let agents use my phone" first.',
-      dependentSwitch('agents_read', 'Read messages and notifications', 'Texts, notifications and contacts.', !on),
-      dependentSwitch('agents_send', 'Send texts', 'From your phone, to any number.', !on),
+      dependentSwitch('agents_read', 'Read messages and notifications', 'Texts, notifications, contacts, and WhatsApp, Signal and Telegram chats.', !on),
+      dependentSwitch('agents_send', 'Send texts', 'From your phone, to any number. Also replies in WhatsApp, Signal and Telegram chats.', !on),
       dependentSwitch('agents_confirm_send', 'Ask me before an agent sends a text',
-        'A pop-up on this computer shows the text with Allow and Deny. No answer within a minute counts as Deny.', !on || !s.agents_send),
+        'A pop-up on this computer shows the text or reply with Allow and Deny. No answer within a minute counts as Deny.', !on || !s.agents_send),
       dependentSwitch('agents_files', 'Files and clipboard', "Send files and links to your phone, read and set its clipboard.", !on),
       featureOn('codes')
         ? dependentSwitch('agents_codes', 'Two-factor codes', 'Sign-in codes from the authenticator in the Tether app on your phone.', !on)
@@ -36,7 +36,7 @@ function agentsPanel(s) {
       dependentSwitch('agents_codes_confirm', 'Ask on my phone before an agent gets a code',
         'Your phone shows which account and waits for your yes. No answer within a minute counts as no.', !on || !s.agents_codes || !featureOn('codes')),
       dependentSwitch('agents_debug', 'Debug my phone', featureOn('apps')
-        ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page.'
+        ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page. While this is on, Tether turns it back on when Android switches it off.'
         : 'Phone apps are turned off in Features.', !on || !featureOn('apps')),
       on && s.agents_debug && featureOn('apps') && agents.status?.debug.available ? debugServer(s) : null),
     agentSetup(),

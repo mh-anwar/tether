@@ -155,14 +155,16 @@ Request `{"id","method","params"}`, reply `{"id","result"|"error"}`, events push
   the whole screen), `apps_menu` (pinned packages), `photos_list {device}` (`folders: [{name, items: [phone path]}]`), `photos_thumbs {device, paths}` (phone path -> local preview or null), `photo_get|photo_copy|photo_save {device, path}`, `seen_set {seen: {thread id: date}}`, `window_shown` (tray click handshake), `ui_pending` (what the tray asked a newly started window to do, or null), `tray_extension_open` (opens the GNOME AppIndicator extension's page), `scheduled_list` (all phones; each `{id, device, thread_id, addresses, body, at (ms), state
   scheduled|sending|unsure, waiting}`), `schedule_add {device, addresses, body, at, thread_id?, sub_id?}`,
   `schedule_edit {id, body?, at?}`, `schedule_cancel {id}`; changes go out as the `scheduled {items}` event.
-  `settings_get` / `settings_set {..}` (config.json keys `device_name`, `addresses`, `mirror_notifications`, `quiet_mode`, `quiet_interval`, `clipboard_sync`, `downloads_dir`, `auto_update`, `tray_note_dismissed`, `link_previews` (on or off; older "contacts"/"all" read as on), plus `autostart`; other keys in the file are kept; returns `restart: true` when the service exits to reread them, the window starts it again), `screenshot_copy {device}`, `screenshot_save {device}` (returns `path`), `apps_menu_set {package, name, icon?, on}` (icon: a file from the
+  `settings_get` / `settings_set {..}` (config.json keys `device_name`, `addresses`, `mirror_notifications`, `quiet_mode`, `quiet_interval`, `clipboard_sync`, `downloads_dir`, `auto_update`, `tray_note_dismissed`, `link_previews` (on or off; older "contacts"/"all" read as on), `filter_spam`, `chats`, plus `autostart`; other keys in the file are kept; returns `restart: true` when the service exits to reread them, the window starts it again), `screenshot_copy {device}`, `screenshot_save {device}` (returns `path`), `apps_menu_set {package, name, icon?, on}` (icon: a file from the
   notification-icon cache, copied to `tether/menu-icons/`) (writes
   `$XDG_DATA_HOME/applications/tether-app-<package>.desktop` running `tether apps <package>`; the daemon
   rewrites their Exec at start so a moved AppImage still works, via `Tether.AppImage --tether ...`). The window polls `apps_status` while the Apps page is open.
   `link_preview {url}` (`{url, title, description, site, image, width, height}` or null; see "Link
   previews" below), `open_url {url}` (http, https and mailto only, through xdg-open).
 - Per device (`params.device`): `device_data`, `threads`, `thread {thread_id}`, `sms_search {query, limit?}`
-  (texts on this computer whose body contains it, newest first), `contacts`,
+  (texts on this computer whose body contains it, newest first), `spam_list` (thread ids in the Spam folder),
+  `chats`, `chat_reply {chat, message}` (chats from other apps; the `chats` event says to load them again),
+  `spam_mark {thread_id, spam}` (the user's choice, returns the new list), `contacts`,
   `contact_name {number}`, `request_thread {thread_id, before?, count?}`, `request_threads`, `pair`, `accept`,
   `reject`, `unpair`, `ping`, `ring`, `mute`, `sms_send {addresses, body, sub_id?}`,
   `notification_dismiss {id}`, `notification_reply {reply_id, message}`, `notification_action {id, action}`,
@@ -243,6 +245,21 @@ asset protocol.
   found in the window (`linkify`), drawn as links (clicks go to `open_url`, numbers open a Text / Call /
   Copy menu), and the first web link gets a preview card when it scrolls into view. Search in the list
   also asks `sms_search`. Each text has actions (right click, or Enter on the focused text).
+
+## Chats from other apps (crates/tether/src/chats.rs)
+WhatsApp, Signal and Telegram chats in Messages, built from phone notifications. Each one repeats the messages
+it already showed (`conversation`), so only what follows the known end is added; the same post sent again on
+connecting adds nothing. A chat is known by app, kind and title. Replying uses the notification's reply id, so
+it stops when the notification leaves the phone. Kept in `chats.json` (0600) for 30 days, at most 300 messages
+a chat; turning `chats` off deletes it. In the window a chat is a thread whose id is a string. Its links get no
+preview, and the tray badge doesn't count it.
+
+## Spam folder (crates/tether/src/spam.rs)
+The service sorts conversations each time they are asked for: the user's own choice first (`spam.json`,
+one entry per sender), then never someone they wrote to or a contact, then a score over the five newest
+received texts (links and odd hosts, scam topics, pressure, disguised letters, email senders). Spam counts
+in no badge, gives agents nothing in `list_conversations`, and its links get no preview. Pop-ups stop only
+for senders the user moved there.
 
 ## Link previews (crates/tether/src/linkpreview.rs)
 The service fetches a page for the window with the system curl: http(s) only, the host looked up first

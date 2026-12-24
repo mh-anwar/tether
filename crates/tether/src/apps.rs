@@ -451,12 +451,46 @@ fn maybe_autoconnect(svc: &Service) {
     let attempt = state().attempt;
     let svc = svc.clone();
     tokio::spawn(async move {
+        if debugging_wanted() && crate::screen::turn_on_debugging(&svc).await {
+            // It takes adbd a moment to listen on its new port.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
         let ips = phone_addrs(&svc);
         let _ = connect_phone(&ips, attempt).await;
         let mut s = state();
         s.autoconnect_running = false;
         s.last_autoconnect = Some(Instant::now());
     });
+}
+
+/// "Debug my phone" is on. Only then does Tether turn Wireless debugging on by itself.
+fn debugging_wanted() -> bool {
+    crate::config::Config::load().is_ok_and(|c| c.agents_enabled && c.agents_debug)
+}
+
+/// Lets the Tether app on the phone turn Wireless debugging back on after Android switches it off.
+/// Android only lets adb give that permission. Done once for each connection, whose serial is new
+/// every time; giving it again changes nothing.
+async fn allow_debugging(serial: &str) {
+    static DONE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let done = || DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if !debugging_wanted() || *done() == serial {
+        return;
+    }
+    let grant = [
+        "-s",
+        serial,
+        "shell",
+        "pm",
+        "grant",
+        "app.tether.screen",
+        "android.permission.WRITE_SECURE_SETTINGS",
+    ];
+    // It fails while the phone has no Tether app, or one from before it asked for this. Then the next
+    // look tries again.
+    if matches!(adb(&grant, Duration::from_secs(10)).await, Ok((true, _))) {
+        *done() = serial.to_string();
+    }
 }
 
 fn connect_address_file() -> PathBuf {
@@ -900,8 +934,9 @@ pub(crate) fn adb_port() -> u16 {
 /// The connected phone's serial. When there is none, starts looking for it and says None for now.
 pub(crate) async fn debug_serial(svc: &Service) -> Option<String> {
     let found = online_device(svc).await.ok().flatten();
-    if found.is_none() {
-        maybe_autoconnect(svc);
+    match &found {
+        Some(d) => allow_debugging(&d.serial).await,
+        None => maybe_autoconnect(svc),
     }
     found.map(|d| d.serial)
 }
@@ -925,6 +960,7 @@ pub(crate) async fn debug_connection(svc: &Service) -> Result<Value> {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
+    allow_debugging(&dev.serial).await;
     let mut v = json!({
         "serial": dev.serial,
         "model": dev.model,

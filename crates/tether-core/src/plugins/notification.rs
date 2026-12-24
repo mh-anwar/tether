@@ -11,6 +11,13 @@ pub const REQUEST: &str = "kdeconnect.notification.request";
 pub const REPLY: &str = "kdeconnect.notification.reply";
 pub const ACTION: &str = "kdeconnect.notification.action";
 
+/// One message of a chat notification.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Line {
+    pub sender: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Notification {
     pub id: String,
@@ -27,6 +34,12 @@ pub struct Notification {
     pub icon_hash: Option<String>,
     /// Local path once the icon payload has been downloaded.
     pub icon_path: Option<String>,
+    /// The messages a chat app's notification holds, oldest first (`extractConversation`).
+    #[serde(skip)]
+    pub conversation: Vec<Line>,
+    /// The group's name, for a group chat only.
+    #[serde(skip)]
+    pub group_name: Option<String>,
 }
 
 /// A phone shows a few dozen at most; past this the oldest is forgotten so a broken or hostile
@@ -34,6 +47,8 @@ pub struct Notification {
 const MAX_NOTIFICATIONS: usize = 500;
 /// Android shows at most three action buttons; a little slack for other senders.
 const MAX_ACTIONS: usize = 8;
+/// Android keeps 25 messages in one notification.
+const MAX_LINES: usize = 100;
 
 pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
     let Some(id) = p.str("id").map(String::from) else {
@@ -72,6 +87,25 @@ pub(super) fn handle(data: &mut DeviceData, p: &Packet, out: &mut Outcome) {
             })
             .unwrap_or_default(),
         silent: p.bool("silent").unwrap_or(false),
+        conversation: p
+            .body
+            .get("conversation")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .rev()
+                    .take(MAX_LINES)
+                    .rev()
+                    .filter_map(|m| {
+                        Some(Line {
+                            sender: m.get("sender")?.as_str()?.into(),
+                            content: m.get("content")?.as_str()?.into(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        group_name: p.str("groupName").map(String::from),
         icon_hash: p.str("payloadHash").map(String::from),
         icon_path: data
             .notifications

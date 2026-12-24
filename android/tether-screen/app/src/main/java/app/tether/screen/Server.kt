@@ -185,6 +185,10 @@ class Session private constructor(
             fun fail(text: String) = reply(JSONObject().put("ok", false).put("error", text))
             when (msg.optString("type")) {
                 "ping" -> reply(JSONObject().put("ok", true))
+                "debugging" -> {
+                    val err = Debugging.turnOn(ctx)
+                    if (err == null) reply(JSONObject().put("ok", true)) else fail(err)
+                }
                 in Codes.TYPES -> Codes.handle(ctx, desktop, msg) { reply(it) }
                 "apps" -> reply(JSONObject().put("ok", true).put("apps", Apps.list(ctx)))
                 "icon" -> {
@@ -248,7 +252,7 @@ class Session private constructor(
                 val size = ScreenService.instance?.displaySize()
                     ?: service.resources.displayMetrics.let { Point(it.widthPixels, it.heightPixels) }
                 // What this side offers: screen sharing needs the accessibility service to be on.
-                val features = JSONArray().put("codes")
+                val features = JSONArray().put("codes").put("debugging")
                 if (ScreenService.instance != null) features.put("screen")
                 val reply = JSONObject()
                     .put("type", "hello")

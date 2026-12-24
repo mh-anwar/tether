@@ -1,0 +1,2 @@
+With "Debug my phone" on, your computer can turn Wireless debugging back on after Android switches it off.
+The two-factor settings now say correctly when Android shows Tether's notification.

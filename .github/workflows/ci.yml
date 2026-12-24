@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - ".cargo/**"
       - ".github/workflows/ci.yml"
+      - ".github/actions/**"
   pull_request:
     branches: [main]
     paths:
@@ -20,6 +21,7 @@ on:
       - "Cargo.lock"
       - ".cargo/**"
       - ".github/workflows/ci.yml"
+      - ".github/actions/**"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -34,7 +36,41 @@ env:
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
 
 jobs:
+  tested:
+    # A squash merge usually puts on main exactly the files its pull request was tested with. Then the
+    # tests aren't run again, unless Cargo.lock changed: only runs on main refill the build cache that
+    # every pull request starts from.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      skip: ${{ steps.same.outputs.skip }}
+    steps:
+      - id: same
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          skip=false
+          tree() { gh api "repos/$REPO/git/commits/$1" --jq .tree.sha; }
+          head=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].head.sha // empty' || true)
+          if [ -n "$head" ] && [ "$(tree "$head")" = "$(tree "$SHA")" ]; then
+            passed=$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100" \
+              --jq '[.check_runs[] | select((.name == "rust" or .name == "window") and .conclusion == "success") | .name] | unique | length')
+            lock=$(gh api "repos/$REPO/commits/$SHA" --jq '[.files[] | select(.filename == "Cargo.lock")] | length')
+            if [ "$passed" = 2 ] && [ "$lock" = 0 ]; then skip=true; fi
+          fi
+          echo "Already tested in its pull request: $skip"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   rust:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     # Checks tether-core and tether (plus JS unit tests) without GTK/WebKitGTK: tether-app has
     # zero unit tests and is clippy-checked and built in the window job below.
     runs-on: ubuntu-22.04
@@ -42,9 +78,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install linker
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lld
+        uses: ./.github/actions/apt
+        with:
+          packages: lld
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -57,6 +93,8 @@ jobs:
       - run: node --test testing/ui/links.test.js
 
   window:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     # Required since 2026-12-05: 36 of 40 runs passed over three weeks, the one failure fixed the same day.
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -67,10 +105,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install window test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev pkg-config lld webkit2gtk-driver xvfb openssh-server xdotool
+        uses: ./.github/actions/apt
+        with:
+          fill: 'true'
+          packages: >-
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+            libayatana-appindicator3-dev pkg-config lld webkit2gtk-driver xvfb openssh-server xdotool
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
