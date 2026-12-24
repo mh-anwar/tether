@@ -14,9 +14,9 @@ Repo: https://github.com/mh-anwar/tether.git
 Binaries: https://github.com/mh-anwar/tether/releases/download/v%v/tether-android.apk
 
 Builds:
-  - versionName: 1.4.0
-    versionCode: 10400
-    commit: aca71ac3eb924a332db90a132a0e8884be924fc6
+  - versionName: 1.5.0
+    versionCode: 10500
+    commit: d73f34dc17b91a88cd38f64514561c812298e195
     subdir: android/tether-screen/app
     gradle:
       - yes
@@ -27,5 +27,5 @@ AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
 UpdateCheckData: android/tether-screen/app/build.gradle.kts|versionCode = (\d+)|Cargo.toml|version
   = "([0-9.]+)"
-CurrentVersion: 1.4.0
-CurrentVersionCode: 10400
+CurrentVersion: 1.5.0
+CurrentVersionCode: 10500
