@@ -66,7 +66,7 @@
 
     <string name="codes_settings">Settings</string>
     <string name="codes_set_enabled">Answer code requests from your computer</string>
-    <string name="codes_set_enabled_hint">Keeps a quiet notification while on. Only the computer you paired can ask.</string>
+    <string name="codes_set_enabled_hint">Only the computer you paired can ask. If Tether is off in Accessibility, Android shows a quiet notification while this is on.</string>
     <string name="codes_set_confirm">Confirm on this phone before sending a code</string>
     <string name="codes_set_confirm_hint">Asks here before every code, whoever asks: Tether\'s window, its command or an AI agent.</string>
     <string name="codes_set_lock">Unlock to see codes on this phone</string>

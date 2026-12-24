@@ -1,22 +1,20 @@
-Tether for Android is the phone side of <a href="https://github.com/mh-anwar/tether">Tether</a>, a Linux desktop app that connects your computer and your Android phone over the KDE Connect protocol: messages, notifications, the clipboard, files, calls and photos.
+This is the phone half of <a href="https://github.com/mh-anwar/tether">Tether</a>, a Linux desktop app for using your Android phone from your computer. It needs Tether on the computer and the KDE Connect app on the phone. KDE Connect handles texts, notifications, files and the clipboard. This app adds two things it doesn't have.
 
-This app adds one thing KDE Connect can't do: your phone's apps on the computer. Open an app from Tether on the computer and it shows in a window there, and you click, scroll and type into it with your mouse and keyboard. No Developer options, no wireless debugging, no cable.
+<b>Phone apps on the computer</b>
+Pick an app in Tether on the computer and your phone's screen opens in a window there. You use it with the mouse and keyboard. There is no cable, and you don't need Developer options. The phone asks before it shares its screen.
 
-<b>What you need</b>
+<b>Two-factor codes</b>
+Keep your authenticator accounts on the phone and copy a code from the computer when you sign in. Only the code goes to the computer; the secret stays on the phone. You can make the phone ask you before each code is sent.
+
+You can import from Aegis, 2FAS, andOTP, FreeOTP+, Google Authenticator, Ente Auth, Proton Authenticator and Bitwarden. Backups are encrypted Aegis files, so you can move back to Aegis at any time. Steam Guard codes aren't supported. The codes also work on the phone alone, without a computer.
+
+<b>Why it asks for the accessibility service</b>
+Android has no other way for a normal app to tap and type in other apps. Tether uses the service to carry out the clicks and typing that come from your computer, and to stay reachable after a restart. To type, it reads the text field you are typing in, and it doesn't store what it reads. If you only want the codes, skip this step.
+
+<b>Good to know</b>
 <ul>
-<li>Tether on a Linux computer, connected to this phone through the KDE Connect app.</li>
-<li>Both on the same Wi-Fi network.</li>
+<li>The phone and the computer have to reach each other over the network, usually the same Wi-Fi. The connection is encrypted and goes only to computers you have paired.</li>
+<li>Sound stays on the phone.</li>
+<li>On Android 13 and later, the accessibility switch may be greyed out at first. The app shows how to allow it.</li>
+<li>There are no accounts, ads or tracking.</li>
 </ul>
-
-<b>Setting it up</b>
-<ol>
-<li>On the computer, open Tether, go to Apps and send the pairing link. Tap the KDE Connect notification on the phone, then Allow.</li>
-<li>Turn Tether on in Accessibility. The app shows where. On Android 13 and later, if the switch is greyed out, allow restricted settings in App info first.</li>
-<li>When you open an app from the computer, the phone asks to share its screen. Allow it (Share screen, or Start on older Android).</li>
-</ol>
-
-<b>Why the accessibility service</b>
-Tether uses Android's accessibility service only to tap, swipe and type what the computer sends, and to keep itself ready after the phone restarts. The only screen content it reads is the text field you are typing into from the computer, to put the new text there; it keeps and sends none of it. The screen picture goes only to the computer you paired, over an encrypted connection, and only while you share it.
-
-<b>Privacy</b>
-No accounts, no ads, no tracking, no internet services. Everything stays on your own network between your phone and your computer.

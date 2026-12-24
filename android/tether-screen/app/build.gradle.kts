@@ -35,7 +35,12 @@ android {
         applicationId = "app.tether.screen"
         minSdk = 29
         targetSdk = 36
-        versionCode = versionCodeOf(tetherVersion)
+        // Written out because F-Droid's update check reads it from this file without running Gradle.
+        // Raise it with the version in Cargo.toml; the check below stops a build where they differ.
+        versionCode = 10400
+        check(versionCode == versionCodeOf(tetherVersion)) {
+            "versionCode is $versionCode, but version $tetherVersion needs ${versionCodeOf(tetherVersion)}: change it in app/build.gradle.kts"
+        }
         versionName = tetherVersion
     }
 

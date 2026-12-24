@@ -258,28 +258,17 @@ adb only, as before.
 - Reproducible: no dependency block or VCS info in the APK, a pinned Gradle with checksum, no
   libraries beyond the Kotlin standard library. Two clean release builds here gave byte-identical
   unsigned APKs.
+- `versionCode` is written out in `app/build.gradle.kts` because F-Droid's update check reads files and
+  never runs Gradle. Raise it with Cargo.toml's version at each release; a build where they differ stops.
 - F-Droid metadata (title, descriptions, changelog per versionCode, icon, screenshots) is in
-  `android/tether-screen/fastlane/metadata/android/en-US/`. Submitting means a merge request to
-  fdroiddata with a recipe like:
-
-  ```yaml
-  Categories: [Connectivity, System]
-  License: GPL-3.0-or-later
-  SourceCode: https://github.com/mh-anwar/tether
-  IssueTracker: https://github.com/mh-anwar/tether/issues
-  AutoName: Tether
-  RepoType: git
-  Repo: https://github.com/mh-anwar/tether.git
-  Builds:
-    - versionName: 1.3.0
-      versionCode: 10300
-      commit: v1.3.0
-      subdir: android/tether-screen/app
-      gradle: [yes]
-  AllowedAPKSigningKeys: <SHA-256 of the project's signing certificate>
-  AutoUpdateMode: Version
-  UpdateCheckMode: Tags ^v[0-9.]+$
-  ```
+  `android/tether-screen/fastlane/metadata/android/en-US/`; F-Droid takes it from the released tag.
+- The recipe is [fdroid/app.tether.screen.yml](fdroid/app.tether.screen.yml). To submit, set its version,
+  code and full commit hash to the newest release (only one build in it), then open a merge request to
+  fdroiddata with it as `metadata/app.tether.screen.yml`. Check it first with `fdroid lint`,
+  `fdroid checkupdates` and `fdroid build` in the image `registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`.
+- **Not before 2027-05-11**: since December 2026 F-Droid asks for six months of public development
+  (this repository is public since 2026-11-11), or proof that the app has users. It closes younger apps'
+  requests even when the build is fine.
 
   With `AllowedAPKSigningKeys` and a reproducible build, F-Droid ships the APK signed with the project's
   own key, so people can switch between F-Droid and the release page without reinstalling.
