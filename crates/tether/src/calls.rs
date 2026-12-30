@@ -200,7 +200,9 @@ fn all_calls(gateways: &[Gateway], chosen: Option<&Gateway>) -> Vec<RawCall> {
 /// The call people mean when they say "the call": the one being talked on, else the first.
 fn current_call(calls: &[RawCall]) -> Option<&RawCall> {
     let live = || calls.iter().filter(|c| c.state != "disconnected");
-    live().find(|c| c.state == "active").or_else(|| live().next())
+    live()
+        .find(|c| c.state == "active")
+        .or_else(|| live().next())
 }
 
 /// Whether the current call's sound runs through this computer. With calls on two phones, one
@@ -644,7 +646,11 @@ impl Watcher {
         let Some(path) = &self.popup_marker else {
             return;
         };
-        let ids = self.popups.lock().map(|p| p.on_screen()).unwrap_or_default();
+        let ids = self
+            .popups
+            .lock()
+            .map(|p| p.on_screen())
+            .unwrap_or_default();
         let done = if ids.is_empty() {
             remove_if_there(path).map_err(Into::into)
         } else {

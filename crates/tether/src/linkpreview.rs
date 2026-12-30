@@ -220,7 +220,16 @@ async fn request(
     let pin = format!("{host}:{}:{ip}", addr.port());
     let mut child = Command::new(curl)
         // -q first: ignore ~/.curlrc, which could turn on cookies, a proxy or redirects.
-        .args(["-q", "-sS", "--proto", "=http,https", "--max-redirs", "0"])
+        // Braces and square brackets in a link are literal. Only fetch the URL we checked.
+        .args([
+            "-q",
+            "--globoff",
+            "-sS",
+            "--proto",
+            "=http,https",
+            "--max-redirs",
+            "0",
+        ])
         .args([
             "--connect-timeout",
             "4",
@@ -240,7 +249,9 @@ async fn request(
     let mut out = child.stdout.take().context("no output")?;
     let mut buf = Vec::with_capacity(64 * 1024);
     let mut chunk = vec![0u8; 32 * 1024];
-    let mut head_end = None;
+    let mut head_start = 0;
+    let mut scan = 0;
+    let mut final_head = None;
     // Where `stop` looks next: only new bytes (plus a few, for a marker split between reads).
     let mut checked = 0;
     loop {
@@ -249,13 +260,34 @@ async fn request(
             break;
         }
         buf.extend_from_slice(&chunk[..n]);
-        if head_end.is_none() {
-            head_end = find(&buf, b"\r\n\r\n").map(|i| i + 4);
-            if head_end.is_none() && buf.len() > 64 * 1024 {
+        // curl includes informational replies such as 103 Early Hints before the response.
+        // Count all the headers towards the same limit and scan each byte only once.
+        while final_head.is_none() {
+            let Some(i) = find(&buf[scan..], b"\r\n\r\n") else {
+                if buf.len() > 64 * 1024 {
+                    bail!("headers too long");
+                }
+                scan = head_start.max(buf.len().saturating_sub(3));
+                break;
+            };
+            let end = scan + i + 4;
+            if end > 64 * 1024 {
                 bail!("headers too long");
             }
+            let status = String::from_utf8_lossy(&buf[head_start..end])
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|s| s.parse::<u16>().ok())
+                .context("no status")?;
+            if (100..200).contains(&status) && status != 101 {
+                head_start = end;
+                scan = end;
+            } else {
+                final_head = Some((end, status));
+            }
         }
-        if let Some(h) = head_end {
+        if let Some((h, _)) = final_head {
             let body = &buf[h..];
             if body.len() >= cap || stop(&body[checked..]) {
                 buf.truncate(h + body.len().min(cap));
@@ -267,14 +299,9 @@ async fn request(
     // Enough read (or the end): don't wait for the rest of a big page.
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-    let h = head_end.context("no answer")?;
-    let head = String::from_utf8_lossy(&buf[..h]).into_owned();
-    let mut lines = head.split("\r\n");
-    let status = lines
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .context("no status")?;
+    let (h, status) = final_head.context("no answer")?;
+    let head = String::from_utf8_lossy(&buf[head_start..h]);
+    let lines = head.lines().skip(1);
     let mut content_type = String::new();
     let mut location = None;
     for line in lines {
@@ -501,7 +528,12 @@ pub fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest[1..].find(';').map(|e| e + 1).filter(|&e| e <= 10);
+        // Bound the search itself. Scanning the whole tail for every '&' is quadratic.
+        let end = rest[1..]
+            .bytes()
+            .take(10)
+            .position(|b| b == b';')
+            .map(|i| i + 1);
         let decoded = end.and_then(|e| {
             let name = &rest[1..e];
             let c = if let Some(num) = name.strip_prefix('#') {
@@ -1171,7 +1203,9 @@ mod tests {
         };
         let (port, hits) = serve((0..5).map(|_| page()).collect());
         let link = format!("http://127.0.0.1:{port}/?q={{a,b}}&r=[1-2]");
-        let p = build(&link, guard_for_tests(), &tempdir("glob")).await.unwrap();
+        let p = build(&link, guard_for_tests(), &tempdir("glob"))
+            .await
+            .unwrap();
         assert_eq!(p.unwrap().title, "One");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
@@ -1189,7 +1223,9 @@ mod tests {
         ));
         let (port, _) = serve(vec![answer]);
         let link = format!("http://127.0.0.1:{port}/");
-        let p = build(&link, guard_for_tests(), &tempdir("hints")).await.unwrap();
+        let p = build(&link, guard_for_tests(), &tempdir("hints"))
+            .await
+            .unwrap();
         assert_eq!(p.unwrap().title, "Shop");
     }
 

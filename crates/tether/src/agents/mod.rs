@@ -617,7 +617,7 @@ fn setup() -> Result<Value> {
     };
     let shell = argv
         .iter()
-        .map(|a| shell_quote(a))
+        .map(|a| crate::exec::shell_quote(a))
         .collect::<Vec<_>>()
         .join(" ");
     // By hand so "command" comes before "args", the order every app's documentation shows.
@@ -633,17 +633,6 @@ fn setup() -> Result<Value> {
         "codex": format!("codex mcp add tether -- {shell}"),
         "json": json_config,
     }))
-}
-
-pub(crate) fn shell_quote(s: &str) -> String {
-    if !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
 }
 
 /// Unix milliseconds as an ISO 8601 UTC time, which agents read without guessing the unit.
@@ -744,8 +733,6 @@ mod tests {
         );
         assert_eq!(client_name(Some("  ")), "An agent");
         assert_eq!(client_name(Some("Claude\nCode")), "ClaudeCode");
-        assert_eq!(shell_quote("/opt/My Apps/tether"), "'/opt/My Apps/tether'");
-        assert_eq!(shell_quote("--command=tether"), "--command=tether");
         let setup = setup().unwrap();
         let parsed: Value = serde_json::from_str(setup["json"].as_str().unwrap()).unwrap();
         assert_eq!(parsed["mcpServers"]["tether"]["args"], json!(["mcp"]));

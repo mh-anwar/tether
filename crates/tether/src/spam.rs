@@ -298,15 +298,14 @@ fn looks_like_spam(addresses: &[String], body: &str) -> bool {
 fn score(addresses: &[String], body: &str) -> u32 {
     let text = body.to_lowercase().replace('\u{2019}', "'");
     let mut hosts = link_hosts(&text);
+    if hosts.is_empty() && crate::notify::has_code(body) {
+        return 0;
+    }
     hosts.retain(|h| {
         !KNOWN_SITES
             .iter()
             .any(|s| h == s || h.strip_suffix(s).is_some_and(|sub| sub.ends_with('.')))
     });
-    // A sign-in code without a link can't lead anywhere, and losing one hurts.
-    if link_hosts(&text).is_empty() && crate::notify::has_code(body) {
-        return 0;
-    }
     let has = |list: &[&str]| list.iter().any(|p| text.contains(p));
     let mut n: u32 = 0;
     if !hosts.is_empty() {
@@ -323,7 +322,7 @@ fn score(addresses: &[String], body: &str) -> u32 {
     if has(&GIVEAWAYS) {
         n += 3;
     }
-    if has(&PRESSURE) {
+    if !hosts.is_empty() && has(&PRESSURE) {
         n += 1;
     }
     if mixed_letters(body) {
@@ -349,11 +348,21 @@ fn score(addresses: &[String], body: &str) -> u32 {
 fn link_hosts(text: &str) -> Vec<String> {
     text.split_whitespace()
         .filter_map(|word| {
+            // WebOTP ends with "@domain #code", which is not a link.
+            if word.starts_with('@') {
+                return None;
+            }
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
             let (scheme, rest) = match word.split_once("://") {
                 Some((_, rest)) => (true, rest),
                 None => (false, word),
             };
+            if scheme {
+                return url::Url::parse(word)
+                    .ok()?
+                    .host_str()
+                    .map(|host| host.trim_start_matches("www.").to_owned());
+            }
             let host = rest.split(['/', '?', '#', ':']).next()?;
             let ending = host.rsplit('.').next()?;
             let named = host.contains('.')
@@ -362,26 +371,25 @@ fn link_hosts(text: &str) -> Vec<String> {
                 && ending.len() >= 2
                 && ending.chars().all(char::is_alphabetic);
             // Without a scheme, "home.see" is a missing space; a path or a known ending is a link.
-            let link = scheme
-                || (named
-                    && (rest.contains('/')
-                        || ["com", "ca", "net", "org"].contains(&ending)
-                        || ODD_ENDINGS.contains(&ending) && host.contains('-')));
+            let link = named
+                && (rest.contains('/')
+                    || ["com", "ca", "net", "org"].contains(&ending)
+                    || ODD_ENDINGS.contains(&ending) && host.contains('-'));
             link.then(|| host.trim_start_matches("www.").to_string())
         })
         .collect()
 }
 
-/// Hosts hardly any real sender uses: odd endings, disguised names, or a chain of words such as
-/// canadapost-parcel-fee.com.
+/// Unusual top-level domains and internationalized hostnames.
 fn odd_host(host: &str) -> bool {
     let ending = host.rsplit('.').next().unwrap_or("");
-    ODD_ENDINGS.contains(&ending) || host.contains("xn--") || host.matches('-').count() >= 2
+    ODD_ENDINGS.contains(&ending) || host.contains("xn--")
 }
 
 /// Hosts that hide where a link goes. Friends send these too, so they need a second sign.
 fn hidden_host(host: &str) -> bool {
-    SHORTENERS.contains(&host)
+    host.matches('-').count() >= 2
+        || SHORTENERS.contains(&host)
         || host
             .split('.')
             .all(|p| p.chars().all(|c| c.is_ascii_digit()))
@@ -390,13 +398,12 @@ fn hidden_host(host: &str) -> bool {
 /// A word that mixes Latin letters with Cyrillic or Greek look-alikes, or hides invisible characters
 /// between letters, to slip past filters.
 fn mixed_letters(body: &str) -> bool {
-    body.split_whitespace().any(|word| {
-        let latin = word.chars().any(|c| c.is_ascii_alphabetic());
-        latin
-            && word.chars().any(
-                |c| matches!(c, '\u{0370}'..='\u{03ff}' | '\u{0400}'..='\u{04ff}' | '\u{200b}' | '\u{2060}'),
-            )
-    })
+    body.split(|c: char| !c.is_alphabetic() && !matches!(c, '\u{200b}' | '\u{2060}'))
+        .any(|word| {
+            let word = word.trim_matches(['\u{200b}', '\u{2060}']);
+            let latin = word.chars().filter(char::is_ascii_alphabetic).count();
+            latin >= 2 && word.chars().any(|c| matches!(c, '\u{0370}'..='\u{03ff}' | '\u{0400}'..='\u{04ff}' | '\u{200b}' | '\u{2060}'))
+        })
 }
 
 #[cfg(test)]
@@ -487,7 +494,10 @@ mod tests {
             assert!(!spam(from, body), "wrongly caught: {body} ({})", score(&[from.into()], body));
         }
         // A known site's name before the @ is not where the link goes.
-        assert!(spam("+14165550123", "Your parcel: https://ups.com:x@evil.top/pay"));
+        assert!(spam(
+            "+14165550123",
+            "Your parcel: https://ups.com:x@evil.top/pay"
+        ));
     }
 
     #[test]

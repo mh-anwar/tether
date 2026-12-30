@@ -422,3 +422,112 @@ async fn damaged_config_keeps_the_service_and_a_copy() -> Result<()> {
     assert_eq!(saved["mute_media"], true);
     Ok(())
 }
+
+/// A stand-in GitHub release on loopback. Serve only the three known assets.
+async fn slow_release() -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncReadExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let latest = json!({"tag_name": "v99.0.0", "html_url": base, "assets": [
+        {"name": "tether-linux-x86_64.tar.gz", "browser_download_url": format!("{base}/tether-linux-x86_64.tar.gz")},
+        {"name": "SHA256SUMS", "browser_download_url": format!("{base}/SHA256SUMS")}]});
+    let dir = std::env::temp_dir().join(format!("tether-release-{}", uuid::Uuid::new_v4()));
+    let src = dir.join("tether-linux-x86_64");
+    std::fs::create_dir_all(&src)?;
+    // The release runs this build, with a marker appended so we can see the swap.
+    std::fs::copy(env!("CARGO_BIN_EXE_tether"), src.join("tether"))?;
+    std::io::Write::write_all(
+        &mut std::fs::OpenOptions::new()
+            .append(true)
+            .open(src.join("tether"))?,
+        b"new-release\n",
+    )?;
+    std::fs::hard_link(src.join("tether"), src.join("tether-app"))?;
+    let tar = std::process::Command::new("tar")
+        .args(["-czf", "-", "tether-linux-x86_64"])
+        .current_dir(&dir)
+        .output()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(
+        tar.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tar.stderr)
+    );
+    let sum = format!(
+        "{:x}  tether-linux-x86_64.tar.gz\n",
+        Sha256::digest(&tar.stdout)
+    );
+    let latest = latest.to_string();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let Ok(n) = s.read(&mut buf).await else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let body = match head.split_whitespace().nth(1) {
+                Some("/latest.json") => latest.as_bytes(),
+                Some("/SHA256SUMS") => sum.as_bytes(),
+                Some("/tether-linux-x86_64.tar.gz") => {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    &tar.stdout
+                }
+                _ => continue,
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = s.write_all(head.as_bytes()).await;
+            let _ = s.write_all(body).await;
+        }
+    });
+    Ok(base)
+}
+
+/// `tether update` while the service is already downloading the same release (its daily check):
+/// it used to report success at once and stop the service in the middle of the download.
+#[tokio::test]
+async fn update_waits_for_a_download_already_running() -> Result<()> {
+    let base = slow_release().await?;
+    let mut d =
+        support::start_installed_daemon(json!({"update_url": format!("{base}/latest.json")}))
+            .await?;
+    let st = d.call("update_check", json!({})).await?;
+    assert_eq!(
+        (&st["latest"], &st["kind"]),
+        (&json!("99.0.0"), &json!("folder")),
+        "{st}"
+    );
+    // The service's own download starts first.
+    {
+        let mut s = tokio::net::UnixStream::connect(d.dir.join("run/tether/tether.sock")).await?;
+        s.write_all(b"{\"id\":1,\"method\":\"update_install\"}\n")
+            .await?;
+        d.until("update_status", json!({}), |v| v["phase"] == "downloading")
+            .await?;
+    }
+    let out = d.installed_cli(&["update"]).await?;
+    let installed = std::fs::read(d.dir.join("bin/tether"))?;
+    let (said, failed) = (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
+    assert!(
+        installed.ends_with(b"new-release\n"),
+        "said {said:?} {failed:?} with the old version still in place"
+    );
+    assert!(
+        out.status.success()
+            && said.contains("Installed 99.0.0")
+            && said.contains(concat!(env!("CARGO_PKG_VERSION"), " is running")),
+        "{said} {failed}"
+    );
+    // A new process answers, and the old one is gone.
+    assert!(d.exited(WAIT).await.is_some(), "the old service still runs");
+    d.call("identity", json!({})).await?;
+    let _ = d.call("quit", json!({})).await;
+    Ok(())
+}

@@ -461,7 +461,7 @@ async fn run_sftp(login: &Login, key: &Path, commands: &str) -> Result<String> {
             "NumberOfPasswordPrompts=1",
         ])
         .arg(format!("{}@{}", login.user, login.ip))
-        .env("LC_ALL", "C")
+        .env("LC_ALL", LOCALE)
         .env("SSH_ASKPASS", exe)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env(ASKPASS_ENV, &login.password)
@@ -501,7 +501,8 @@ async fn run_sftp(login: &Login, key: &Path, commands: &str) -> Result<String> {
     Ok(stdout)
 }
 
-const LOCALE: &str = "C";
+// Keep the listing columns predictable without making OpenSSH escape non-ASCII names as octal.
+const LOCALE: &str = "C.UTF-8";
 const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 fn is_image(name: &str) -> bool {
@@ -672,7 +673,13 @@ mod tests {
         };
         let dir = std::env::temp_dir().join(format!("tether-sftp-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("got"))?;
-        for name in ["a[1].txt", "a1.txt", "note*.txt", "notes.txt", "\u{c9}t\u{e9} \u{5f20}.txt"] {
+        for name in [
+            "a[1].txt",
+            "a1.txt",
+            "note*.txt",
+            "notes.txt",
+            "\u{c9}t\u{e9} \u{5f20}.txt",
+        ] {
             std::fs::write(dir.join(name), name)?;
         }
         let at = |name: &str| quote(&format!("{}/{name}", dir.display()));
@@ -684,8 +691,8 @@ mod tests {
             at("")?,
             at("new[3]")?,
         );
-        let out = std::process::Command::new("sh")
-            .args(["-c", "exec sftp -q -D \"$0\"", &server])
+        let out = std::process::Command::new("sftp")
+            .args(["-q", "-D", &server])
             .env("LC_ALL", LOCALE)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -699,7 +706,10 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(String::from_utf8_lossy(&out.stderr), "");
         assert_eq!(std::fs::read(dir.join("got/x[2].txt"))?, b"a[1].txt");
-        assert!(dir.join("notes.txt").is_file(), "rm took more than its file");
+        assert!(
+            dir.join("notes.txt").is_file(),
+            "rm took more than its file"
+        );
         assert!(!dir.join("note*.txt").exists());
         assert!(dir.join("new[3]").is_dir());
         let names: Vec<_> = text
@@ -707,7 +717,10 @@ mod tests {
             .filter_map(|l| parse_entry(l, "/s"))
             .map(|e| e["name"].as_str().unwrap_or_default().to_string())
             .collect();
-        assert!(names.contains(&"\u{c9}t\u{e9} \u{5f20}.txt".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"\u{c9}t\u{e9} \u{5f20}.txt".to_string()),
+            "{names:?}"
+        );
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -716,11 +729,15 @@ mod tests {
     fn sftp_server() -> Option<String> {
         let own = std::fs::canonicalize(crate::exec::which("sftp")?).ok()?;
         let near = own.parent()?.parent()?.join("libexec/sftp-server");
-        ["/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sftp-server"]
-            .iter()
-            .map(PathBuf::from)
-            .chain([near])
-            .find(|p| p.is_file())
-            .map(|p| p.to_string_lossy().into_owned())
+        [
+            "/usr/lib/openssh/sftp-server",
+            "/usr/libexec/openssh/sftp-server",
+            "/usr/lib/ssh/sftp-server",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .chain([near])
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
     }
 }

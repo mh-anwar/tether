@@ -10,17 +10,16 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::exec::{download, fetch_text, run, which};
+use crate::exec::{download, fetch_text, is_executable, run, shell_quote, unpack, which, work_dir};
 
 pub const DEFAULT_URL: &str = "https://api.github.com/repos/mh-anwar/tether/releases/latest";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -32,7 +31,7 @@ const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How this copy of Tether was installed, which decides how it updates.
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
-    /// Built from source (`target/debug`, `target/release`): never updates.
+    /// Built from source, still in cargo's target folder: never updates.
     Dev,
     /// Flatpak installed from Flathub: the store updates it.
     Store,
@@ -120,12 +119,17 @@ fn detect(exe: &Path, appimage: Option<PathBuf>, flatpak: Option<bool>) -> Kind 
         return Kind::AppImage(a);
     }
     let s = exe.to_string_lossy();
-    if s.contains("/target/debug/") || s.contains("/target/release/") {
-        return Kind::Dev;
-    }
     let Some(dir) = exe.parent() else {
         return Kind::Other;
     };
+    // The folder can have any name (`CARGO_TARGET_DIR`); cargo's own files in it tell.
+    if s.contains("/target/debug/")
+        || s.contains("/target/release/")
+        || dir.join(".fingerprint").is_dir()
+        || dir.join(".cargo-lock").exists()
+    {
+        return Kind::Dev;
+    }
     if (s.starts_with("/usr/") && !s.starts_with("/usr/local/")) || s.starts_with("/opt/") {
         if which("dpkg").is_some() && Path::new("/var/lib/dpkg/status").exists() {
             return Kind::Deb;
@@ -143,17 +147,22 @@ fn detect(exe: &Path, appimage: Option<PathBuf>, flatpak: Option<bool>) -> Kind 
 }
 
 fn writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".tether-write-test-{}", std::process::id()));
-    let ok = std::fs::write(&probe, b"").is_ok();
-    let _ = std::fs::remove_file(&probe);
-    ok
+    let probe = dir.join(format!(".tether-write-test-{}", uuid::Uuid::new_v4()));
+    if std::fs::File::create_new(&probe).is_err() {
+        return false;
+    }
+    std::fs::remove_file(probe).is_ok()
 }
 
-fn kind() -> Kind {
-    let exe = exe_path().unwrap_or_default();
-    let appimage = own_appimage();
-    let flatpak = crate::flatpak::active().then(crate::flatpak::store_updates);
-    detect(&exe, appimage, flatpak)
+/// This install, looked at once: where it runs from doesn't change while it runs, and the window
+/// asks for the status every second or so during an update.
+fn kind() -> &'static Kind {
+    static KIND: LazyLock<Kind> = LazyLock::new(|| {
+        let exe = exe_path().unwrap_or_default();
+        let flatpak = crate::flatpak::active().then(crate::flatpak::store_updates);
+        detect(&exe, own_appimage(), flatpak)
+    });
+    &KIND
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -292,15 +301,16 @@ pub fn status() -> Value {
         "error": s.error,
         "noReleases": s.no_releases,
         "installer": s.installer.as_ref().map(|p| p.to_string_lossy().into_owned()),
-        "installCommand": s.installer.as_ref().map(|p| install_command(&k, p)),
+        "installCommand": s.installer.as_ref().map(|p| install_command(k, p, which("zypper").is_some())),
     })
 }
 
-fn install_command(k: &Kind, file: &Path) -> String {
-    let f = file.to_string_lossy();
+fn install_command(k: &Kind, file: &Path, zypper: bool) -> String {
+    let f = shell_quote(&file.to_string_lossy());
     match k {
-        Kind::Rpm => format!("sudo dnf install '{f}'"),
-        _ => format!("sudo apt install '{f}'"),
+        Kind::Rpm if zypper => format!("sudo zypper install {f}"),
+        Kind::Rpm => format!("sudo dnf install {f}"),
+        _ => format!("sudo apt install {f}"),
     }
 }
 
@@ -321,12 +331,7 @@ pub async fn check(install: bool) -> Result<Value> {
     let result = fetch_release(&url).await;
     let newer = {
         let mut s = state();
-        // A finished install or a saved installer stays on screen until the restart. An install
-        // started while this check ran owns the phase now; resetting it would let a second install
-        // start and delete the first one's download under it.
-        if s.phase == Phase::Checking {
-            s.phase = before;
-        }
+        s.phase = before;
         s.no_releases = matches!(result, Ok(None));
         match result {
             Ok(Some(r)) => {
@@ -334,10 +339,23 @@ pub async fn check(install: bool) -> Result<Value> {
                 if newer {
                     info!("update: {} is out (running {CURRENT})", r.version());
                 }
+                // A pending restart or installer only applies to that particular release.
+                if s.latest
+                    .as_ref()
+                    .is_some_and(|old| old.version() != r.version())
+                {
+                    s.phase = Phase::Idle;
+                    s.installer = None;
+                }
                 s.latest = Some(r);
                 newer
             }
-            Ok(None) => false,
+            Ok(None) => {
+                if before == Phase::Idle {
+                    s.latest = None;
+                }
+                false
+            }
             Err(e) => {
                 s.error = Some(format!("Couldn't check for updates: {e}"));
                 false
@@ -364,6 +382,9 @@ pub async fn install() -> Result<Value> {
     let k = kind();
     let release = {
         let mut s = state();
+        if s.phase == Phase::Checking {
+            bail!("Tether is still checking for updates.");
+        }
         if s.phase == Phase::Downloading {
             drop(s);
             return Ok(status());
@@ -374,14 +395,19 @@ pub async fn install() -> Result<Value> {
         // Already in place and waiting for a restart: the daily check used to download and swap
         // the same release again every day until then.
         if !needs_install(r.version(), s.installed.as_deref()) {
+            if s.installed.as_deref() != Some(r.version()) {
+                bail!("A newer release is already installed. Restart Tether to use it.");
+            }
+            s.phase = Phase::Ready;
             drop(s);
             return Ok(status());
         }
         s.phase = Phase::Downloading;
         s.error = None;
+        s.installer = None;
         r
     };
-    let result = install_release(&k, &release).await;
+    let result = install_release(k, &release).await;
     let mut s = state();
     match result {
         Ok(Some(installer)) => {
@@ -423,165 +449,192 @@ async fn install_release(k: &Kind, r: &Release) -> Result<Option<PathBuf>> {
         .await?
         .ok_or_else(|| anyhow!("check the internet connection"))?;
     let want = sum_for(&sums, &asset.name)
-        .ok_or_else(|| anyhow!("the checksum list doesn't cover {}", asset.name))?
-        .to_ascii_lowercase();
+        .ok_or_else(|| anyhow!("the checksum list doesn't cover {}", asset.name))?;
 
-    let work = dirs::data_dir()
-        .ok_or_else(|| anyhow!("no data folder"))?
-        .join("tether/update");
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)?;
-    let file = work.join(&asset.name);
-    if let Err(e) = download(&asset.browser_download_url, &file, Duration::from_secs(900)).await {
-        // A timed-out download can leave a partial file of up to a few hundred MB behind.
-        let _ = std::fs::remove_dir_all(&work);
-        return Err(e);
-    }
-    // Hashing and copying a download of up to a few hundred MB stays off the async workers (there
-    // are two; the phone's packets and the window's calls wait on them) and out of memory.
-    let got = {
-        let file = file.clone();
-        tokio::task::spawn_blocking(move || sha256_file(&file)).await??
-    };
-    if got != want {
-        let _ = std::fs::remove_dir_all(&work);
-        bail!("the download was damaged on the way");
-    }
-
-    let result = match k {
-        Kind::AppImage(path) => {
-            let (file, path) = (file.clone(), path.clone());
-            tokio::task::spawn_blocking(move || replace(&file, &path))
-                .await?
-                .map(|_| None)
+    let data = dirs::data_dir().ok_or_else(|| anyhow!("no data folder"))?;
+    let work = work_dir(&data.join("tether/update"))?;
+    let result = async {
+        let file = work.join(&asset.name);
+        let limit = Duration::from_secs(900);
+        download(&asset.browser_download_url, &file, want, limit).await?;
+        match k {
+            Kind::AppImage(target) => {
+                replace(vec![(file, target.clone())], &["--tether", "--version"]).await?;
+                Ok(None)
+            }
+            Kind::Folder(dir) => {
+                replace_folder(&file, &work, dir).await?;
+                Ok(None)
+            }
+            Kind::Deb | Kind::Rpm => {
+                let dir = downloads_dir();
+                let dest =
+                    tokio::task::spawn_blocking(move || save_installer(&file, &dir)).await??;
+                open_installer(&dest);
+                Ok(Some(dest))
+            }
+            _ => Err(anyhow!("this copy of Tether can't update itself")),
         }
-        Kind::Folder(dir) => replace_folder(&file, &work, dir).await.map(|_| None),
-        Kind::Deb | Kind::Rpm => {
-            let dest = downloads_dir().join(&asset.name);
-            std::fs::create_dir_all(downloads_dir())?;
-            let (from, to) = (file.clone(), dest.clone());
-            tokio::task::spawn_blocking(move || std::fs::copy(from, to)).await??;
-            open_installer(&dest);
-            Ok(Some(dest))
-        }
-        _ => Err(anyhow!("this copy of Tether can't update itself")),
-    };
+    }
+    .await;
     let _ = std::fs::remove_dir_all(&work);
     result
 }
 
-/// The file's SHA-256 in hex, read a piece at a time.
-fn sha256_file(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex::encode(hasher.finalize()))
-}
-
 /// A single file name, safe to join onto a folder: no separators, not `..`, not hidden.
 fn plain_file_name(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
 }
 
-/// Puts `new` at `target` in one step: copy next to it, make it runnable, rename over. Running
-/// copies keep the old file until they exit.
-fn replace(new: &Path, target: &Path) -> Result<()> {
-    let tmp = stage(new, target)?;
-    swap_in(&tmp, target)
-}
-
-/// Copies `new` next to `target` as a hidden runnable file, ready for `swap_in`. The copy is the
-/// step that fails (disk full, no permission); the rename after it practically never does.
-fn stage(new: &Path, target: &Path) -> Result<PathBuf> {
+/// Never follow a pre-existing destination or truncate somebody else's file.
+fn copy_new(src: &Path, dest: &Path, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let dir = target
-        .parent()
-        .ok_or_else(|| anyhow!("no folder for {}", target.display()))?;
-    let name = target
-        .file_name()
-        .ok_or_else(|| anyhow!("no file name"))?
-        .to_string_lossy();
-    let tmp = dir.join(format!(".{name}.new"));
-    let staged = std::fs::copy(new, &tmp)
-        .with_context(|| format!("writing in {}", dir.display()))
-        .and_then(|_| {
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
-                .map_err(Into::into)
-        });
-    if let Err(e) = staged {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(tmp)
+    let mut input = std::fs::File::open(src)?;
+    let mut output = std::fs::File::create_new(dest)?;
+    std::io::copy(&mut input, &mut output)
+        .and_then(|_| output.set_permissions(std::fs::Permissions::from_mode(mode)))
+        .and_then(|_| output.sync_all())
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(dest);
+        })
 }
 
-fn swap_in(tmp: &Path, target: &Path) -> Result<()> {
-    std::fs::rename(tmp, target).inspect_err(|_| {
-        let _ = std::fs::remove_file(tmp);
-    })?;
+fn save_installer(file: &Path, dir: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow!("no installer name"))?;
+    let (stem, ext) = name
+        .rsplit_once('.')
+        .ok_or_else(|| anyhow!("no installer extension"))?;
+    let mut dest = dir.join(name);
+    for n in 1..=1000 {
+        match copy_new(file, &dest, 0o644) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                dest = dir.join(format!("{stem} ({n}).{ext}"));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("there are too many copies of {name} in Downloads")
+}
+
+/// Stage both programs on the destination file system, then check each new program before
+/// replacing either. The running copies keep the old files until they exit.
+async fn replace(files: Vec<(PathBuf, PathBuf)>, check: &[&str]) -> Result<()> {
+    let dir = files
+        .first()
+        .and_then(|(_, target)| target.parent())
+        .ok_or_else(|| anyhow!("no Tether installation to update"))?;
+    let work = work_dir(dir)?;
+    let result = async {
+        let staging = work.clone();
+        let staged = tokio::task::spawn_blocking(move || {
+            let mut staged = Vec::new();
+            for (i, (new, target)) in files.into_iter().enumerate() {
+                let tmp = staging.join(i.to_string());
+                copy_new(&new, &tmp, 0o755)
+                    .with_context(|| format!("staging {}", target.display()))?;
+                staged.push((tmp, target));
+            }
+            Ok::<_, anyhow::Error>(staged)
+        })
+        .await??;
+        for (program, _) in &staged {
+            starts(program, check).await?;
+        }
+        tokio::task::spawn_blocking(move || swap_in(&staged)).await?
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(work);
+    result
+}
+
+/// Runs the new version once before it replaces the old one: a build this computer can't run (an
+/// older C library, say) would leave no working Tether, not even to update again.
+async fn starts(prog: &Path, args: &[&str]) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        match run(prog, args, Duration::from_secs(60)).await {
+            Ok((true, _)) => return Ok(()),
+            // Another program started in the same moment can still hold the copy open for writing.
+            Err(e)
+                if tries < 10
+                    && e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::ExecutableFileBusy) =>
+            {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Ok((false, said)) => {
+                warn!("update: the new version doesn't start: {}", said.trim());
+                bail!("the new version doesn't start on this computer; the old one stays");
+            }
+            Err(e) => {
+                warn!("update: the new version doesn't start: {e:#}");
+                bail!("the new version doesn't start on this computer; the old one stays");
+            }
+        }
+    }
+}
+
+/// Renames the staged files over their targets. When one fails, those already swapped go back: the
+/// service and the window speak the same version of the socket API.
+fn swap_in(staged: &[(PathBuf, PathBuf)]) -> Result<()> {
+    let mut swapped: Vec<(PathBuf, &Path)> = Vec::new();
+    for (tmp, target) in staged {
+        let one = || -> Result<PathBuf> {
+            // Outside the staging directory so a failed rollback keeps the backup.
+            let old = target.with_file_name(format!(".tether-backup-{}", uuid::Uuid::new_v4()));
+            std::fs::hard_link(target, &old).or_else(|_| copy_new(target, &old, 0o755))?;
+            std::fs::rename(tmp, target).inspect_err(|_| {
+                let _ = std::fs::remove_file(&old);
+            })?;
+            Ok(old)
+        };
+        match one() {
+            Ok(old) => swapped.push((old, target)),
+            Err(e) => {
+                for (old, target) in &swapped {
+                    if let Err(e) = std::fs::rename(old, target) {
+                        warn!(
+                            "update: restoring {} from {}: {e}",
+                            target.display(),
+                            old.display()
+                        );
+                    }
+                }
+                return Err(e).with_context(|| format!("replacing {}", target.display()));
+            }
+        }
+    }
+    for (old, _) in &swapped {
+        let _ = std::fs::remove_file(old);
+    }
     Ok(())
 }
 
 async fn replace_folder(tarball: &Path, work: &Path, dir: &Path) -> Result<()> {
-    let tar = which("tar").ok_or_else(|| anyhow!("tar isn't installed"))?;
     let out = work.join("unpacked");
-    std::fs::create_dir_all(&out)?;
-    let (ok, msg) = run(
-        &tar,
-        &[
-            "-xzf",
-            &tarball.to_string_lossy(),
-            "-C",
-            &out.to_string_lossy(),
-        ],
-        Duration::from_secs(120),
-    )
-    .await?;
-    if !ok {
-        bail!("unpacking failed: {}", msg.trim());
-    }
+    unpack(tarball, &out).await?;
     let src = out.join("tether-linux-x86_64");
     // Both first checked, so a broken archive can't leave a new daemon next to an old window.
     for bin in ["tether", "tether-app"] {
-        if !crate::exec::is_executable(&src.join(bin)) {
+        if !is_executable(&src.join(bin)) {
             bail!("the download is missing {bin}");
         }
     }
-    swap_all(&src, dir)
-}
-
-/// Both binaries are copied in first and only then renamed over the old ones: a copy that fails
-/// halfway (a full disk) used to leave the new daemon next to the old window, which speak different
-/// versions of the socket API.
-fn swap_all(src: &Path, dir: &Path) -> Result<()> {
-    let mut staged = Vec::new();
-    for bin in ["tether", "tether-app"] {
-        let target = dir.join(bin);
-        if bin != "tether" && !target.exists() {
-            continue;
-        }
-        match stage(&src.join(bin), &target) {
-            Ok(tmp) => staged.push((tmp, target)),
-            Err(e) => {
-                for (tmp, _) in &staged {
-                    let _ = std::fs::remove_file(tmp);
-                }
-                return Err(e);
-            }
-        }
+    let mut files = vec![(src.join("tether"), dir.join("tether"))];
+    // A folder with only the command keeps only the command.
+    if dir.join("tether-app").try_exists()? {
+        files.push((src.join("tether-app"), dir.join("tether-app")));
     }
-    for (tmp, target) in &staged {
-        swap_in(tmp, target)?;
-    }
-    Ok(())
+    replace(files, &["--version"]).await
 }
 
 fn downloads_dir() -> PathBuf {
@@ -654,50 +707,136 @@ mod tests {
             detect(&p("/src/t/target/debug/tether"), None, None),
             Kind::Dev
         );
-        let dir = std::env::temp_dir();
-        assert_eq!(detect(&dir.join("tether"), None, None), Kind::Folder(dir));
+        let dir = std::env::temp_dir().join(format!("tether-kind-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("tether");
+        assert_eq!(detect(&exe, None, None), Kind::Folder(dir.clone()));
+        // A build in a target folder of another name (CARGO_TARGET_DIR).
+        std::fs::write(dir.join(".cargo-lock"), "").unwrap();
+        assert_eq!(detect(&exe, None, None), Kind::Dev);
+        std::fs::remove_dir_all(dir).unwrap();
         assert!(Kind::Folder(p("/x")).asset_matches(TARBALL));
         assert!(!Kind::Folder(p("/x")).asset_matches("Tether_0.3.0_amd64.deb"));
         assert!(Kind::Deb.asset_matches("Tether_0.3.0_amd64.deb"));
         assert!(Kind::AppImage(p("/x")).asset_matches("Tether_0.3.0_amd64.AppImage"));
     }
 
-    #[test]
-    fn a_failed_copy_leaves_both_binaries_old() {
+    #[tokio::test]
+    async fn an_update_replaces_both_programs_or_neither() {
+        assert!(replace(Vec::new(), &["--version"]).await.is_err());
         let base = std::env::temp_dir().join(format!("tether-swap-{}", uuid::Uuid::new_v4()));
         let (src, dir) = (base.join("new"), base.join("installed"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
+        let files = || {
+            ["tether", "tether-app"]
+                .map(|b| (src.join(b), dir.join(b)))
+                .to_vec()
+        };
+        let read = |b: &str| std::fs::read_to_string(dir.join(b)).unwrap();
+        let hidden = || {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with('.'))
+                .collect::<Vec<_>>()
+        };
+        let good = "#!/bin/sh\nexit 0\n";
         for bin in ["tether", "tether-app"] {
             std::fs::write(dir.join(bin), "old").unwrap();
         }
-        // The new daemon is there, the new window isn't readable: the second copy fails.
-        std::fs::write(src.join("tether"), "new").unwrap();
-        std::fs::create_dir(src.join("tether-app")).unwrap();
-        assert!(swap_all(&src, &dir).is_err());
-        for bin in ["tether", "tether-app"] {
-            assert_eq!(
-                std::fs::read_to_string(dir.join(bin)).unwrap(),
-                "old",
-                "{bin}"
-            );
-        }
-        assert!(!dir.join(".tether.new").exists());
 
+        // The new window can't be read: the second copy fails.
+        std::fs::write(src.join("tether"), good).unwrap();
+        std::fs::create_dir(src.join("tether-app")).unwrap();
+        assert!(replace(files(), &["--version"]).await.is_err());
+        assert_eq!(
+            (read("tether"), read("tether-app")),
+            ("old".into(), "old".into())
+        );
+        assert!(hidden().is_empty(), "{:?}", hidden());
+
+        // The new version doesn't run here.
         std::fs::remove_dir(src.join("tether-app")).unwrap();
-        std::fs::write(src.join("tether-app"), "new").unwrap();
-        swap_all(&src, &dir).unwrap();
-        for bin in ["tether", "tether-app"] {
-            assert_eq!(
-                std::fs::read_to_string(dir.join(bin)).unwrap(),
-                "new",
-                "{bin}"
-            );
-        }
+        std::fs::write(src.join("tether-app"), good).unwrap();
+        std::fs::write(src.join("tether"), "#!/bin/sh\nexit 127\n").unwrap();
+        let e = replace(files(), &["--version"]).await.unwrap_err();
+        assert!(e.to_string().contains("doesn't start"), "{e}");
+        assert_eq!(
+            (read("tether"), read("tether-app")),
+            ("old".into(), "old".into())
+        );
+        assert!(hidden().is_empty(), "{:?}", hidden());
+
+        // The new daemon works, but the new window cannot start on this system.
+        std::fs::write(src.join("tether"), good).unwrap();
+        std::fs::write(src.join("tether-app"), "#!/bin/sh\nexit 127\n").unwrap();
+        assert!(replace(files(), &["--version"]).await.is_err());
+        assert_eq!(read("tether"), "old");
+        assert_eq!(read("tether-app"), "old");
+        std::fs::write(src.join("tether-app"), good).unwrap();
+
+        // The second swap fails after the first went through: the first goes back.
+        std::fs::remove_file(dir.join("tether-app")).unwrap();
+        std::fs::create_dir(dir.join("tether-app")).unwrap();
+        assert!(replace(files(), &["--version"]).await.is_err());
+        assert_eq!(read("tether"), "old");
+        assert!(hidden().is_empty(), "{:?}", hidden());
+
+        std::fs::remove_dir(dir.join("tether-app")).unwrap();
+        std::fs::write(dir.join("tether-app"), "old").unwrap();
+        // An unrelated file at the old staging path must stay untouched.
+        std::fs::write(dir.join(".tether.new"), "unrelated").unwrap();
+        replace(files(), &["--version"]).await.unwrap();
+        assert_eq!(read(".tether.new"), "unrelated");
+        std::fs::remove_file(dir.join(".tether.new")).unwrap();
+        assert_eq!(
+            (read("tether"), read("tether-app")),
+            (good.into(), good.into())
+        );
+        assert!(hidden().is_empty(), "{:?}", hidden());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn saving_an_installer_keeps_existing_downloads() {
+        let dir = work_dir(&std::env::temp_dir()).unwrap();
+        let source = dir.join("Tether.deb");
+        let downloads = dir.join("Downloads");
+        std::fs::write(&source, "old").unwrap();
+        let first = save_installer(&source, &downloads).unwrap();
+        std::fs::write(&source, "new").unwrap();
+        let second = save_installer(&source, &downloads).unwrap();
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(second).unwrap(), "new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn download_names_stay_in_their_folder() {
         assert!(!plain_file_name("../../.bashrc.deb"));
         assert!(!plain_file_name(".hidden.AppImage"));
+        assert!(!plain_file_name("line\nbreak.deb"));
         assert!(plain_file_name("Tether_0.3.0_amd64.deb"));
-        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn install_commands_fit_the_system_and_quote_the_path() {
+        let deb = Path::new("/home/a/Down loads/it's/T.deb");
+        assert_eq!(
+            install_command(&Kind::Deb, deb, false),
+            r"sudo apt install '/home/a/Down loads/it'\''s/T.deb'"
+        );
+        let rpm = Path::new("/home/a/T.rpm");
+        assert_eq!(
+            install_command(&Kind::Rpm, rpm, false),
+            "sudo dnf install /home/a/T.rpm"
+        );
+        assert_eq!(
+            install_command(&Kind::Rpm, rpm, true),
+            "sudo zypper install /home/a/T.rpm"
+        );
     }
 
     #[test]

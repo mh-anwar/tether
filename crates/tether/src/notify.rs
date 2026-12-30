@@ -14,6 +14,8 @@ use tether_core::{
 use tokio::sync::broadcast::error::RecvError;
 use tracing::debug;
 
+use crate::bus::{self, plain, NOTIFICATIONS, NOTIFICATIONS_PATH as PATH};
+
 /// Settings screen switch; phone notifications still reach the window when off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 /// "Pause notification pop-ups" in the tray menu: until it is unticked or the service restarts.
@@ -125,7 +127,8 @@ fn popup_actions(p: &Popup, caps: &[String]) -> Vec<String> {
         room -= 1;
     }
     for (i, a) in p.actions.iter().take(room).enumerate() {
-        v.extend([format!("a{i}"), a.clone()]);
+        // Only the label goes on D-Bus. Keep the original action for the phone.
+        v.extend([format!("a{i}"), plain(a, MAX_TEXT_CHARS)]);
     }
     if p.reply_id.is_some() {
         // With the "inline-reply" capability (KDE Plasma) this becomes a text field and the answer
@@ -201,14 +204,13 @@ impl Desk {
 
     async fn show(&self, n: &Notification, p: &Popup, replaces: u32) -> Option<u32> {
         let summary = if n.title.is_empty() { &n.app } else { &n.title };
-        // A phone can send megabytes of text; a pop-up shows a few lines.
-        let body: String = n.text.chars().take(MAX_BODY_CHARS).collect();
+        let device = plain(&p.device, MAX_TEXT_CHARS);
         let actions = popup_actions(p, &self.caps);
         let mut hints: HashMap<&str, zbus::Variant> = HashMap::new();
         hints.insert("x-tether-mirrored", "true".into());
         // KDE Connect's sendnotifications (and GSConnect, Valent) skip this hint, so a phone
         // notification isn't sent back to the phone when they run alongside.
-        hints.insert("x-kdeconnect-source-device", p.device.as_str().into());
+        hints.insert("x-kdeconnect-source-device", device.as_str().into());
         if p.reply_id.is_some() {
             hints.insert("x-kde-reply-placeholder-text", "Reply".into());
         }
@@ -220,11 +222,11 @@ impl Desk {
                 Some(NOTIFICATIONS),
                 "Notify",
                 &(
-                    n.app.as_str(),
+                    plain(&n.app, MAX_TEXT_CHARS),
                     replaces,
-                    p.icon.as_deref().unwrap_or(""),
-                    summary.as_str(),
-                    escape(&body),
+                    plain(p.icon.as_deref().unwrap_or(""), 4096),
+                    plain(summary, MAX_TEXT_CHARS),
+                    popup_body(&n.text),
                     actions,
                     hints,
                     -1i32,
@@ -235,24 +237,10 @@ impl Desk {
             .ok()?;
         reply.body().deserialize::<u32>().ok()
     }
-
-    async fn close(&self, id: u32) {
-        let _ = self
-            .conn
-            .call_method(
-                Some(NOTIFICATIONS),
-                PATH,
-                Some(NOTIFICATIONS),
-                "CloseNotification",
-                &(id,),
-            )
-            .await;
-    }
 }
 
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const PATH: &str = "/org/freedesktop/Notifications";
-const MAX_BODY_CHARS: usize = 2000;
+// A phone can send megabytes of text. A pop-up only shows a few lines.
+const MAX_TEXT_CHARS: usize = 2000;
 
 async fn next_signal(s: &mut Option<zbus::MessageStream>) -> Option<zbus::Message> {
     use futures_util::StreamExt;
@@ -421,7 +409,7 @@ pub async fn mirror(service: Service) {
                 if let Some(id) = shown.remove(&key) {
                     popups.remove(&id);
                     if let Some(desk) = &desk {
-                        desk.close(id).await;
+                        bus::close_notification(&desk.conn, id).await;
                     }
                 }
             }
@@ -450,7 +438,7 @@ pub async fn mirror(service: Service) {
                 let mut desk = notify_rust::Notification::new();
                 desk.appname("Tether")
                     .summary(title)
-                    .body(&escape(&who))
+                    .body(&popup_body(&who))
                     .icon("call-start");
                 match (&c.state, c.number.clone().filter(|n| !n.trim().is_empty())) {
                     (CallState::Missed, Some(number)) => {
@@ -470,7 +458,7 @@ pub async fn mirror(service: Service) {
                 let key = d.verification_key.unwrap_or_default();
                 let mut desk = notify_rust::Notification::new();
                 desk.appname("Tether")
-                    .summary(&format!("{} wants to pair", d.name))
+                    .summary(&format!("{} wants to pair", plain(&d.name, MAX_TEXT_CHARS)))
                     .body(&format!(
                         "Check that the phone shows {key}, then accept in Tether."
                     ));
@@ -494,7 +482,7 @@ async fn missed_call_actions(
                 let mut desk = notify_rust::Notification::new();
                 desk.appname("Tether")
                     .summary("Couldn't call back")
-                    .body(&escape(&e.to_string()))
+                    .body(&popup_body(&e.to_string()))
                     .icon("call-start");
                 show(desk).await;
             }
@@ -541,7 +529,7 @@ async fn screenshot_action(service: Service, device_id: String, action: &'static
     let mut done = notify_rust::Notification::new();
     done.appname("Tether")
         .summary(&summary)
-        .body(&escape(&body));
+        .body(&popup_body(&body));
     if let Some(h) = &handle {
         done.id(h.id());
     }
@@ -621,9 +609,9 @@ fn show_summary(text: String) {
         let mut desk = notify_rust::Notification::new();
         // The summary is plain text in the spec; only the body takes markup.
         desk.appname("Tether")
-            .summary(&text)
+            .summary(&plain(&text, MAX_TEXT_CHARS))
             .body("Open Tether to read them.")
-            .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
+            .icon(&bus::app_id())
             .action("default", "Open Tether");
         let prev = SUMMARY_ID.load(Ordering::Relaxed);
         if prev != 0 {
@@ -724,11 +712,8 @@ async fn show(n: notify_rust::Notification) -> Option<notify_rust::NotificationH
         .flatten()
 }
 
-/// Many notification servers render a subset of HTML in the body.
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn popup_body(s: &str) -> String {
+    bus::escape(&plain(s, MAX_TEXT_CHARS))
 }
 
 #[cfg(test)]
@@ -955,7 +940,8 @@ mod tests {
             caps: vec!["actions".into()],
         };
         let mut p = popup(false, &["Ok\0ay"]);
-        p.device = "d".into();
+        p.device = "d\0".into();
+        p.icon = Some("icon\0".into());
         let bad = Notification {
             app: "A\0".into(),
             title: "Hi\0".into(),

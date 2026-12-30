@@ -986,9 +986,16 @@ fn ended_calls_become_history() {
         90_000,
     );
     let mut declined = HashSet::from(["/c3".to_string()]);
-    assert_eq!(h.ended(&[], &mut declined, 95_000)[0].kind, CallKind::Declined);
+    assert_eq!(
+        h.ended(&[], &mut declined, 95_000)[0].kind,
+        CallKind::Declined
+    );
     // Dialed from here and never answered is still an outgoing call.
-    h.ended(&[live("/c4", "", "dialing", false, None)], &mut none, 100_000);
+    h.ended(
+        &[live("/c4", "", "dialing", false, None)],
+        &mut none,
+        100_000,
+    );
     let done = h.ended(&[], &mut none, 110_000);
     assert_eq!(
         (done[0].kind, done[0].number.clone(), done[0].duration),

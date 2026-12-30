@@ -22,6 +22,7 @@ pub struct Daemon {
     pub port: u16,
     mdns: bool,
     env: Vec<(String, std::ffi::OsString)>,
+    bin: PathBuf,
 }
 impl Drop for Daemon {
     fn drop(&mut self) {
@@ -65,10 +66,12 @@ pub async fn start_daemon_configured(
     // Reserve a unique TCP+UDP port per test in this process, and retry once if another process
     // grabs the ephemeral port in the brief window before the daemon binds it.
     let mut last_err = None;
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_tether"));
     for _ in 0..3 {
         let port = pick_port()?;
-        let child = spawn(&dir, port, mdns, &env)?;
+        let child = spawn(&bin, &dir, port, mdns, &env)?;
         let daemon = Daemon {
+            bin: bin.clone(),
             dir: dir.clone(),
             child,
             port,
@@ -112,7 +115,26 @@ fn pick_port() -> std::io::Result<u16> {
     }
 }
 
+/// A daemon running from a copy in `<dir>/bin`, as an `install.sh` install does, so it may update
+/// itself. No systemd in reach: `tether update` must never restart the developer's own service.
+pub async fn start_installed_daemon(extra: Value) -> Result<Daemon> {
+    let mut d = start_daemon_configured(false, &[], extra).await?;
+    let bin = d.dir.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    for name in ["tether", "tether-app"] {
+        std::fs::copy(env!("CARGO_BIN_EXE_tether"), bin.join(name))?;
+    }
+    d.env = vec![(
+        "DBUS_SESSION_BUS_ADDRESS".into(),
+        "unix:path=/nonexistent/tether-test-bus".into(),
+    )];
+    d.bin = bin.join("tether");
+    d.restart().await?;
+    Ok(d)
+}
+
 fn spawn(
+    bin: &std::path::Path,
     dir: &std::path::Path,
     port: u16,
     mdns: bool,
@@ -122,9 +144,24 @@ fn spawn(
         .create(true)
         .append(true)
         .open(dir.join("daemon.log"))?;
-    Command::new(env!("CARGO_BIN_EXE_tether"))
+    command(bin, dir, port, mdns, env)
         .arg("daemon")
-        .env("XDG_CONFIG_HOME", dir.join("cfg"))
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+}
+
+/// `bin` with the test's own folders and port.
+fn command(
+    bin: &std::path::Path,
+    dir: &std::path::Path,
+    port: u16,
+    mdns: bool,
+    env: &[(String, std::ffi::OsString)],
+) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.env("XDG_CONFIG_HOME", dir.join("cfg"))
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_RUNTIME_DIR", dir.join("run"))
         // The daemon's log file, kept out of the real ~/.local/state.
@@ -137,10 +174,8 @@ fn spawn(
         .envs(env.iter().map(|(k, v)| (k, v)))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()
+        .env_remove("FLATPAK_ID");
+    cmd
 }
 
 impl Daemon {
@@ -166,8 +201,17 @@ impl Daemon {
     pub async fn restart(&mut self) -> Result<()> {
         self.child.kill()?;
         self.child.wait()?;
-        self.child = spawn(&self.dir, self.port, self.mdns, &self.env)?;
+        self.child = spawn(&self.bin, &self.dir, self.port, self.mdns, &self.env)?;
         self.ready().await
+    }
+    /// The `tether` command of a `start_installed_daemon` install.
+    pub async fn installed_cli(&self, args: &[&str]) -> Result<std::process::Output> {
+        let mut cmd = command(&self.bin, &self.dir, self.port, self.mdns, &self.env);
+        cmd.args(args).stdin(Stdio::null());
+        let out = tokio::process::Command::from(cmd)
+            .kill_on_drop(true)
+            .output();
+        Ok(tokio::time::timeout(Duration::from_secs(40), out).await??)
     }
     /// Asks the service to stop the way systemd does.
     pub fn terminate(&self) -> Result<()> {

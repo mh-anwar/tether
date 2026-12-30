@@ -22,7 +22,7 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use crate::{agents::shell_quote, config::Config};
+use crate::{config::Config, exec::shell_quote};
 
 const READY: &str = "tether-ready";
 const READY_WITHIN: Duration = Duration::from_secs(30);

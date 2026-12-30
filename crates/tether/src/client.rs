@@ -81,6 +81,30 @@ impl Client {
         bail!("Tether stopped while handling the request.")
     }
 
+    /// The daemon answers immediately when another caller already started the work.
+    /// Only a completed install allows the CLI to shut down that daemon.
+    async fn update(&mut self, method: &str) -> Result<Value> {
+        let mut st = self.call_slow(method, json!({})).await?;
+        while matches!(st["phase"].as_str(), Some("checking" | "downloading")) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            st = self.call("update_status", json!({})).await?;
+        }
+        if let Some(e) = st["error"].as_str() {
+            bail!("{e}");
+        }
+        Ok(st)
+    }
+
+    async fn wait_for_service() -> Result<Self> {
+        for _ in 0..50 {
+            if let Ok(client) = Self::connect().await {
+                return Ok(client);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        bail!("Tether didn't start. Check `tether log` for details.")
+    }
+
     async fn devices(&mut self) -> Result<Vec<Value>> {
         let v = self.call("devices", json!({})).await?;
         Ok(v.as_array().cloned().unwrap_or_default())
@@ -159,15 +183,7 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
         // the person (or agent) to start it first.
         Err(_) if matches!(cmd, Cmd::Update) => {
             crate::autostart::start_service()?;
-            let mut started = Client::connect().await;
-            for _ in 0..50 {
-                if started.is_ok() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                started = Client::connect().await;
-            }
-            started?
+            Client::wait_for_service().await?
         }
         Err(e) => return Err(e),
     };
@@ -176,10 +192,7 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
             unreachable!("handled in main")
         }
         Cmd::Update => {
-            let st = c.call("update_check", json!({})).await?;
-            if let Some(e) = st.get("error").and_then(Value::as_str) {
-                bail!("{e}");
-            }
+            let st = c.update("update_check").await?;
             if st.get("noReleases").and_then(Value::as_bool) == Some(true) {
                 bail!("Couldn't see Tether's releases online.");
             }
@@ -197,18 +210,25 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                 }
                 _ => {}
             }
-            println!("Downloading Tether {latest}.");
-            let st = c.call_slow("update_install", json!({})).await?;
+            let st = if st["phase"] == "ready" {
+                &st
+            } else {
+                println!("Downloading Tether {latest}.");
+                &c.update("update_install").await?
+            };
             match st.get("installer").and_then(Value::as_str) {
                 Some(file) => println!(
                     "Saved the installer to {file}. Install it with:\n  {}",
-                    str_of(&st, "installCommand")
+                    str_of(st, "installCommand")
                 ),
+                None if st["phase"] != "ready" => {
+                    bail!("Tether didn't finish installing the update.")
+                }
                 None => {
                     // An agent or script that updates expects the new version to be what runs;
                     // "restart Tether" left the old service going with no hint how.
                     if !crate::autostart::restart_unit() {
-                        let _ = c.call("shutdown", json!({})).await;
+                        c.call("shutdown", json!({})).await?;
                         // The old service lets go of its socket and lock about 200 ms later.
                         for _ in 0..30 {
                             if !crate::socket_path().exists() {
@@ -216,10 +236,18 @@ pub async fn run(device: Option<String>, cmd: Cmd) -> Result<()> {
                             }
                             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                         }
+                        if crate::socket_path().exists() {
+                            bail!("Tether was updated, but the old service didn't stop.");
+                        }
                         crate::autostart::spawn_daemon()?;
                     }
+                    let me = Client::wait_for_service()
+                        .await?
+                        .call("identity", json!({}))
+                        .await?;
+                    let running = str_of(&me, "version");
                     println!(
-                        "Installed and restarted: Tether {latest} is running. If the window is \
+                        "Installed {latest} and restarted. Tether {running} is running. If the window is \
                          open, close it and open it again."
                     );
                 }

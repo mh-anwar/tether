@@ -694,7 +694,7 @@ pub(crate) async fn debug_connection(svc: &Service) -> Result<Value> {
         v["adb"] = json!(prog);
         v["example"] = json!(format!(
             "{} -s {} shell getprop ro.product.model",
-            crate::agents::shell_quote(&prog.to_string_lossy()),
+            crate::exec::shell_quote(&prog.to_string_lossy()),
             dev.serial
         ));
     }

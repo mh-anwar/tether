@@ -7,12 +7,11 @@ use std::{
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tether_core::Service;
 use tracing::{info, warn};
 
 use super::{set, state, Phase};
-use crate::exec::{download as fetch_file, is_executable, run, which};
+use crate::exec::{download as download_file, is_executable, unpack, work_dir};
 
 /// The helper offered as a one-click download: scrcpy's static Linux build, which also ships adb.
 /// Distros mostly package scrcpy 1.x/2.x, too old for app windows. Pinned with its checksum.
@@ -102,35 +101,45 @@ pub fn download(_svc: &Service) -> Result<Value> {
 async fn fetch_helper() -> Result<()> {
     let dest = dir();
     let parent = dest.parent().ok_or_else(|| anyhow!("no data folder"))?;
-    std::fs::create_dir_all(parent)?;
-    let archive = parent.join(format!("scrcpy-{HELPER_VERSION}.tar.gz.part"));
-    if let Err(e) = fetch_file(HELPER_URL, &archive, Duration::from_secs(600)).await {
-        let _ = std::fs::remove_file(&archive);
-        return Err(e);
+    let work = work_dir(parent)?;
+    let archive = work.join("scrcpy.tar.gz");
+    let name = dest.file_name().ok_or_else(|| anyhow!("no folder name"))?;
+    let fresh = work.join(name);
+    let result = async {
+        download_file(
+            HELPER_URL,
+            &archive,
+            HELPER_SHA256,
+            Duration::from_secs(600),
+        )
+        .await?;
+        unpack(&archive, &work).await?;
+        for prog in ["scrcpy", "adb"] {
+            if !is_executable(&fresh.join(prog)) {
+                bail!("the download is missing {prog}");
+            }
+        }
+        // Save just the version we are replacing. Other installs may still be running.
+        let backup = parent.join(format!(".scrcpy-{}", uuid::Uuid::new_v4()));
+        let replacing = dest.try_exists()?;
+        if replacing {
+            std::fs::rename(&dest, &backup)?;
+        }
+        if let Err(e) = std::fs::rename(&fresh, &dest) {
+            if replacing {
+                std::fs::rename(&backup, &dest)?;
+            }
+            return Err(e.into());
+        }
+        if replacing {
+            let _ = std::fs::remove_dir_all(backup);
+        }
+        info!("helper installed in {}", dest.display());
+        Ok(())
     }
-    let bytes = std::fs::read(&archive)?;
-    if hex::encode(Sha256::digest(&bytes)) != HELPER_SHA256 {
-        let _ = std::fs::remove_file(&archive);
-        bail!("the file was damaged on the way");
-    }
-    let tar = which("tar").ok_or_else(|| anyhow!("tar isn't installed"))?;
-    let (ok, out) = run(
-        &tar,
-        &[
-            "-xzf",
-            &archive.to_string_lossy(),
-            "-C",
-            &parent.to_string_lossy(),
-        ],
-        Duration::from_secs(120),
-    )
-    .await?;
-    let _ = std::fs::remove_file(&archive);
-    if !ok || !is_executable(&dest.join("scrcpy")) {
-        bail!("unpacking failed: {}", out.trim());
-    }
-    info!("helper installed in {}", dest.display());
-    Ok(())
+    .await;
+    let _ = std::fs::remove_dir_all(&work);
+    result
 }
 
 #[cfg(test)]

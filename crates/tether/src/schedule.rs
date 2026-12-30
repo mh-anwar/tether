@@ -196,6 +196,20 @@ fn with_store<T>(f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     f(&mut guard)
 }
 
+// Only publish a change once the same list is on disk. In particular, a failed
+// add must never leave a message that the scheduler will send later.
+fn change<T>(edit: impl FnOnce(&mut Vec<Scheduled>) -> Result<T>) -> Result<T> {
+    let result = with_store(|s| {
+        let mut list = s.list.clone();
+        let result = edit(&mut list)?;
+        save(&s.path, &list)?;
+        s.list = list;
+        Ok(result)
+    })?;
+    CHANGED.notify_one();
+    Ok(result)
+}
+
 fn connected_fn(service: &Service) -> impl Fn(&str) -> bool {
     let online: Vec<String> = service
         .devices()
@@ -246,11 +260,10 @@ pub fn add(service: &Service, p: &Value) -> Result<Value> {
         at,
         state: State::Scheduled,
     };
-    with_store(|s| {
-        s.list.push(item.clone());
-        save(&s.path, &s.list)
+    change(|list| {
+        list.push(item.clone());
+        Ok(())
     })?;
-    changed();
     Ok(json!(item))
 }
 
@@ -268,9 +281,8 @@ pub fn edit(p: &Value) -> Result<Value> {
     if let Some(t) = at {
         check_time(t, now_ms())?;
     }
-    let item = with_store(|s| {
-        let item = s
-            .list
+    let item = change(|list| {
+        let item = list
             .iter_mut()
             .find(|x| x.id == id)
             .context("This text has already been sent or cancelled.")?;
@@ -284,11 +296,8 @@ pub fn edit(p: &Value) -> Result<Value> {
             item.at = t;
         }
         item.state = State::Scheduled;
-        let item = item.clone();
-        save(&s.path, &s.list)?;
-        Ok(item)
+        Ok(item.clone())
     })?;
-    changed();
     Ok(json!(item))
 }
 
@@ -297,24 +306,18 @@ pub fn cancel(p: &Value) -> Result<Value> {
         .get("id")
         .and_then(Value::as_str)
         .context("missing 'id'")?;
-    with_store(|s| {
-        let i = s
-            .list
+    change(|list| {
+        let i = list
             .iter()
             .position(|x| x.id == id)
             .context("This text has already been sent or cancelled.")?;
-        if s.list[i].state == State::Sending {
+        if list[i].state == State::Sending {
             bail!("This text is being sent right now.");
         }
-        s.list.remove(i);
-        save(&s.path, &s.list)
+        list.remove(i);
+        Ok(())
     })?;
-    changed();
     Ok(json!(true))
-}
-
-fn changed() {
-    CHANGED.notify_one();
 }
 
 /// Loads the saved texts, then sends each when it is due, as soon as its phone is connected.
@@ -601,6 +604,11 @@ mod tests {
             list: vec![item("a", "p", 10)],
         };
         assert!(STORE.set(Mutex::new(store)).is_ok());
+        assert!(change(|list| {
+            list.push(item("b", "p", 11));
+            Ok(())
+        })
+        .is_err());
         assert!(cancel(&json!({"id": "a"})).is_err());
         assert!(edit(&json!({"id": "a", "body": "other"})).is_err());
         with_store(|s| {

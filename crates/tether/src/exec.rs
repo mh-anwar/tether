@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{anyhow, bail, Context, Result};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
 /// Starts a program we don't wait for (the window, xdg-open, an installer) and reaps it on a thread.
@@ -99,26 +100,81 @@ async fn run_full(
 /// The command line that fetches `url` to `dest` (`-` for stdout), with curl or else wget.
 fn fetch_cmd(url: &str, dest: &str) -> Result<(PathBuf, Vec<String>)> {
     if let Some(curl) = which("curl") {
-        let args = ["-fsSL", "-o", dest, url];
+        let args = ["-fsSL", "--globoff", "-o", dest, "--", url];
         return Ok((curl, args.map(String::from).to_vec()));
     }
     if let Some(wget) = which("wget") {
-        let args = ["-q", "-O", dest, url];
+        let args = ["-q", "-O", dest, "--", url];
         return Ok((wget, args.map(String::from).to_vec()));
     }
     bail!("this computer has neither curl nor wget")
 }
 
-/// Downloads `url` to `dest`. A failed download leaves no file behind.
-pub async fn download(url: &str, dest: &Path, timeout: Duration) -> Result<()> {
-    let (prog, args) = fetch_cmd(url, &dest.to_string_lossy())?;
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (ok, _) = run(&prog, &args, timeout).await?;
-    if !ok {
+/// Keep downloads and unpacked files private and separate from earlier attempts.
+pub fn work_dir(parent: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::create_dir_all(parent)?;
+    let path = parent.join(format!(".install-{}", uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    Ok(path)
+}
+
+/// Downloads `url` to `dest` and checks it against `sha256` (hex). On any failure, a timeout
+/// included, no file is left behind.
+pub async fn download(url: &str, dest: &Path, sha256: &str, timeout: Duration) -> Result<()> {
+    let result = async {
+        let (prog, args) = fetch_cmd(url, &dest.to_string_lossy())?;
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (ok, _) = run(&prog, &args, timeout).await?;
+        if !ok {
+            bail!("check the internet connection");
+        }
+        // Hashing up to a few hundred MB stays off the async workers: there are two, and the
+        // phone's packets and the window's calls wait on them.
+        let file = dest.to_path_buf();
+        let got = tokio::task::spawn_blocking(move || sha256_file(&file)).await??;
+        if !got.eq_ignore_ascii_case(sha256) {
+            bail!("the download was damaged on the way");
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
         let _ = std::fs::remove_file(dest);
-        bail!("check the internet connection");
+    }
+    result
+}
+
+/// The file's SHA-256 in hex, read a piece at a time.
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Unpacks a `.tar.gz` into `dir`.
+pub async fn unpack(archive: &Path, dir: &Path) -> Result<()> {
+    let tar = which("tar").ok_or_else(|| anyhow!("tar isn't installed"))?;
+    std::fs::create_dir_all(dir)?;
+    let (archive, dir) = (archive.to_string_lossy(), dir.to_string_lossy());
+    let args = ["-xzf", &archive, "-C", &dir];
+    let (ok, said) = run(&tar, &args, Duration::from_secs(120)).await?;
+    if !ok {
+        bail!("unpacking failed: {}", said.trim());
     }
     Ok(())
+}
+
+/// A word as a POSIX shell reads it back.
+pub fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@".contains(c))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
 }
 
 /// Fetches a small text document such as a JSON API reply. None when the server answers with an
@@ -145,5 +201,43 @@ pub async fn fetch_text(url: &str, timeout: Duration) -> Result<Option<String>> 
         Some(22) if is_curl => Ok(None),
         Some(8) if !is_curl => Ok(None),
         _ => bail!("check the internet connection"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_survive_the_shell() {
+        assert_eq!(shell_quote("--command=tether"), "--command=tether");
+        assert_eq!(shell_quote("/opt/My Apps/tether"), "'/opt/My Apps/tether'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("tether-dl-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, "abc").unwrap();
+        let url = format!("file://{}", from.display());
+        const ABC: &str = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+        let wait = Duration::from_secs(20);
+        if which("curl").is_some() {
+            download(&url, &to, ABC, wait).await.unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), b"abc");
+            let e = download(&url, &to, &"0".repeat(64), wait)
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("damaged"), "{e}");
+            assert!(!to.exists());
+        }
+        // A missing file also fails before checksum verification.
+        std::fs::remove_file(&from).unwrap();
+        assert!(download(&url, &to, ABC, wait).await.is_err());
+        assert!(!to.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

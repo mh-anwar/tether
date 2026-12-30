@@ -57,7 +57,8 @@ struct Chat {
     group: bool,
     messages: Vec<Message>,
     next_id: u64,
-    /// The phone's notification while it is there; with it goes the way to answer.
+    /// Android's notification key distinguishes chats with the same display name. Keep the
+    /// key after dismissal so the next post finds this history. Only a live post has a reply id.
     #[serde(default)]
     notification: Option<String>,
     #[serde(default)]
@@ -132,7 +133,9 @@ pub async fn run(svc: Service, on: bool) {
             continue;
         }
         let new = match update {
-            Update::Notification(n) => take(chats().entry(device.clone()).or_default(), &n),
+            Update::Notification(n) => {
+                take(chats().entry(device.clone()).or_default(), now_ms(), &n)
+            }
             Update::NotificationRemoved { id } => {
                 gone(chats().entry(device.clone()).or_default(), &id)
             }
@@ -167,7 +170,7 @@ fn plain_title(title: &str) -> &str {
 }
 
 /// Adds what a notification brings; whether anything changed.
-fn take(all: &mut BTreeMap<String, Chat>, n: &Notification) -> bool {
+fn take(all: &mut BTreeMap<String, Chat>, now: i64, n: &Notification) -> bool {
     let package = package(&n.id);
     // Without a way to reply it is no chat: "Checking for new messages", a backup, a missed call.
     if app_name(package).is_none() || n.reply_id.is_none() || n.conversation.is_empty() {
@@ -178,21 +181,36 @@ fn take(all: &mut BTreeMap<String, Chat>, n: &Notification) -> bool {
     if title.is_empty() {
         return false;
     }
-    let id = format!("{package}|{}|{title}", if group { "group" } else { "one" });
+    // A display name alone can send a reply to the wrong person. Keep existing chat ids
+    // stable and avoid exposing the phone's notification key as part of a new id.
+    let mut found = None;
+    let mut changed = false;
+    for (id, chat) in all.iter_mut() {
+        if chat.notification.as_deref() != Some(&n.id) {
+            continue;
+        }
+        if chat.group == group && chat.title == title {
+            found = Some(id.clone());
+        } else {
+            // The app reused this notification for a different conversation.
+            changed |= chat.reply_id.take().is_some();
+        }
+    }
+    let id = found.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let c = all.entry(id).or_insert_with(|| Chat {
         package: package.into(),
         title: title.into(),
         group,
         ..Chat::default()
     });
-    let was_there = c.notification.is_some();
-    let same_post = c.posted == n.time;
-    let same_way = c.notification.as_ref() == Some(&n.id) && c.reply_id == n.reply_id;
+    let was_there = c.reply_id.is_some();
+    let same_post = was_there && c.posted == n.time;
+    changed |= c.reply_id != n.reply_id;
     c.notification = Some(n.id.clone());
     c.reply_id = n.reply_id.clone();
     c.posted = n.time;
     if same_post {
-        return !same_way;
+        return changed;
     }
 
     let said: Vec<String> = c
@@ -264,18 +282,20 @@ fn take(all: &mut BTreeMap<String, Chat>, n: &Notification) -> bool {
                 String::new()
             },
             text: text.into(),
-            date: n.time,
+            // Keep the phone time for replay detection, but a fast clock must not
+            // push a chat into the future or age other chats out of the cache.
+            date: n.time.min(now),
             out,
         });
     }
     let added = c.messages.len() > before;
-    trim(all, n.time);
-    added || !same_way
+    trim(all, now);
+    added || changed
 }
 
 fn trim(all: &mut BTreeMap<String, Chat>, now: i64) {
     for c in all.values_mut() {
-        c.messages.retain(|m| now - m.date < KEEP_MS);
+        c.messages.retain(|m| now.saturating_sub(m.date) < KEEP_MS);
         let extra = c.messages.len().saturating_sub(MAX_MESSAGES);
         c.messages.drain(..extra);
     }
@@ -283,7 +303,7 @@ fn trim(all: &mut BTreeMap<String, Chat>, now: i64) {
     while all.len() > MAX_CHATS {
         let oldest = all
             .iter()
-            .min_by_key(|(_, c)| c.posted)
+            .min_by_key(|(_, c)| c.messages.last().map(|m| m.date))
             .map(|(id, _)| id.clone());
         match oldest {
             Some(id) => all.remove(&id),
@@ -297,9 +317,7 @@ fn gone(all: &mut BTreeMap<String, Chat>, notification: &str) -> bool {
     let mut any = false;
     for c in all.values_mut() {
         if c.notification.as_deref() == Some(notification) {
-            c.notification = None;
-            c.reply_id = None;
-            any = true;
+            any |= c.reply_id.take().is_some();
         }
     }
     any
@@ -467,11 +485,12 @@ mod tests {
     #[test]
     fn a_growing_notification_adds_only_what_is_new() {
         let mut all = BTreeMap::new();
-        assert!(take(&mut all, &note("Leo", false, 1, &[("Leo", "hi")])));
+        assert!(take(&mut all, 1, &note("Leo", false, 1, &[("Leo", "hi")])));
         // Sent again on connecting.
-        assert!(!take(&mut all, &note("Leo", false, 1, &[("Leo", "hi")])));
+        assert!(!take(&mut all, 1, &note("Leo", false, 1, &[("Leo", "hi")])));
         take(
             &mut all,
+            2,
             &note(
                 "Leo (2 messages)",
                 false,
@@ -481,9 +500,10 @@ mod tests {
         );
         // The oldest one dropped out; the user's own reply is in it, twice reported.
         let more = [("Leo", "there"), ("You", "hey"), ("Leo", "ok")];
-        take(&mut all, &note("Leo", false, 3, &more));
+        take(&mut all, 3, &note("Leo", false, 3, &more));
         take(
             &mut all,
+            4,
             &note("Leo", false, 4, &[more[0], more[1], more[2], ("Leo", "ok")]),
         );
         assert_eq!(all.len(), 1);
@@ -500,10 +520,10 @@ mod tests {
     #[test]
     fn the_same_words_after_clearing_are_a_new_message() {
         let mut all = BTreeMap::new();
-        take(&mut all, &note("Leo", false, 1, &[("Leo", "ok")]));
+        take(&mut all, 1, &note("Leo", false, 1, &[("Leo", "ok")]));
         assert!(gone(&mut all, "0|com.whatsapp|1|x|10"));
         assert!(all.values().all(|c| c.reply_id.is_none()));
-        take(&mut all, &note("Leo", false, 2, &[("Leo", "ok")]));
+        take(&mut all, 2, &note("Leo", false, 2, &[("Leo", "ok")]));
         assert_eq!(texts(&all).len(), 2);
     }
 
@@ -512,6 +532,7 @@ mod tests {
         let mut all = BTreeMap::new();
         take(
             &mut all,
+            1,
             &note("Climbing", true, 1, &[("Sam", "6 pm?"), ("Ana", "yes")]),
         );
         let c = all.values().next().unwrap();
@@ -532,24 +553,25 @@ mod tests {
             ("Sam", "ok"),
             ("Ana", "bye"),
         ];
-        take(&mut all, &note("Climbing", true, 2, &more[..4]));
-        take(&mut all, &note("Climbing", true, 3, &more));
+        take(&mut all, 2, &note("Climbing", true, 2, &more[..4]));
+        take(&mut all, 3, &note("Climbing", true, 3, &more));
         assert_eq!(texts(&all).len(), 5);
         let mut mail = note("Mail", false, 1, &[("A", "b")]);
         mail.id = "0|com.google.android.gm|1|x|10".into();
-        assert!(!take(&mut all, &mail));
+        assert!(!take(&mut all, 4, &mail));
         let mut backup = note("Backup", false, 1, &[]);
         backup.reply_id = None;
-        assert!(!take(&mut all, &backup));
+        assert!(!take(&mut all, 4, &backup));
         assert_eq!(all.len(), 1);
     }
 
     #[test]
     fn old_messages_and_empty_chats_go() {
         let mut all = BTreeMap::new();
-        take(&mut all, &note("Leo", false, 1, &[("Leo", "old")]));
+        take(&mut all, 1, &note("Leo", false, 1, &[("Leo", "old")]));
         take(
             &mut all,
+            KEEP_MS + 5,
             &note("Ana", false, KEEP_MS + 5, &[("Ana", "new")]),
         );
         assert_eq!(all.len(), 1);
@@ -558,21 +580,54 @@ mod tests {
     #[test]
     fn a_phone_with_its_clock_ahead_does_not_wipe_the_chats() {
         let mut all = BTreeMap::new();
-        take(&mut all, &note("Leo", false, 1_000, &[("Leo", "hi")]));
-        take(&mut all, &note("Ana", false, 1_000 + 2 * KEEP_MS, &[("Ana", "yo")]));
+        take(
+            &mut all,
+            1_000,
+            &note("Leo", false, 1_000, &[("Leo", "hi")]),
+        );
+        take(
+            &mut all,
+            1_001,
+            &note("Ana", false, 1_000 + 2 * KEEP_MS, &[("Ana", "yo")]),
+        );
         assert_eq!(all.len(), 2);
+        assert!(all.values().all(|c| c.messages[0].date <= 1_001));
+    }
+
+    #[test]
+    fn reusing_a_notification_does_not_leave_the_previous_chat_answerable() {
+        let mut all = BTreeMap::new();
+        take(&mut all, 1, &note("Alex", false, 1, &[("Alex", "hi")]));
+        let first = all.keys().next().unwrap().clone();
+        take(&mut all, 2, &note("Leo", false, 2, &[("Leo", "hey")]));
+        assert_eq!(all.len(), 2);
+        assert!(all[&first].reply_id.is_none());
+        assert_eq!(all.values().filter(|c| c.reply_id.is_some()).count(), 1);
     }
 
     #[test]
     fn two_people_with_one_name_keep_their_own_reply() {
         let mut all = BTreeMap::new();
-        take(&mut all, &note("Alex", false, 1, &[("Alex", "from work")]));
+        take(
+            &mut all,
+            1,
+            &note("Alex", false, 1, &[("Alex", "from work")]),
+        );
         let first = all.keys().next().unwrap().clone();
         let mut other = note("Alex", false, 2, &[("Alex", "from school")]);
         other.id = "0|com.whatsapp|1|y|10".into();
         other.reply_id = Some("r2".into());
-        take(&mut all, &other);
+        take(&mut all, 2, &other);
         assert_eq!(all.len(), 2);
         assert_eq!(all[&first].reply_id.as_deref(), Some("r"));
+        assert!(gone(&mut all, &other.id));
+        assert_eq!(all[&first].reply_id.as_deref(), Some("r"));
+        other.time += 1;
+        other.reply_id = Some("r3".into());
+        take(&mut all, 3, &other);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[&first].messages.len(), 1);
+        assert_eq!(all[&first].reply_id.as_deref(), Some("r"));
+        assert!(all.values().any(|c| c.reply_id.as_deref() == Some("r3")));
     }
 }
