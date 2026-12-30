@@ -5,6 +5,7 @@ use serde_json::json;
 use std::time::Duration;
 use support::{start_daemon, start_daemon_configured, Daemon, WAIT};
 use tether_core::{
+    plugins::{sms::REQUEST_CONVERSATIONS, BATTERY, PING},
     sim::{Result, Simulator},
     Packet,
 };
@@ -29,6 +30,26 @@ async fn battery_is(api: &Daemon, sim: &Simulator, charge: i64) -> Result<()> {
 /// The simulator greets with battery 82 once paired; wait for it so it can't land after ours.
 async fn greeted(api: &Daemon, sim: &Simulator) -> Result<()> {
     battery_is(api, sim, 82).await
+}
+
+/// A phone for link tests. Don't make these tests wait for cover art: all simulators
+/// on the host compete for the same 26 payload ports. The daemon asks for conversations
+/// exactly once per link, so its request also tells us which link it has installed.
+async fn paired_link(api: &Daemon) -> Result<Simulator> {
+    let sim = Simulator::with_capabilities(
+        api.dir.join("phone"),
+        vec![PING.into(), REQUEST_CONVERSATIONS.into()],
+        vec![BATTERY.into()],
+    )
+    .await?;
+    sim.connect(([127, 0, 0, 1], api.port).into()).await?;
+    sim.pair().await?;
+    api.pair_state(&sim, "requested_by_peer").await?;
+    api.device_call(&sim, "accept", json!({})).await?;
+    sim.wait_for(REQUEST_CONVERSATIONS, json!({}), 0, WAIT)
+        .await?;
+    greeted(api, &sim).await?;
+    Ok(sim)
 }
 
 /// A ping from the daemon reaches this simulator: its link is the live one.
@@ -108,7 +129,7 @@ async fn only_idle_unpaired_links_expire() -> Result<()> {
         json!({}),
     )
     .await?;
-    let paired = api.paired().await?;
+    let paired = paired_link(&api).await?;
     let pending = Simulator::new(api.dir.join("pending")).await?;
     let addr = ([127, 0, 0, 1], api.port).into();
     pending.connect(addr).await?;
@@ -167,6 +188,9 @@ async fn phone_cancels_mid_request_then_pairs() -> Result<()> {
     let sim = api.sim().await?;
     api.device_call(&sim, "pair", json!({})).await?;
     api.pair_state(&sim, "requested_by_us").await?;
+    // Otherwise a late request can cross the cancellation and answer the next request.
+    sim.wait_for("kdeconnect.pair", json!({"pair":true}), 0, WAIT)
+        .await?;
     sim.unpair().await?;
     api.pair_state(&sim, "unpaired").await?;
     sim.pair().await?;
@@ -279,35 +303,16 @@ async fn restart_gets_battery_and_signal_again() -> Result<()> {
 #[tokio::test]
 async fn announcement_from_a_connected_phone_redials() -> Result<()> {
     let api = start_daemon().await?;
-    let sim = api.paired().await?;
-    greeted(&api, &sim).await?;
-    // Returns once the daemon's new dial was accepted: that is the redial.
+    let sim = paired_link(&api).await?;
+    let mark = sim.received().len();
     sim.announce_again(([127, 0, 0, 1], api.port).into())
         .await?;
-    assert!(sim.connected());
-    // The daemon drops the old link before it takes the new one, so for a moment the phone isn't
-    // connected and a ping in that gap fails (Q57: one run in five under load). Ping until one lands.
-    tokio::time::timeout(WAIT, async {
-        loop {
-            let mark = sim.received().len();
-            if api.device_call(&sim, "ping", json!({})).await.is_ok()
-                && sim
-                    .wait_for(
-                        "kdeconnect.ping",
-                        serde_json::Value::Null,
-                        mark,
-                        Duration::from_secs(1),
-                    )
-                    .await
-                    .is_ok()
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await?;
-    Ok(())
+    // Both peers send their identity before reading the other's. The simulator finishing
+    // TLS doesn't mean the daemon has installed the new socket yet. Wait for its request
+    // on that socket before sending one ping, rather than retrying through the handover.
+    sim.wait_for(REQUEST_CONVERSATIONS, json!({}), mark, WAIT)
+        .await?;
+    ping_reaches(&api, &sim).await
 }
 
 /// Garbage on a paired link is skipped line by line; the link stays and later packets arrive.
