@@ -94,6 +94,41 @@ async fn packet_from_unpaired_phone_cancels_its_request() -> Result<()> {
     Ok(())
 }
 
+/// Idle candidates leave the device list, but opening the pairing prompt buys the full
+/// request timeout, and a paired phone can stay connected indefinitely.
+#[tokio::test]
+async fn only_idle_unpaired_links_expire() -> Result<()> {
+    let api = start_daemon_configured(
+        false,
+        &[
+            ("TETHER_TEST_UNPAIRED_IDLE_MS", "500".as_ref()),
+            ("TETHER_TEST_TICK_MS", "50".as_ref()),
+            ("TETHER_TEST_PHONE_LETS_GO_MS", "50".as_ref()),
+        ],
+        json!({}),
+    )
+    .await?;
+    let paired = api.paired().await?;
+    let pending = Simulator::new(api.dir.join("pending")).await?;
+    let addr = ([127, 0, 0, 1], api.port).into();
+    pending.connect(addr).await?;
+    pending.pair().await?;
+    api.pair_state(&pending, "requested_by_peer").await?;
+    let idle = Simulator::new(api.dir.join("idle")).await?;
+    idle.connect(addr).await?;
+    api.pair_state(&idle, "unpaired").await?;
+    until_closed(&idle).await?;
+    let devices = api.call("devices", json!({})).await?;
+    assert_eq!(devices.as_array().map(Vec::len), Some(2));
+    ping_reaches(&api, &paired).await?;
+    api.device_call(&pending, "reject", json!({})).await?;
+    pending
+        .wait_for("kdeconnect.pair", json!({"pair":false}), 0, WAIT)
+        .await?;
+    until_closed(&pending).await?;
+    Ok(())
+}
+
 /// Requests outside the 30-minute window are refused, and so is a pair:true without a timestamp
 /// (a late accept of a request that already timed out).
 #[tokio::test]

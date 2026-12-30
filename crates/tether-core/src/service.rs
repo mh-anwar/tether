@@ -35,9 +35,9 @@ use crate::{
 };
 
 pub const PAIR: &str = "kdeconnect.pair";
-/// kdeconnect-kde:core/pairinghandler.cpp: requests expire after 30 s.
+/// kdeconnect-kde:core/backends/pairinghandler.cpp: requests expire after 30 s.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
-/// kdeconnect-kde:core/pairinghandler.cpp: pair timestamps more than 30 min off are refused.
+/// kdeconnect-kde:core/backends/pairinghandler.cpp: pair timestamps more than 30 min off are refused.
 const PAIR_MAX_SKEW_SECS: i64 = 1800;
 /// How often the maintenance loop runs while something is pending: a pair request that can expire,
 /// a paired phone to redial, texts to cache, UDP 1716 to take over.
@@ -54,6 +54,9 @@ const QUICK_TRIES: u32 = 3;
 const QUICK_RETRY_AFTER: Duration = Duration::from_secs(2);
 /// kdeconnect-kde:core/backends/lan/lanlinkprovider.cpp `MAX_UNPAIRED_CONNECTIONS`.
 const MAX_UNPAIRED_LINKS: usize = 42;
+/// Give the user time to find the device and start pairing. Reap on the next maintenance
+/// tick so idle candidates cost no extra wakeups. Pending requests have their own timer.
+const UNPAIRED_IDLE: Duration = Duration::from_secs(120);
 /// With no paired device connected, announce occasionally so phones find us.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(120);
 /// How long a phone may keep a connection we closed, waiting for a new one to replace it, before
@@ -173,10 +176,18 @@ pub enum Event {
 }
 
 enum Pair {
-    None,
+    Unpaired { since: Instant },
     RequestedByUs { ts: i64, at: Instant },
     RequestedByPeer { ts: i64, at: Instant },
     Paired,
+}
+
+impl Pair {
+    fn unpaired() -> Self {
+        Self::Unpaired {
+            since: Instant::now(),
+        }
+    }
 }
 
 struct IncomingShare {
@@ -234,7 +245,7 @@ impl Dev {
             trusted_cert: None,
             last_address: None,
             link: None,
-            pair: Pair::None,
+            pair: Pair::unpaired(),
             data: DeviceData::default(),
             last_dial: None,
             last_seen: None,
@@ -879,7 +890,7 @@ impl Inner {
 
     fn summary(&self, d: &Dev) -> DeviceSummary {
         let (pair, ts) = match d.pair {
-            Pair::None => (PairState::Unpaired, None),
+            Pair::Unpaired { .. } => (PairState::Unpaired, None),
             Pair::RequestedByUs { ts, .. } => (PairState::RequestedByUs, Some(ts)),
             Pair::RequestedByPeer { ts, .. } => (PairState::RequestedByPeer, Some(ts)),
             Pair::Paired => (PairState::Paired, None),
@@ -917,7 +928,7 @@ impl Inner {
     }
 
     fn become_unpaired(&self, d: &mut Dev) {
-        d.pair = Pair::None;
+        d.pair = Pair::unpaired();
         d.trusted_cert = None;
         d.data = DeviceData::default();
         if let Err(e) = self.store.remove(&d.identity.device_id) {
@@ -997,8 +1008,7 @@ impl Inner {
             .count()
             >= MAX_UNPAIRED_LINKS
         {
-            // Each finished handshake with a new id would otherwise hold a socket, two tasks and
-            // a device entry for good; enough of them and the real phone can't connect.
+            // Bound open sockets and tasks even between idle sweeps.
             warn!("too many unpaired devices connected; refusing another");
             return;
         }
@@ -1207,8 +1217,8 @@ impl Inner {
             if let Some(l) = &d.link {
                 let _ = l.tx.try_send(Packet::new(PAIR, json!({"pair": false})));
             }
-            if !matches!(d.pair, Pair::None) {
-                d.pair = Pair::None;
+            if !matches!(d.pair, Pair::Unpaired { .. }) {
+                d.pair = Pair::unpaired();
                 let s = self.summary(d);
                 drop(devs);
                 self.emit(Event::Device(s));
@@ -1510,7 +1520,7 @@ impl Inner {
             }
         };
         if !wants {
-            if !matches!(d.pair, Pair::None) {
+            if !matches!(d.pair, Pair::Unpaired { .. }) {
                 info!("{} unpaired", d.identity.device_name);
                 self.become_unpaired(d);
             }
@@ -1530,7 +1540,9 @@ impl Inner {
                 info!("paired with {}", d.identity.device_name);
                 self.become_paired(d);
             }
-            Pair::None | Pair::RequestedByPeer { .. } => self.on_pair_request(d, p, reply),
+            Pair::Unpaired { .. } | Pair::RequestedByPeer { .. } => {
+                self.on_pair_request(d, p, reply)
+            }
         }
     }
 
@@ -1841,35 +1853,35 @@ impl Inner {
 
     /// Expires pair requests, saves texts, redials paired phones that are away.
     fn tick(self: &Arc<Self>) -> Tick {
-        let mut changed = vec![];
+        let idle = test_duration_ms("TETHER_TEST_UNPAIRED_IDLE_MS", UNPAIRED_IDLE);
         let mut dial = vec![];
         let mut any_missing = false;
         let mut any_pairing = false;
         let mut to_cache = vec![];
         let mut devs = self.lock();
-        for d in devs.values_mut() {
+        devs.retain(|_, d| {
+            if let Pair::Unpaired { since } = d.pair {
+                if since.elapsed() >= idle {
+                    d.link = None;
+                    self.emit(Event::Device(self.summary(d)));
+                    return false;
+                }
+            }
             if d.cache_dirty && matches!(d.pair, Pair::Paired) {
                 d.cache_dirty = false;
                 to_cache.push((d.identity.device_id.clone(), Snapshot::of(&d.data)));
             }
-            let expired = match d.pair {
-                Pair::RequestedByUs { at, .. } | Pair::RequestedByPeer { at, .. } => {
-                    at.elapsed() > pair_timeout()
+            if let Pair::RequestedByUs { at, .. } | Pair::RequestedByPeer { at, .. } = d.pair {
+                if at.elapsed() >= pair_timeout() {
+                    // kdeconnect-kde:core/backends/pairinghandler.cpp `pairingTimeout` tells the peer.
+                    if let Some(l) = &d.link {
+                        let _ = l.tx.try_send(Packet::new(PAIR, json!({"pair": false})));
+                    }
+                    d.pair = Pair::unpaired();
+                    self.emit(Event::Device(self.summary(d)));
+                } else {
+                    any_pairing = true;
                 }
-                _ => false,
-            };
-            any_pairing |= !expired
-                && matches!(
-                    d.pair,
-                    Pair::RequestedByUs { .. } | Pair::RequestedByPeer { .. }
-                );
-            if expired {
-                // kdeconnect-kde:core/backends/pairinghandler.cpp `pairingTimeout` tells the peer.
-                if let Some(l) = &d.link {
-                    let _ = l.tx.try_send(Packet::new(PAIR, json!({"pair": false})));
-                }
-                d.pair = Pair::None;
-                changed.push(self.summary(d));
             }
             if matches!(d.pair, Pair::Paired) && d.link.is_none() {
                 any_missing = true;
@@ -1886,7 +1898,8 @@ impl Inner {
                     dial.push((addr, d.identity.device_id.clone(), tries));
                 }
             }
-        }
+            true
+        });
         drop(devs);
         if !to_cache.is_empty() {
             let inner = self.clone();
@@ -1897,9 +1910,6 @@ impl Inner {
                     }
                 }
             });
-        }
-        for s in changed {
-            self.emit(Event::Device(s));
         }
         for (addr, target, tries) in dial {
             tokio::spawn(self.clone().redial(addr, target, tries));
