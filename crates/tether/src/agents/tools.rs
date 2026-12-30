@@ -23,23 +23,23 @@ pub enum Perm {
     /// "Files and clipboard".
     Files,
     /// "Two-factor codes": its own switch, never `Read`, because a code is worth more than the
-    /// messages around it. No pop-up here: the phone itself asks before each code it sends to an
-    /// agent (docs/authenticator.md), whatever its own settings say.
+    /// messages around it. No pop-up here: the phone asks, when "Ask on my phone before an agent
+    /// gets a code" is on (docs/authenticator.md).
     Codes,
     /// "Debug my phone": adb, which can do anything on the phone, so never part of another switch.
     Debug,
 }
 
 impl Perm {
-    /// The config key and the switch's name in Settings, as the error tells the agent.
-    pub(super) fn switch(self) -> Option<(&'static str, &'static str)> {
+    /// The switch's name in Settings > Agents.
+    pub(super) fn label(self) -> &'static str {
         match self {
-            Perm::Basic => None,
-            Perm::Read => Some(("agents_read", "Read messages and notifications")),
-            Perm::Send => Some(("agents_send", "Send texts")),
-            Perm::Files => Some(("agents_files", "Files and clipboard")),
-            Perm::Codes => Some(("agents_codes", "Two-factor codes")),
-            Perm::Debug => Some(("agents_debug", "Debug my phone")),
+            Perm::Basic => "Let agents use my phone",
+            Perm::Read => "Read messages and notifications",
+            Perm::Send => "Send texts",
+            Perm::Files => "Files and clipboard",
+            Perm::Codes => "Two-factor codes",
+            Perm::Debug => "Debug my phone",
         }
     }
 
@@ -82,6 +82,21 @@ pub struct Tool {
 }
 
 impl Tool {
+    /// The feature this tool is part of, when it is turned off in Settings > Features.
+    pub(super) fn feature_off(&self) -> Option<&'static str> {
+        let f = crate::config::running_features();
+        let (on, name) = match self.name {
+            "list_conversations" | "read_conversation" | "list_chats" | "read_chat"
+            | "search_messages" | "send_text" | "reply_in_chat" => (f.messages, "Messages"),
+            "recent_notifications" => (f.notifications, "Notifications"),
+            "media_control" => (f.media, "Media control"),
+            "list_phone_apps" | "open_phone_app" | "debug_phone" => (f.apps, "Phone apps"),
+            "get_two_factor_code" => (f.codes, "Two-factor codes"),
+            _ => return None,
+        };
+        (!on).then_some(name)
+    }
+
     /// The entry in MCP's `tools/list`.
     pub fn listing(&self) -> Value {
         json!({

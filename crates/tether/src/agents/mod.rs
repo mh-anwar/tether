@@ -24,7 +24,7 @@ use tether_core::{
     Event, PairState, Service,
 };
 pub use tools::{tool, tools, Tool};
-use tools::{MAX_CLIPBOARD, MAX_RECIPIENTS, MAX_TEXT};
+use tools::{Perm, MAX_CLIPBOARD, MAX_RECIPIENTS, MAX_TEXT};
 
 /// The API method `agent_call`: `{tool, arguments, client}`. Errors are sentences the agent shows
 /// its user, so a turned-off switch says which one.
@@ -41,25 +41,8 @@ pub async fn call(svc: &Service, p: &Value) -> Result<Value> {
         Some(_) => bail!("The arguments must be an object."),
     };
     let cfg = Config::load()?;
-    let refused = if !cfg.agents_enabled {
-        Some(
-            "Agents are turned off in Tether. The user can turn them on in the Tether window, Settings > Agents."
-                .to_string(),
-        )
-    } else if !tool.perm.allowed(&cfg) {
-        tool.perm.switch().map(|(_, label)| {
-            format!("\"{label}\" is off for agents in Tether. The user can turn it on in the Tether window, Settings > Agents.")
-        })
-    } else {
-        None
-    };
-    if let Some(why) = refused {
-        record(
-            &tool,
-            &client,
-            Outcome::Denied,
-            Some(short_reason(&tool, &cfg)),
-        );
+    if let Some((note, why)) = refused(&tool, &cfg) {
+        record(&tool, &client, Outcome::Denied, Some(note));
         bail!(why);
     }
     match run(svc, &tool, &args, &client, &cfg).await {
@@ -72,24 +55,45 @@ pub async fn call(svc: &Service, p: &Value) -> Result<Value> {
             Err(anyhow!(approval::declined_message(&e)))
         }
         Err(e) => {
-            record(
-                &tool,
-                &client,
-                Outcome::Failed,
-                Some(crate::api::human_error(&e)),
-            );
+            record(&tool, &client, Outcome::Failed, failure_note(&tool, &e));
             Err(e)
         }
     }
 }
 
-/// What the activity list says for a refusal by a switch.
-fn short_reason(tool: &Tool, cfg: &Config) -> String {
-    match tool.perm.switch() {
-        _ if !cfg.agents_enabled => "Agents are off".into(),
-        Some((_, label)) => format!("\"{label}\" is off"),
-        None => "Not allowed".into(),
+/// Why a switch refuses this call, in short for the activity list and in full for the agent.
+fn refused(tool: &Tool, cfg: &Config) -> Option<(String, String)> {
+    if !cfg.agents_enabled {
+        return Some((
+            "Agents are off".into(),
+            "Agents are turned off in Tether. The user can turn them on in the Tether window, Settings > Agents.".into(),
+        ));
     }
+    if !tool.perm.allowed(cfg) {
+        let label = tool.perm.label();
+        return Some((
+            format!("\"{label}\" is off"),
+            format!("\"{label}\" is off for agents in Tether. The user can turn it on in the Tether window, Settings > Agents."),
+        ));
+    }
+    let name = tool.feature_off()?;
+    Some((
+        format!("\"{name}\" is turned off"),
+        format!("\"{name}\" is turned off in Tether. The user can turn it on in the Tether window, Settings > Features."),
+    ))
+}
+
+/// Why a call didn't work, for the activity list, which never holds what was read or sent. An error
+/// from a tool that handles messages, contacts, files or accounts can quote them ("No contact is
+/// called ...", the list of accounts), so of those only the phone's own state is kept.
+fn failure_note(tool: &Tool, e: &anyhow::Error) -> Option<String> {
+    use tether_core::Error as E;
+    let phone_state = matches!(
+        e.downcast_ref::<E>(),
+        Some(E::NotConnected(_) | E::NotPaired(_) | E::Timeout | E::FeatureOff(_))
+    );
+    (phone_state || matches!(tool.perm, Perm::Basic | Perm::Debug))
+        .then(|| crate::api::human_error(e))
 }
 
 /// Always asked as an agent: the phone asks its owner first when "Ask on my phone before an agent
@@ -125,15 +129,9 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         return Ok(phone_status(svc));
     }
     if tool.name == "get_two_factor_code" {
-        if !crate::config::running_features().codes {
-            bail!("Two-factor codes are turned off in Tether. The user can turn them on in the Tether window, Settings > Features.");
-        }
         return two_factor_code(svc, text(a, "account")?).await;
     }
     if tool.name == "debug_phone" {
-        if !crate::config::running_features().apps {
-            bail!("Phone apps are turned off in Tether, and debugging needs them. The user can turn them on in the Tether window, Settings > Features.");
-        }
         return crate::apps::debug_connection(svc).await;
     }
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;
@@ -157,7 +155,7 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
                 "thread_id": m.thread_id,
                 "with": people(svc, &dev, m),
                 "last_message": message(svc, &dev, m, false),
-                "unread": m.read == 0 && !from_me(m),
+                "unread": m.read == 0 && !from_me(m.kind),
             })).collect::<Vec<_>>()}))
         }
         "read_conversation" => {
@@ -442,9 +440,10 @@ fn phone_status(svc: &Service) -> Value {
     json!({"phones": phones})
 }
 
-fn from_me(m: &sms::Message) -> bool {
-    // Android's message types: 1 received, 2 sent, 4 outbox, 5 failed, 6 queued.
-    matches!(m.kind, 2 | 4 | 5 | 6)
+/// Whether the person wrote it, from Android's message type: 1 received, 2 sent, 4 outbox, 5
+/// failed, 6 queued.
+pub(crate) fn from_me(kind: i64) -> bool {
+    matches!(kind, 2 | 4 | 5 | 6)
 }
 
 fn people(svc: &Service, dev: &str, m: &sms::Message) -> Vec<Value> {
@@ -457,11 +456,11 @@ fn people(svc: &Service, dev: &str, m: &sms::Message) -> Vec<Value> {
 /// One message as agents see it; `group` adds who sent each received one.
 fn message(svc: &Service, dev: &str, m: &sms::Message, group: bool) -> Value {
     let mut v = json!({
-        "from_me": from_me(m),
+        "from_me": from_me(m.kind),
         "text": m.body,
         "time": iso_time(m.date),
     });
-    if group && !from_me(m) {
+    if group && !from_me(m.kind) {
         if let Some(a) = m.addresses.first() {
             v["from"] = json!(svc
                 .contact_name(dev, &a.address)
@@ -671,7 +670,7 @@ pub(crate) fn iso_time(ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{approval::APPROVAL_WAIT, tools::Perm, *};
+    use super::{approval::APPROVAL_WAIT, *};
 
     #[test]
     fn times_are_iso_utc() {

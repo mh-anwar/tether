@@ -90,8 +90,9 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         }
     });
     let mut reader = BufReader::new(rd);
-    // A connection that made an agent call belongs to `tether mcp` and may make only those, so a
-    // bug or a changed copy there can't reach settings or the other methods.
+    // A connection that made an agent call belongs to `tether mcp`. It may make only those, so a
+    // bug or a changed copy there can't reach settings or the other methods, and it gets no more
+    // events: they carry texts and notifications whatever Settings > Agents allows.
     let mut agent = false;
     while let Ok(Some(line)) = request_line(&mut reader).await {
         if line.iter().all(u8::is_ascii_whitespace) {
@@ -106,7 +107,11 @@ async fn handle_conn(service: Service, stream: UnixStream) {
                 continue;
             }
         };
-        agent |= method == "agent_call";
+        if method == "agent_call" && !agent {
+            agent = true;
+            forward.abort();
+            forward_ui.abort();
+        }
         if agent && method != "agent_call" {
             let e = "This connection belongs to an agent and can only use agent tools.";
             let _ = tx.send(json!({"id": id, "error": e})).await;

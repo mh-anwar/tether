@@ -5,7 +5,7 @@
 mod support;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
-use support::{start_daemon_configured, start_daemon_with, Daemon, WAIT};
+use support::{start_daemon_configured, start_daemon_with, Daemon, Desktop, Notifier, WAIT};
 use tether_core::sim::Result;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -457,6 +457,10 @@ async fn agents_get_two_factor_codes_only_with_their_switch_and_the_phones_yes()
         ["failed", "failed", "allowed", "denied", "denied"]
     );
     let saved = std::fs::read_to_string(d.dir.join("data/tether/agent-activity.json"))?;
+    assert!(
+        !saved.contains("octo") && !saved.contains("bank"),
+        "the activity file names accounts: {saved}"
+    );
     let log = std::fs::read_to_string(d.dir.join("daemon.log"))?;
     // As a number of its own: the same six digits can turn up inside a timestamp.
     let shows = |text: &str| {
@@ -618,4 +622,205 @@ fn tempfile_dir() -> Result<std::path::PathBuf> {
     let dir = std::env::temp_dir().join(format!("tether-debug-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// The Allow/Deny pop-up on a desktop that has one.
+#[tokio::test]
+async fn a_person_allows_or_denies_a_text_on_the_desktop() -> Result<()> {
+    let Some(desktop) = Desktop::start(Notifier::Works).await? else {
+        return Ok(());
+    };
+    let d = start_daemon_configured(
+        false,
+        &[("DBUS_SESSION_BUS_ADDRESS", desktop.address.as_ref())],
+        json!({"agents_enabled": true, "agents_send": true}),
+    )
+    .await?;
+    let sim = d.paired().await?;
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+    let long = format!("Dinner at eight?{}", " and more".repeat(100));
+    for (body, button) in [("no thanks", "deny"), (long.as_str(), "allow")] {
+        let (skip, before) = (desktop.count(), sim.received().len());
+        let text = json!({"to": ["+15550100"], "message": body});
+        let answer = async {
+            let p = desktop
+                .pop_up(skip, |p| p.summary == "Claude Code wants to send a text")
+                .await?;
+            assert_eq!(p.actions, ["allow", "Allow", "deny", "Deny"]);
+            assert!(p.body.contains("+15550100") && p.body.contains(&body[..9]));
+            if body.len() > 300 {
+                assert!(
+                    p.body.contains("616 more characters"),
+                    "the pop-up hides text without saying how much: {}",
+                    p.body
+                );
+            }
+            // Until it is heard: the service starts listening once the pop-up is up.
+            loop {
+                desktop.click(p.id, button).await?;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let r = tokio::select! {
+            r = m.tool("send_text", text) => r?,
+            e = answer => return e,
+        };
+        if button == "allow" {
+            ok(&r);
+            sim.wait_for(
+                "kdeconnect.sms.request",
+                json!({"messageBody": body}),
+                before,
+                WAIT,
+            )
+            .await?;
+        } else {
+            assert!(error_text(&r).contains("denied sending this text"), "{r}");
+        }
+    }
+    let sent = sim
+        .received()
+        .iter()
+        .filter(|p| p.packet.kind == "kdeconnect.sms.request")
+        .count();
+    assert_eq!(sent, 1, "the denied text went out");
+    Ok(())
+}
+
+/// A frozen notification server counts as no pop-up at once, and neither it nor a question nobody
+/// answered keeps the service from stopping.
+#[tokio::test]
+async fn an_unanswered_question_does_not_keep_the_service_running() -> Result<()> {
+    for kind in [Notifier::Works, Notifier::Hangs] {
+        let Some(desktop) = Desktop::start(kind).await? else {
+            return Ok(());
+        };
+        let mut d = start_daemon_configured(
+            false,
+            &[("DBUS_SESSION_BUS_ADDRESS", desktop.address.as_ref())],
+            json!({"agents_enabled": true, "agents_send": true, "mirror_notifications": true}),
+        )
+        .await?;
+        let _sim = d.paired().await?;
+        let mut m = Mcp::start(&d.dir)?;
+        initialize(&mut m).await?;
+        // One of the phone's notifications is waiting on the desktop too.
+        desktop.pop_up(0, |_| true).await?;
+        let skip = desktop.count();
+        let text = json!({"to": ["+15550100"], "message": "hello"});
+        if kind == Notifier::Hangs {
+            let r = m.tool("send_text", text).await?;
+            assert!(error_text(&r).contains("couldn't ask"), "{r}");
+        } else {
+            m.send(json!({"jsonrpc":"2.0","id":99,"method":"tools/call",
+                "params":{"name":"send_text","arguments":text}}))
+                .await?;
+            desktop
+                .pop_up(skip, |p| p.summary.contains("wants to send a text"))
+                .await?;
+        }
+        d.terminate()?;
+        let status = d.exited(Duration::from_secs(4)).await;
+        assert!(status.is_some_and(|s| s.success()), "{status:?}");
+    }
+    Ok(())
+}
+
+/// `agent_call` is one API method for every tool, so the switches in Settings > Features have to
+/// hold for each tool.
+#[tokio::test]
+async fn tools_of_features_turned_off_say_so() -> Result<()> {
+    let dir = tempfile_dir()?;
+    std::fs::write(dir.join("paired"), "")?;
+    std::fs::write(dir.join("connected"), "")?;
+    let (adb, scrcpy) = (stand_in("adb"), stand_in("scrcpy"));
+    let d = start_daemon_configured(
+        false,
+        &[
+            ("FAKE_APPS_DIR", dir.as_os_str()),
+            ("TETHER_ADB", adb.as_os_str()),
+            ("TETHER_SCRCPY", scrcpy.as_os_str()),
+        ],
+        json!({"agents_enabled": true, "agents_read": true, "agents_send": true, "agents_debug": true,
+            "agents_confirm_send": false,
+            "features": {"apps": false, "codes": false, "messages": false, "notifications": false}}),
+    )
+    .await?;
+    let _sim = d.paired().await?;
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+    for (tool, args, feature) in [
+        ("list_phone_apps", json!({}), "Phone apps"),
+        ("open_phone_app", json!({"app": "Clock"}), "Phone apps"),
+        ("debug_phone", json!({}), "Phone apps"),
+        (
+            "get_two_factor_code",
+            json!({"account": "x"}),
+            "Two-factor codes",
+        ),
+        ("list_conversations", json!({}), "Messages"),
+        (
+            "send_text",
+            json!({"to": ["+15550100"], "message": "x"}),
+            "Messages",
+        ),
+        ("recent_notifications", json!({}), "Notifications"),
+    ] {
+        let r = m.tool(tool, args).await?;
+        let e = error_text(&r);
+        assert!(
+            e.contains(&format!("\"{feature}\" is turned off")),
+            "{tool}: {e}"
+        );
+    }
+    let calls = std::fs::read_to_string(dir.join("calls.log")).unwrap_or_default();
+    assert!(!calls.contains("scrcpy"), "{calls}");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The connection an agent's tool call came in on carries its answer and nothing else: events hold
+/// texts and notifications whatever the agent may read.
+#[tokio::test]
+async fn an_agents_connection_gets_no_events() -> Result<()> {
+    let d = start_daemon_configured(false, &[], json!({"agents_enabled": true})).await?;
+    let sim = d.paired().await?;
+    let mut raw = tokio::net::UnixStream::connect(d.dir.join("run/tether/tether.sock")).await?;
+    raw.write_all(b"{\"id\":1,\"method\":\"agent_call\",\"params\":{\"tool\":\"phone_status\"}}\n")
+        .await?;
+    let mut lines = BufReader::new(raw).lines();
+    loop {
+        let l = tokio::time::timeout(WAIT, lines.next_line()).await??;
+        let v: Value = serde_json::from_str(&l.ok_or("closed")?)?;
+        if v["id"] == 1 {
+            break;
+        }
+    }
+    sim.send(tether_core::Packet::new(
+        "kdeconnect.notification",
+        json!({"id": "n9", "appName": "Bank", "title": "Your code", "text": "553311", "isClearable": true}),
+    ))
+    .await?;
+    d.until(
+        "device_data",
+        json!({"device": sim.identity().device_id}),
+        |v| v["notifications"]["n9"].is_object(),
+    )
+    .await?;
+    let more = tokio::time::timeout(Duration::from_millis(300), lines.next_line()).await;
+    assert!(more.is_err(), "an agent's connection got {more:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_text_does_not_end_the_server() -> Result<()> {
+    let dir = tempfile_dir()?;
+    let mut m = Mcp::start(&dir)?;
+    m.stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"x\":\"\xff\xfe\"}\n")
+        .await?;
+    initialize(&mut m).await?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
 }

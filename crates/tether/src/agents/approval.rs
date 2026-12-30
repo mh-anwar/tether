@@ -3,11 +3,16 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use notify_rust::NotificationResponse;
 use tether_core::Service;
 use tracing::debug;
 
 /// How long the Allow/Deny pop-up waits before it counts as Deny.
 pub(super) const APPROVAL_WAIT: Duration = Duration::from_secs(60);
+/// A notification server that takes longer than this to show a pop-up has hung.
+const SHOW_WITHIN: Duration = Duration::from_secs(5);
+/// How much of the text the pop-up shows; it says how much more there is.
+const SHOWN: usize = 300;
 
 /// The user said no, or couldn't be asked.
 #[derive(Debug)]
@@ -21,6 +26,7 @@ impl std::fmt::Display for Declined {
 
 impl std::error::Error for Declined {}
 
+/// The refusal as the agent hears it.
 pub(super) fn declined_message(e: &anyhow::Error) -> String {
     match e.downcast_ref::<Declined>().map(|d| d.0) {
         Some(NO_POPUPS) => "The text wasn't sent: Tether couldn't ask the user, because this desktop shows no pop-ups. The user can turn off \"Ask me before an agent sends a text\" in Settings > Agents.".into(),
@@ -37,6 +43,9 @@ pub(super) const CODE_REFUSED: &str = "Not allowed on the phone";
 
 /// Asks the user with a desktop pop-up: Allow sends, Deny, closing it, no answer within
 /// `APPROVAL_WAIT` or no notification server all refuse.
+///
+/// Not through `notify::show_and_wait`: past its cap on waiting pop-ups it shows them without
+/// buttons, and a question nobody can answer would read as "denied".
 pub(super) async fn approve(
     summary: &str,
     svc: &Service,
@@ -50,13 +59,7 @@ pub(super) async fn approve(
         .find(|d| d.id == dev)
         .map(|d| d.name)
         .unwrap_or_default();
-    let shown: String = body.chars().take(300).collect();
-    let more = if body.chars().count() > 300 {
-        "..."
-    } else {
-        ""
-    };
-    let text = format!("To {} from {phone}:\n{}{more}", escape(to), escape(&shown));
+    let text = format!("To {} from {phone}:\n{}", escape(to), excerpt(body));
     let mut n = notify_rust::Notification::new();
     n.appname("Tether")
         .summary(summary)
@@ -69,47 +72,42 @@ pub(super) async fn approve(
             APPROVAL_WAIT.as_millis() as u32,
         ))
         .hint(notify_rust::Hint::Resident(true));
-    let (id_tx, id_rx) = tokio::sync::oneshot::channel();
-    let answer = tokio::task::spawn_blocking(move || {
-        let handle = match n.show() {
-            Ok(h) => h,
-            Err(e) => {
-                debug!("agent approval pop-up failed: {e}");
-                let _ = id_tx.send(None);
-                return None;
-            }
-        };
-        let _ = id_tx.send(Some(handle.id()));
-        let mut answer = None;
-        handle.wait_for_action(|a| answer = Some(a == "allow"));
-        Some(answer.unwrap_or(false))
-    });
-    let Ok(Some(id)) = id_rx.await else {
-        return Err(Declined(NO_POPUPS).into());
-    };
-    match tokio::time::timeout(APPROVAL_WAIT, answer).await {
-        Ok(Ok(Some(true))) => Ok(()),
-        Ok(_) => Err(Declined(DENIED).into()),
-        Err(_) => {
-            close_popup(id).await;
-            Err(Declined(TIMED_OUT).into())
+    let handle = match tokio::time::timeout(SHOW_WITHIN, n.show_async()).await {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
+            debug!("agent approval pop-up failed: {e}");
+            return Err(Declined(NO_POPUPS).into());
         }
+        Err(_) => {
+            debug!("agent approval pop-up: the notification server doesn't answer");
+            return Err(Declined(NO_POPUPS).into());
+        }
+    };
+    let mut allowed = None;
+    let wait = handle.wait_for_action_async(|r| {
+        allowed = Some(matches!(r, NotificationResponse::Action(a) if a == "allow"));
+    });
+    if tokio::time::timeout(APPROVAL_WAIT, wait).await.is_err() {
+        let _ = tokio::time::timeout(SHOW_WITHIN, handle.close_async()).await;
+        return Err(Declined(TIMED_OUT).into());
+    }
+    match allowed {
+        Some(true) => Ok(()),
+        Some(false) => Err(Declined(DENIED).into()),
+        // The session bus went away under the pop-up.
+        None => Err(Declined(NO_POPUPS).into()),
     }
 }
 
-async fn close_popup(id: u32) {
-    let Ok(conn) = crate::bus::session().await else {
-        return;
-    };
-    let _ = conn
-        .call_method(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            Some("org.freedesktop.Notifications"),
-            "CloseNotification",
-            &(id,),
-        )
-        .await;
+/// The start of a text, and how much of it the pop-up leaves out: "..." alone would let a long
+/// text carry anything past what the user reads.
+fn excerpt(body: &str) -> String {
+    let shown: String = body.chars().take(SHOWN).collect();
+    match body.chars().count().saturating_sub(SHOWN) {
+        0 => escape(&shown),
+        1 => format!("{}... (1 more character)", escape(&shown)),
+        n => format!("{}... ({n} more characters)", escape(&shown)),
+    }
 }
 
 fn escape(s: &str) -> String {

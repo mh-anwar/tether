@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tether_core::packet::now_millis;
@@ -58,8 +59,6 @@ fn with_activity<T>(f: impl FnOnce(&mut Vec<Entry>) -> T) -> T {
 
 pub(super) fn record(tool: &Tool, client: &str, outcome: Outcome, note: Option<String>) {
     info!("agent \"{client}\": {} {outcome:?}", tool.name);
-    // A failure's reason can quote what the agent passed (a path); keep it short.
-    let note = note.map(|n| n.chars().take(160).collect());
     let entry = Entry {
         at: now_millis(),
         client: client.into(),
@@ -68,15 +67,17 @@ pub(super) fn record(tool: &Tool, client: &str, outcome: Outcome, note: Option<S
         outcome,
         note,
     };
-    let bytes = with_activity(|list| {
+    with_activity(|list| {
         list.insert(0, entry);
         list.truncate(KEEP);
-        serde_json::to_vec(list).ok()
-    });
-    if let (Some(path), Some(bytes)) = (activity_path(), bytes) {
-        if let Err(e) = crate::config::write_atomic(&path, &bytes) {
-            debug!("saving agent activity: {e}");
+        // Written before the list is let go: two calls ending together could otherwise save in the
+        // wrong order, through the same temporary file.
+        let saved = activity_path()
+            .context("no data folder")
+            .and_then(|path| crate::config::write_atomic(&path, &serde_json::to_vec(list)?));
+        if let Err(e) = saved {
+            debug!("saving agent activity: {e:#}");
         }
-    }
+    });
     crate::api::ui_event(json!({"event": "agent_activity"}));
 }
