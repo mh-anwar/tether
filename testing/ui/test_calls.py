@@ -7,6 +7,8 @@ the call history, and the small call window.
 """
 
 import os
+import queue
+import threading
 import subprocess
 import sys
 import time
@@ -31,7 +33,17 @@ def shot(name):
 phone = subprocess.Popen(
     ["uv", "run", "-q", "--no-project", "--with", "dbus-fast", "python", str(HERE / "fake_telephony.py")],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-assert phone.stdout.readline().strip() == "ready", "fake telephony didn't start"
+events = queue.Queue()
+
+
+def events_from_phone():
+    for line in phone.stdout:
+        events.put(line.strip())
+    events.put(None)
+
+
+threading.Thread(target=events_from_phone, daemon=True).start()
+assert events.get(timeout=10) == "ready", "fake telephony didn't start"
 
 
 def tell(cmd):
@@ -41,9 +53,16 @@ def tell(cmd):
 
 def heard(prefix):
     # Reads the fake's log until the line we expect: it prints every method the window called.
-    for line in phone.stdout:
+    deadline = time.monotonic() + 10
+    while (left := deadline - time.monotonic()) > 0:
+        try:
+            line = events.get(timeout=left)
+        except queue.Empty:
+            break
+        if line is None:
+            break
         if line.startswith(prefix):
-            return line.strip()
+            return line
     raise AssertionError(f"phone never got {prefix}")
 
 

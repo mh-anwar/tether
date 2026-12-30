@@ -7,6 +7,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${CARGO_TARGET_DIR:-$ROOT/target}/debug
+"$ROOT/testing/ui/require_phone.sh" "$BIN"
 BASE=${TETHER_UI_DIR:-/tmp/tether-wd}
 export WD_SHOTS=${WD_SHOTS:-0}
 

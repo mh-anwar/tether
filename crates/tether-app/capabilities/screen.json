@@ -1,0 +1,6 @@
+{
+  "identifier": "screen",
+  "description": "The phone screen window follows the orientation of the incoming picture.",
+  "windows": ["screen"],
+  "permissions": ["core:window:allow-set-size"]
+}

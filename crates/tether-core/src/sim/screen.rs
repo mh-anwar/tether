@@ -56,6 +56,7 @@ struct State {
     consent: Consent,
     /// Sharing was allowed and is running.
     sharing: bool,
+    landscape: bool,
     input: Vec<Value>,
     launched: Vec<String>,
     clients: Vec<mpsc::UnboundedSender<(u8, Vec<u8>)>>,
@@ -97,6 +98,7 @@ impl FakeScreen {
                 paired: Vec::new(),
                 consent: Consent::Grant,
                 sharing: false,
+                landscape: false,
                 input: Vec::new(),
                 launched: Vec::new(),
                 clients: Vec::new(),
@@ -126,14 +128,20 @@ impl FakeScreen {
             let mut n = 0usize;
             loop {
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                let live = {
+                let landscape = {
                     let s = this.lock();
-                    s.sharing && s.watching > 0
+                    if !s.sharing || s.watching == 0 {
+                        continue;
+                    }
+                    s.landscape
                 };
-                if live {
-                    n += 1;
-                    this.broadcast(KIND_FRAME, FRAMES[n % FRAMES.len()].to_vec());
-                }
+                n += 1;
+                let frame = if landscape {
+                    include_bytes!("../../../../testing/fake-art/photo-dog.jpg").as_slice()
+                } else {
+                    FRAMES[n % FRAMES.len()]
+                };
+                this.broadcast(KIND_FRAME, frame.to_vec());
             }
         });
         Ok(me)
@@ -141,6 +149,11 @@ impl FakeScreen {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Rotate the picture without reconnecting or sending another hello.
+    pub fn set_landscape(&self, landscape: bool) {
+        self.lock().landscape = landscape;
     }
 
     pub fn addr(&self) -> SocketAddr {

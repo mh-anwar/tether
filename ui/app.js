@@ -361,16 +361,37 @@ async function loadAllOnce() {
 const liveNotes = new Map();
 let loadsInFlight = 0;
 
+// A fresh contacts event can arrive before the previous snapshot returns.
+let contactsRequest = 0;
+let contactsState = 'ready';
+let contactsError = '';
+async function loadContacts() {
+  const id = state.deviceId, request = ++contactsRequest;
+  contactsState = 'loading';
+  if (state.view === 'contacts') renderTools();
+  try {
+    const contacts = await api('contacts', { device: id });
+    if (id !== state.deviceId || request !== contactsRequest) return;
+    state.contacts = contacts;
+    contactsState = 'ready';
+    invalidate('list', 'thread');
+  } catch (e) {
+    if (id !== state.deviceId || request !== contactsRequest) return;
+    contactsState = 'error';
+    contactsError = e.message || String(e);
+  }
+  if (state.view === 'contacts') renderTools();
+}
+
 async function loadDevice() {
   const id = state.deviceId;
   loadsInFlight++;
   try {
-    contactsState = 'loading';
-    const [data, threads, contacts, spam, chats] = await Promise.all([
-      api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }).catch((e) => { contactsError = e.message || String(e); return null; }), api('spam_list', { device: id }), api('chats', { device: id }),
+    const [data, threads, spam, chats, received] = await Promise.all([
+      api('device_data', { device: id }), api('threads', { device: id }), api('spam_list', { device: id }),
+      api('chats', { device: id }), api('received_list'), loadContacts(),
     ]);
     if (state.deviceId !== id) return; // another phone was picked meanwhile
-    const received = await api('received_list');
     state.transfers = [...state.transfers.filter((t) => !t.path), ...received];
     state.battery = data.battery;
     state.signal = data.signal || {};
@@ -380,13 +401,10 @@ async function loadDevice() {
     state.callLog = data.call_log || [];
     state.media = data.media || {};
     state.keyboardActive = data.keyboard_active;
-    state.contacts = contacts || [];
-    contactsState = contacts === null ? 'error' : 'ready';
     state.spam = new Set(spam);
     mergeMessages(threads);
     mergeChats(chats);
   } catch (e) {
-    if (contactsState === 'loading') { contactsState = 'error'; contactsError = e.message || String(e); }
     toast(String(e), 'error');
   } finally {
     if (--loadsInFlight === 0) liveNotes.clear();
@@ -665,7 +683,8 @@ function renderList() {
   // A search looks everywhere; otherwise the list is either the conversations or the Spam folder.
   const items = (q ? allHeads() : state.spamOpen ? allHeads().filter((m) => state.spam.has(m.thread_id)) : heads().filter(inAppFilter)).filter((m) => !q || threadTitle(m.addresses).toLowerCase().includes(q) || (m.body || '').toLowerCase().includes(q));
   swap(list, () => {
-    if (!state.threads.size) {
+    const upcoming = scheduledRows(q);
+    if (!state.threads.size && !upcoming.length) {
       const d = device();
       // Texts take a few seconds to arrive after connecting, so the setup steps sit under the spinner.
       const missing = d?.readiness?.some((f) => f.id === 'texts' && !f.ready);
@@ -685,28 +704,28 @@ function renderList() {
         } }, icon('refresh', 'sm'), 'Ask again') : null);
     }
     clearTimeout(textsWait.timer); textsWait.since = 0;
+    if (!items.length && upcoming.length) return q ? [...upcoming, ...textSearch(q)] : upcoming;
     if (!items.length && !q) return h('div', { class: 'empty' }, h('p', { text: state.spamOpen ? 'No spam.' : state.appFilter ? 'No conversations here yet.' : 'No conversations besides spam.' }));
     if (!items.length) return textSearch(q, h('div', { class: 'empty' }, h('p', { text: `Nothing matches "${state.filter}".` })));
     // The selected conversation is always drawn, however far down it is.
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
     listMore = shown.length < items.length;
     const rows = new Map();
-    const waiting = q ? [] : scheduledHeads();
-    const nodes = [...waiting, ...shown].map((m) => {
+    const nodes = shown.map((m) => {
       const title = threadTitle(m.addresses);
       const unread = isUnread(m) && !state.spam.has(m.thread_id);
       const preview = (q && state.spam.has(m.thread_id) ? 'Spam: ' : '') + (m.type === 2 ? 'You: ' : m.sender ? `${m.sender}: ` : '') + (m.body || attachmentWord(m.attachments));
       const selected = state.selected === m.thread_id;
       const time = shortTime(m.date);
       // Rows that look the same as last time are reused, so one new text builds one row, not all.
-      const sig = `${m._scheduled ? 's' : ''}${m._id}|${state.chats.size > 0}|${title}|${preview}|${time}|${unread}|${selected}`;
+      const sig = `${m._id}|${state.chats.size > 0}|${title}|${preview}|${time}|${unread}|${selected}`;
       const old = listRows.get(m.thread_id);
       const row = old && old.sig === sig ? old : { sig, el: threadRow(m, title, preview, time, unread, selected) };
       rows.set(m.thread_id, row);
       return row.el;
     });
     listRows = rows;
-    return q ? [...nodes, ...textSearch(q)] : nodes;
+    return [...upcoming, ...nodes, ...(q ? textSearch(q) : [])];
   });
 }
 
@@ -724,12 +743,6 @@ function listScroll(e) {
 }
 
 function threadRow(m, title, preview, time, unread, selected) {
-  if (m._scheduled) {
-    return h('button', { class: 'thread-item scheduled-item', role: 'option', 'data-key': `t${m.thread_id}`, 'aria-selected': 'false', onclick: () => openSchedule({ item: m.item }) },
-      h('span', { class: 'avatar' }, icon('clock', 'sm')),
-      h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', text: preview })),
-      h('div', { class: 'meta' }, h('button', { class: 'stamp-btn', 'aria-label': `Cancel the text to ${title}`, onclick: (e) => { e.stopPropagation(); cancelScheduled(m.item); } }, 'Cancel')));
-  }
   return h('button', {
     class: `thread-item ${unread ? 'unread' : ''}`, role: 'option', 'data-key': `t${m.thread_id}`,
     'aria-selected': selected ? 'true' : 'false', onclick: () => selectThread(m.thread_id),
@@ -744,10 +757,14 @@ function threadRow(m, title, preview, time, unread, selected) {
 
 function listKeys(e) {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  const items = [...document.querySelectorAll('.thread-item')];
+  const items = [...e.currentTarget.querySelectorAll('.thread-item:not(:disabled)')];
   const i = items.indexOf(document.activeElement);
   const next = items[e.key === 'ArrowDown' ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1)];
-  if (next) { e.preventDefault(); next.focus(); next.click(); }
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+  // Moving through a list should never open the schedule dialog. Enter activates it.
+  if (!next.classList.contains('scheduled-item')) next.click();
 }
 
 function selectThread(id) {
@@ -888,11 +905,6 @@ function sendingThumb(f) {
 // What was typed into each conversation and not sent, by phone and conversation, so switching
 // conversations or a service restart doesn't lose it.
 const drafts = new Map();
-/** Contacts for the open phone: loading, ready or error, and the error's words. */
-let contactsState = 'ready';
-let contactsError = '';
-/** A text is on its way out. Enter twice in that moment must not send it twice. */
-let sendingNow = false;
 const draftKey = (thread) => `${state.deviceId}|${thread}`;
 function keepDraft(thread, text) {
   if (thread === null || thread === undefined) return;
@@ -925,11 +937,10 @@ async function send(ta) {
   if (attached.some((f) => f.state === 'checking')) return toast('Wait until the attached files are ready', 'error');
   const files = attached.slice();
   if (!body && !files.length) return;
-  if (sendingNow) return;
   let addresses, thread = state.selected;
   const draftThread = thread;
   if (thread === 'new') {
-    addresses = state.newTo;
+    addresses = [...state.newTo];
     if (!addresses.length) return toast('Add who the message is for first', 'error');
     thread = null;
   } else {
@@ -942,25 +953,24 @@ async function send(ta) {
   renderDraftFiles();
   const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending', files };
   state.pending.push(p);
-  sendingNow = true;
   if (thread !== null) renderThreadPane(false);
   else toast('Sending', 'progress', 4000);
   try {
     await api('sms_send', { device: state.deviceId, addresses, body, ...(files.length ? { attachments: files.map((f) => f.path) } : {}) });
   } catch (e) {
-    sendingNow = false;
     p.state = 'failed';
+    if (!state.pending.includes(p)) return;
     if (thread === null) {
       // A new conversation has no thread to show a failed bubble in: put the text back to retry.
       state.pending.splice(state.pending.indexOf(p), 1);
       const box = $('.composer textarea');
+      if (state.selected !== 'new' || addresses.length !== state.newTo.length || addresses.some((n, i) => n !== state.newTo[i])) return toast(String(e), 'error');
       if (box && !box.value) { box.value = body; keepDraft(draftThread, body); }
       if (files.length && !draftFiles().length) { draftFiles().push(...files); renderDraftFiles(); }
     }
     renderThreadPane(false);
     return toast(String(e), 'error');
   }
-  sendingNow = false;
   // No echo in time: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
   // A picture message goes out over mobile data and takes longer than a text.
   setTimeout(() => {
@@ -1053,20 +1063,12 @@ function mediaAction(p, action) {
 // One row at the foot of the sidebar while the phone has something loaded in a player. Clicking
 // the title (or Enter on it) unfolds the position bar and previous/next.
 let mediaOpen = false;
-/** A drag of the position bar is in progress; rebuilding the row would throw it away. */
-let mediaSeeking = false;
-/** Texts scheduled to someone with no conversation yet, shown at the top of the list. */
-function scheduledHeads() {
-  const seen = new Set();
-  return scheduled.items.filter((x) => x.device === state.deviceId && x.thread_id == null && (x.addresses || []).length).filter((x) => {
-    const key = x.addresses.slice().sort().join(',');
-    return seen.has(key) ? false : seen.add(key);
-  }).map((x) => ({ _scheduled: true, thread_id: `sched:${x.id}`, addresses: x.addresses.map((a) => ({ address: a })), body: `Sends ${whenLabel(x.at)}`, date: x.at, item: x }));
-}
+let seekingRange = null;
 function mediaCard() {
   const d = device();
   const p = activePlayer();
-  if (!p || !(d && d.connected)) return null;
+  if (!p || !d?.connected) return null;
+  if (seekingRange?.isConnected) return seekingRange.closest('.media');
   const pos = mediaPosition(p);
   const by = p.artist || p.album || '';
   const toggle = () => { mediaOpen = !mediaOpen; renderRail(); $('[data-key="media-more"]')?.focus(); };
@@ -1077,11 +1079,12 @@ function mediaCard() {
           type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos), 'data-key': 'media-seek',
           disabled: !p.can_seek, 'aria-label': 'Position in the song', 'aria-valuetext': `${clock(pos)} of ${clock(p.length_ms)}`,
           oninput: (e) => { const t = $('.media .pos'); if (t) t.textContent = clock(+e.target.value); },
-          // A drag counts as being in use, so a rebuild while the phone reports progress keeps it.
-          onpointerdown: () => { mediaSeeking = true; },
-          onpointerup: () => { mediaSeeking = false; },
-          onpointercancel: () => { mediaSeeking = false; },
-          onchange: (e) => { mediaSeeking = false; api('media_seek', { device: state.deviceId, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')); },
+          onpointerdown: (e) => {
+            seekingRange = e.currentTarget;
+            seekingRange.setPointerCapture(e.pointerId);
+          },
+          onlostpointercapture: () => { seekingRange = null; invalidate('rail'); },
+          onchange: (e) => api('media_seek', { device: d.id, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')),
         }),
         h('div', { class: 'times' }, h('span', { class: 'pos', text: clock(pos) }), h('span', { text: clock(p.length_ms) }))) : null,
       h('div', { class: 'media-controls' },
@@ -1100,7 +1103,7 @@ function mediaCard() {
 setInterval(() => {
   const p = activePlayer();
   const range = $('.media input[type=range]');
-  if (!p || !p.is_playing || !range || mediaSeeking) return;
+  if (!p || !p.is_playing || !range || seekingRange === range) return;
   const pos = mediaPosition(p);
   range.value = String(pos);
   range.setAttribute('aria-valuetext', `${clock(pos)} of ${clock(p.length_ms)}`);
@@ -1144,15 +1147,14 @@ async function fetchAttachment(a) {
 }
 
 // A picture in a dialog: `buttons` go in its bar, `load` resolves to the element to show.
-function openViewer(label, buttons, load, retry, waiting = 'Getting it from your phone', keys = {}) {
+function openViewer(label, buttons, load, retry, { waiting = 'Getting it from your phone', onkeydown } = {}) {
   const close = () => closeModal();
   const body = h('div', { class: 'viewer-body', 'aria-live': 'polite' }, h('div', { class: 'spinner' }), h('p', { text: waiting }));
   const closeBtn = h('button', { class: 'btn ghost icon-only', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, icon('x'));
   for (const b of buttons) b.disabled = true;
-  openModal(h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+  openModal(h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label, onkeydown },
     h('div', { class: 'viewer-bar' }, buttons, closeBtn), body), 'viewer-backdrop');
   closeBtn.focus();
-  if (keys.onKey) document.querySelector('.viewer')?.addEventListener('keydown', keys.onKey);
   load().then((el) => {
     body.replaceChildren(el);
     for (const b of buttons) b.disabled = false;
@@ -1184,7 +1186,7 @@ function takePhoto() {
     saved = path;
     const preview = await api('photo_preview', { path });
     return h('img', { src: T.core.convertFileSrc(preview), alt: 'Photo from your phone' });
-  }, takePhoto, `Take the photo on ${d.name}`);
+  }, takePhoto, { waiting: `Take the photo on ${d.name}` });
 }
 
 function openAttachment(a) {
@@ -1571,13 +1573,14 @@ function openPhoto(path) {
   };
   const copyBtn = h('button', { class: 'btn', onclick: act('photo_copy', () => toast('Picture copied')) }, icon('copy', 'sm'), 'Copy');
   const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(savedTo(r.path))) }, icon('download', 'sm'), 'Save to Downloads');
-  const step = (by) => { const next = items[at + by]; if (next) { closeModal(); openPhoto(next); } };
   openViewer(photoName(path), [copyBtn, save], async () => {
     const r = await api('photo_get', { device: state.deviceId, path });
     return h('img', { src: T.core.convertFileSrc(r.path), alt: photoName(path) });
-  }, () => openPhoto(path), 'Getting it from your phone', { onKey: (e) => {
-    if (e.key === 'ArrowLeft' && at > 0) { e.preventDefault(); step(-1); }
-    else if (e.key === 'ArrowRight' && at >= 0 && at < items.length - 1) { e.preventDefault(); step(1); }
+  }, () => openPhoto(path), { onkeydown: (e) => {
+    if (at < 0 || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    const next = items[at + (e.key === 'ArrowLeft' ? -1 : 1)];
+    if (next) openPhoto(next);
   } });
 }
 
@@ -2519,7 +2522,7 @@ function receivedFile(path) {
 function onEvent(ev) {
   if (ev.event === 'computer_settings') { openCommandsSettings(); return; }
   if (ev.event === 'send_files') { pickAndSendFiles(); return; }
-  if (ev.event === 'scheduled') { scheduled.items = ev.items || []; invalidate('thread'); return; }
+  if (ev.event === 'scheduled') { scheduled.items = ev.items || []; invalidate('list', 'thread'); return; }
   if (ev.event === 'show_notifications') { showNotifications(); return; }
   // "Send a text" on a missed-call pop-up: a new message to that number.
   if (ev.event === 'compose') { if (ev.number) openNew({ number: ev.number, name: ev.name || '' }); return; }
@@ -2555,7 +2558,7 @@ function onEvent(ev) {
     case 'keyboard_echo': if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Received by your phone'; break;
     case 'battery': state.battery = u; renderRail(); break;
     case 'attachment': waitingAttachments.get(u.unique_identifier)?.resolve(u.path); waitingAttachments.delete(u.unique_identifier); break;
-    case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); if (!mediaSeeking) renderRail(); break;
+    case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); renderRail(); break;
     case 'signal': state.signal = u.signal; renderRail(); break;
     case 'notification': state.notifications[u.id] = u; if (loadsInFlight) liveNotes.set(u.id, u); invalidate('feed', 'rail'); break;
     case 'notification_removed': delete state.notifications[u.id]; if (loadsInFlight) liveNotes.set(u.id, null); replies.delete(u.id); invalidate('feed', 'rail'); break;
@@ -2575,10 +2578,7 @@ function onEvent(ev) {
       if (u.messages.some((m) => m.type === 2)) invalidate('thread');
       invalidate('list', 'rail', 'feed');
       break;
-    case 'contacts':
-      { const id = state.deviceId;
-        api('contacts', { device: id }).then((c) => { if (state.deviceId !== id) return; state.contacts = c; refreshSpam(); invalidate('list', 'thread'); if (state.view === 'contacts') renderTools(); }).catch(() => {}); }
-      break;
+    case 'contacts': loadContacts().then(refreshSpam); break;
     case 'call': state.call = u.state === 'missed' ? null : u; renderRail(); break;
     case 'call_ended': state.call = null; renderRail(); break;
     case 'call_log': onCallLog(u.calls); break;
@@ -2767,7 +2767,7 @@ function renderTools() {
         h('label', { class: 'search' }, icon('search', 'sm'), h('input', { type: 'search', 'data-key': 'contacts-search', 'aria-label': 'Search contacts', placeholder: 'Search names or numbers', value: contactsQuery, oninput: (e) => { contactsQuery = e.target.value; renderTools(); } })),
         contactsState === 'loading' ? h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Loading contacts' }))
           : contactsState === 'error' ? h('div', { class: 'empty' }, icon('alert'), h('p', { text: contactsError || "Your phone didn't share its contacts." }),
-            h('button', { class: 'btn', 'data-key': 'contacts-retry', onclick: () => { contactsState = 'loading'; loadDevice(); } }, icon('refresh', 'sm'), 'Try again'))
+            h('button', { class: 'btn', 'data-key': 'contacts-retry', onclick: loadContacts }, icon('refresh', 'sm'), 'Try again'))
           : !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
             !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
           [...groups].map(([name, numbers]) => h('article', { class: 'contact-card person' }, avatar(name, false, '', numbers[0]?.number), h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
@@ -2861,6 +2861,7 @@ function keyboardKey(e) {
 function resetDeviceState(id) {
   state.deviceId = id; state.threads.clear(); headsCache = null; state.chats = new Map(); state.appFilter = ''; state.spam = new Set(); state.spamOpen = false; state.selected = null; state.pending = []; resetSearch();
   state.battery = null; state.signal = {}; state.media = {}; state.contacts = []; state.notifications = {}; state.keyboardActive = null;
+  seekingRange = null;
   state.newTo = []; state.loadingThread = null;
   photos.status = 'idle'; photos.folders = []; photos.thumbs.clear(); photos.tiles.clear();
   files.generation++; files.device = null; files.entries = []; files.path = '';
@@ -2951,7 +2952,6 @@ async function setCallMute(muted) {
     await api('call_mute', { muted });
     if (calls.status) calls.status.muted = muted;
   } catch (e) {
-    if (contactsState === 'loading') { contactsState = 'error'; contactsError = e.message || String(e); }
     toast(String(e), 'error');
   } finally {
     calls.muting = false;
@@ -3147,7 +3147,7 @@ function dialCommands() {
 // The service holds the schedule, so texts go out with the window closed; this is only the view.
 
 function loadScheduled() {
-  api('scheduled_list').then((items) => { scheduled.items = items; invalidate('thread'); }).catch(() => {});
+  api('scheduled_list').then((items) => { scheduled.items = items; invalidate('list', 'thread'); }).catch(() => {});
   // The palette's quiet mode entry reads the settings.
   if (!settings.data) loadSettings();
 }
@@ -3187,7 +3187,7 @@ function localInputValue(ms) {
 }
 
 /** The schedule dialog: a new text from the composer, or `item` to change. */
-function openSchedule({ body = '', composer = null, item = null }) {
+function openSchedule({ body = '', composer = null, item = null, recipient = '' }) {
   const close = () => closeModal(composer?.isConnected ? composer : $('.composer textarea'));
   let target = null;
   if (!item) {
@@ -3208,6 +3208,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
     value: localInputValue(item ? Math.max(item.at, Date.now() + 60e3) : Date.now() + 3600e3) });
   const buttons = [];
   const pick = async (at) => {
+    if (submit.disabled) return;
     const value = text.value.trim();
     if (!value) { error.textContent = 'Write the message first.'; error.hidden = false; return text.focus(); }
     if (!Number.isFinite(at)) { error.textContent = 'Pick a date and time.'; error.hidden = false; return custom.focus(); }
@@ -3223,7 +3224,7 @@ function openSchedule({ body = '', composer = null, item = null }) {
       catch { scheduled.items = [...scheduled.items.filter((s) => s.id !== saved.id), { ...saved, waiting: false }]; }
       if (composer) { composer.value = ''; composer.style.height = 'auto'; keepDraft(state.selected, ''); }
       close();
-      invalidate('thread');
+      invalidate('list', 'thread');
       toast(`It will send ${whenLabel(saved.at)}`);
     } catch (e) {
       error.textContent = e.message || String(e); error.hidden = false;
@@ -3239,39 +3240,51 @@ function openSchedule({ body = '', composer = null, item = null }) {
       h('b', { text: c.label }), h('span', { text: whenLabel(c.at).replace(/^./, (x) => x.toUpperCase()) })));
   }
   const submit = h('button', { class: 'btn primary', type: 'submit' }, item ? 'Save' : 'Schedule');
-  const cancel = h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel');
+  const cancel = h('button', { class: 'btn ghost', type: 'button', onclick: close }, recipient ? 'Close' : 'Cancel');
+  const remove = recipient ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); cancelScheduled(item); } }, 'Cancel scheduled text') : null;
+  const choices = h('div', { class: 'later-choices' }, buttons);
   buttons.push(submit);
+  if (remove) buttons.push(remove);
   openModal(
     h('form', { class: 'palette schedule-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': item ? 'Change scheduled text' : 'Send later',
       onsubmit: (e) => { e.preventDefault(); pick(new Date(custom.value).getTime()); } },
     h('h2', { text: item ? 'Change scheduled text' : 'Send later' }),
-    text,
-    h('div', { class: 'later-choices' }, buttons.filter((b) => b !== submit)),
+    recipient ? h('p', { text: `To ${recipient}`, dir: 'auto' }) : null,
+    text, choices,
     h('label', { for: 'later-at', class: 'later-custom' }, h('small', { text: 'Or pick a date and time' })),
     h('div', { class: 'field-row' }, custom, submit),
     error,
     h('p', { class: 'hint', text: 'Tether sends it from your phone, even with this window closed. If your phone is out of reach then, it goes out once it is back.' }),
-    h('div', { class: 'dialog-actions' }, cancel)));
+    h('div', { class: 'dialog-actions' }, remove, cancel)));
   (buttons[0] || text).focus();
 }
 
-/** Scheduled texts with no conversation yet: a row in the list, so they can be seen and cancelled. */
-function scheduledRows() {
-  const seen = new Set();
-  return scheduled.items.filter((x) => x.device === state.deviceId && x.thread_id == null).filter((x) => {
-    const key = (x.addresses || []).slice().sort().join(',');
-    return seen.has(key) ? false : seen.add(key);
-  }).map((x) => h('button', { class: 'conv scheduled-conv', 'data-key': `sched-conv-${x.id}`, onclick: () => openScheduled(x) },
-    h('span', { class: 'avatar' }, icon('clock', 'sm')),
-    h('span', { class: 'conv-body' },
-      h('b', { dir: 'auto', text: x.addresses.map(prettyNumber).join(', ') || 'New text' }),
-      h('span', { text: `Sends ${whenLabel(x.at)}` }))));
+function scheduledStatus(s) {
+  if (s.state === 'unsure') return 'Tether stopped while sending this, so it may have gone out. Check on your phone.';
+  if (s.state === 'sending') return 'Sending';
+  if (s.waiting) return 'Waiting for your phone. It sends once your phone is back.';
+  return `Sends ${whenLabel(s.at)}`;
 }
 
-function openScheduled(x) {
-  state.threadId = null;
-  state.draftTo = x.addresses;
-  renderThreadPane();
+// New recipients have no thread in which to show Edit and Cancel. Each scheduled text
+// stays reachable until it can be shown in a real conversation, even with an empty inbox.
+function scheduledRows(q) {
+  if (!q && (state.spamOpen || (state.appFilter && state.appFilter !== 'texts'))) return [];
+  const rows = [];
+  for (const s of scheduled.items) {
+    if (s.device !== state.deviceId || s.thread_id != null) continue;
+    if (allHeads().some((m) => !state.chats.has(m.thread_id) && sameAddrs(s.addresses, m.addresses))) continue;
+    const title = threadTitle(s.addresses.map((address) => ({ address })));
+    if (q && !title.toLowerCase().includes(q) && !s.body.toLowerCase().includes(q)) continue;
+    const status = scheduledStatus(s);
+    rows.push(h('button', {
+      class: 'thread-item scheduled-item', role: 'option', 'aria-selected': 'false', 'data-key': `scheduled-${s.id}`,
+      disabled: s.state === 'sending', title: status, onclick: () => openSchedule({ item: s, recipient: title }),
+    }, h('span', { class: 'avatar' }, icon('clock', 'sm')),
+    h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }),
+      h('div', { class: 'preview', text: status }), h('div', { class: 'preview', dir: 'auto', text: s.body }))));
+  }
+  return rows;
 }
 
 function scheduledNodes(id, msgs) {
@@ -3281,10 +3294,7 @@ function scheduledNodes(id, msgs) {
     .sort((a, b) => a.at - b.at);
   if (!items.length) return [];
   return [h('div', { class: 'day', text: items.length === 1 ? 'Scheduled' : `${items.length} scheduled` }), ...items.map((s) => {
-    const status = s.state === 'unsure' ? 'Tether stopped while sending this, so it may have gone out. Check on your phone.'
-      : s.state === 'sending' ? 'Sending'
-        : s.waiting ? 'Waiting for your phone. It sends once your phone is back.'
-          : `Sends ${whenLabel(s.at)}`;
+    const status = scheduledStatus(s);
     const busy = s.state === 'sending';
     return h('div', { class: `bubble-row out first scheduled ${s.waiting || s.state === 'unsure' ? 'waiting' : ''}`, 'data-key': `sched-${s.id}` },
       h('div', { class: 'bubble', dir: 'auto', text: s.body }),
@@ -3299,7 +3309,7 @@ async function cancelScheduled(s) {
   try {
     await api('schedule_cancel', { id: s.id });
     scheduled.items = scheduled.items.filter((x) => x.id !== s.id);
-    invalidate('thread');
+    invalidate('list', 'thread');
     toast('Scheduled text cancelled');
     $('.composer textarea')?.focus();
   } catch (e) { toast(e.message || String(e), 'error'); }

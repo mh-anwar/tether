@@ -208,11 +208,15 @@ async fn screen_app(sim: Simulator) -> Result<(), Box<dyn std::error::Error + Se
                 let _ = std::fs::remove_file(c);
                 Some(t)
             }) {
-                let mut words = cmd.split_whitespace();
-                if words.next() == Some("confirm-all") {
-                    let allow = words.next() == Some("allow");
-                    screen.set_confirm_all(!allow);
-                    screen.set_confirm_answer(allow);
+                match cmd.trim() {
+                    "landscape" => screen.set_landscape(true),
+                    "portrait" => screen.set_landscape(false),
+                    "confirm-all allow" | "confirm-all deny" => {
+                        let allow = cmd.trim() == "confirm-all allow";
+                        screen.set_confirm_all(!allow);
+                        screen.set_confirm_answer(allow);
+                    }
+                    _ => {}
                 }
             }
             let input = screen.input();

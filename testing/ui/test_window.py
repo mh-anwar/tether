@@ -194,8 +194,18 @@ try:
         wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, ".photo-tile img")) == 5)
         d.find_element(By.XPATH, "//button[@role='tab'][contains(., 'Screenshots')]").click()
         wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, ".photo-tile img")) == 2)
-        d.find_element(By.CSS_SELECTOR, ".photo-tile").click()
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".viewer-body img")))
+        tiles = d.find_elements(By.CSS_SELECTOR, ".photo-tile")
+        names = [tile.get_attribute("aria-label") for tile in tiles]
+        tiles[0].click()
+
+        def picture(index):
+            wait.until(lambda _: d.execute_script("return document.querySelector('.viewer-body img')?.alt") == names[index])
+
+        picture(0)
+        d.switch_to.active_element.send_keys(Keys.ARROW_RIGHT)
+        picture(1)
+        d.switch_to.active_element.send_keys(Keys.ARROW_LEFT)
+        picture(0)
         click("Save to Downloads")
         text_shown("Saved to")
         d.find_element(By.CSS_SELECTOR, ".viewer button[aria-label='Close']").click()
@@ -545,6 +555,68 @@ try:
             "return threadMessages(state.selected).some((m) => m.type === 2 && m.body === 'Sent later by the window test')"
             " && !scheduled.items.length"))
     check("a due scheduled text is sent once", scheduled_text_sends)
+
+    def retry_contacts():
+        # Start at a failed request, then use the real service to recover.
+        d.execute_script(
+            "contactsState = 'error'; contactsError = 'Contacts unavailable'; showView('contacts')")
+        try:
+            text_shown("Contacts unavailable")
+            click("Try again")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".contact-card.person")))
+            assert d.execute_script("return contactsState") == "ready"
+        finally:
+            d.execute_script("showView('messages')")
+    check("retry loads contacts without changing conversations", retry_contacts)
+
+    def scheduled_new_recipient():
+        # With no thread yet, two texts for the same number must be individually reachable.
+        d.execute_script(
+            "return Promise.all(['First note', 'Second note'].map((body, i) => api('schedule_add', {"
+            " device: state.deviceId, thread_id: null, addresses: ['+12025550172'],"
+            " body, at: Date.now() + (i + 2) * 3600e3 })))")
+        rows = ".threads .scheduled-item"
+        wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, rows)) == 2)
+        if SHOTS_WANTED:
+            d.save_screenshot(str(shots_dir() / "scheduled-new.png"))
+
+        def edit(body):
+            wait.until(EC.element_to_be_clickable(
+                (By.XPATH, f"//button[contains(@class, 'scheduled-item')][.//div[text()='{body}']]"))).click()
+            field = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".schedule-dialog textarea")))
+            assert field.get_attribute("value") == body
+            return field
+
+        field = edit("First note")
+        field.clear()
+        field.send_keys("Changed note")
+        d.find_element(By.CSS_SELECTOR, ".schedule-dialog [type=submit]").click()
+        wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".schedule-dialog"))
+        for left, body in enumerate(["Changed note", "Second note"]):
+            edit(body)
+            click("Cancel scheduled text")
+            wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, rows)) == 1 - left)
+        assert d.execute_script("return api('scheduled_list')") == []
+    check("edit and cancel each scheduled text for a new recipient", scheduled_new_recipient)
+
+    def media_seek():
+        d.execute_script(
+            "state.media = {example: {name: 'example', title: 'First track', length_ms: 120000,"
+            " position_ms: 60000, can_seek: true}}; mediaOpen = true; renderRail()")
+        slider = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-key=media-seek]")))
+        try:
+            ActionChains(d).click_and_hold(slider).perform()
+            # Other updates also rerender the sidebar during a drag.
+            assert d.execute_script(
+                "const p = {...activePlayer(), title: 'New track'};"
+                "onEvent({event:'update', device_id:state.deviceId, update:{kind:'media', players:[p]}});"
+                "renderRail(); return arguments[0] === document.querySelector('[data-key=media-seek]')", slider)
+            ActionChains(d).release().perform()
+            text_shown("New track")
+        finally:
+            ActionChains(d).reset_actions()
+            d.execute_script("mediaOpen = false; state.media = {}; renderRail()")
+    check("the media slider stays under the pointer until released", media_seek)
 
     def picture_message():
         # The native file picker can't be driven, so attach the way a drop or the picker ends:

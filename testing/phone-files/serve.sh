@@ -36,4 +36,4 @@ PidFile $S/sshd.pid
 Subsystem sftp internal-sftp
 CFG
 echo "127.0.0.1:$PORT:$USER:$S/root"
-exec /usr/sbin/sshd -D -e -f "$S/sshd_config" 2> "$S/sshd.log"
+exec "$(command -v sshd)" -D -e -f "$S/sshd_config" 2> "$S/sshd.log"

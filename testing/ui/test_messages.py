@@ -207,7 +207,9 @@ try:
     check("a link from an unknown number gets a preview too", stranger_gets_a_preview_too)
 
     def chats_from_other_apps():
-        chat = "com.whatsapp|one|Leo Park"
+        chat = wait.until(lambda _: d.execute_script("""
+          return [...state.chats.values()].find(c => c.app === 'WhatsApp' && c.title === 'Leo Park')?.id
+        """))
         row = f".threads .thread-item[data-key='t{chat}']"
         wait.until(lambda _: css(row))
         note = {"id": "0|com.whatsapp|1|leo", "appName": "WhatsApp", "title": "Leo Park", "text": "Bring the tickets", "isClearable": True,
@@ -262,12 +264,14 @@ try:
 
     def preview_setting():
         d.execute_script("showView('settings'); settings.tab = 'general'; renderSettings();")
-        switch = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-key=set-link_previews]")))
-        assert switch.is_selected(), "previews are on by default"
+        # Opening Settings can refresh the switches while the screenshot is being taken.
+        selector = "[data-key=set-link_previews]"
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+        assert d.execute_script("return document.querySelector(arguments[0]).checked", selector), "previews are on by default"
         if SHOTS_WANTED:
-            d.execute_script("arguments[0].scrollIntoView({block: 'center'})", switch)
+            d.execute_script("document.querySelector(arguments[0]).scrollIntoView({block: 'center'})", selector)
             d.save_screenshot(str(SHOTS / "messages-setting.png"))
-        d.execute_script("arguments[0].click()", switch)
+        wait.until(lambda _: d.find_element(By.CSS_SELECTOR, selector).click() or True)
         cfg = Path(os.environ["XDG_CONFIG_HOME"], "tether/config.json")
         wait.until(lambda _: json.loads(cfg.read_text()).get("link_previews") is False)
         # Off: no cards, and nothing new is fetched.

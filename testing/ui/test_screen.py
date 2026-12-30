@@ -148,6 +148,21 @@ try:
         raise AssertionError("no tap reached the phone")
     check("a click in the Phone screen window is a tap on the phone", tap_reaches_phone)
 
+    def rotate():
+        wid = phone_window()
+        def wide():
+            geo = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", wid], text=True)
+            size = dict(line.split("=", 1) for line in geo.split() if "=" in line)
+            return int(size["WIDTH"]) > int(size["HEIGHT"])
+
+        control = Path(os.environ["FAKE_SCREEN_CONTROL"])
+        control.write_text("landscape")
+        wait.until(lambda _: wide())
+        desktop_shot("screen-landscape.png")
+        control.write_text("portrait")
+        wait.until(lambda _: not wide())
+    check("the same window follows the phone into landscape and back", rotate)
+
     def close_window():
         click_key("close-screen")
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, "[data-key=apps-open-windows]"))

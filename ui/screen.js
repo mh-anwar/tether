@@ -49,17 +49,22 @@ const startWord = (s) => (!s.android || s.android >= 35 ? 'Share screen' : s.and
 // land blind, and a click on the status card's button would be taken for a tap.
 const live = () => last.connected && last.sharing === 'on' && hasPicture;
 
-/** The window follows the phone's shape: portrait stays tall, landscape goes wide. */
-function fitWindow(s) {
-  if (!s.width || !s.height || !window.__TAURI__) return;
-  const scale = Math.min(1, 820 / Math.max(s.width, s.height));
-  window.__TAURI__.webviewWindow.getCurrent().setSize(new window.__TAURI__.dpi.LogicalSize(
-    Math.round(s.width * scale), Math.round(s.height * scale) + 52)).catch(() => {});
+// The phone reports its dimensions once at connection time. Only the live picture
+// reflects a later rotation. Leave a manual resize alone until the next rotation.
+let landscape;
+function fitWindow() {
+  const { naturalWidth: w, naturalHeight: h } = img;
+  if (!live() || !w || !h || !window.__TAURI__ || landscape === (w > h)) return;
+  landscape = w > h;
+  const bar = document.querySelector('.bar').offsetHeight;
+  const scale = Math.min(820 / Math.max(w, h), screen.availWidth / w, (screen.availHeight - bar - 48) / h);
+  const size = new window.__TAURI__.dpi.LogicalSize(Math.round(w * scale), Math.round(h * scale) + bar);
+  window.__TAURI__.window.getCurrentWindow().setSize(size).catch((e) => console.warn('Could not resize the phone window', e));
 }
 
 function render() {
   const s = last;
-  fitWindow(s);
+  fitWindow();
   img.classList.toggle('stale', !live());
   if (!s.connected) {
     setStatus(s.error || 'Connecting to your phone', { busy: !s.error });
@@ -122,6 +127,7 @@ stage.addEventListener('pointerdown', (e) => {
 });
 
 stage.addEventListener('pointerup', (e) => {
+  if (!live()) down = null;
   if (!down) return;
   const p = toPhone(e) || down.p;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
@@ -154,7 +160,7 @@ let pending = '';
 let flushTimer = 0;
 function flushText() {
   clearTimeout(flushTimer);
-  if (pending) send('/input', { type: 'text', text: pending });
+  if (pending && live()) send('/input', { type: 'text', text: pending });
   pending = '';
 }
 

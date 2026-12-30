@@ -7,6 +7,9 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${CARGO_TARGET_DIR:-$ROOT/target}/debug
+if [ "${TETHER_SKIP_PHONE:-0}" != 1 ]; then
+  "$ROOT/testing/ui/require_phone.sh" "$BIN"
+fi
 W=${TETHER_UI_DIR:-/tmp/tether-ui-$USER}
 DISPLAY_NUM=${WD_DISPLAY:-:59}
 PORT=${WD_PORT:-14444}
@@ -30,6 +33,7 @@ fi
 # fake phone doesn't know it) would be picked by later checks that send to the first thread. Start clean.
 # Icons too: the service downloads one only when it isn't on disk, and CI always starts without them.
 # Link previews likewise: test_messages.py counts the fetches.
+rm -f "$W/data/tether/chats.json" "$W/data/tether/spam.json"
 rm -rf "$W/data/tether/cache" "$W/data/tether/scheduled.json" "$W/data/tether/icons" "$W/data/tether/link-previews"
 # Tether Screen: a stand-in app inside the fake phone, never paired at the start, switch off. Link
 # previews at their default.
@@ -78,10 +82,10 @@ export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 # The test drops packets here for the fake phone to send (untrusted text, extra notifications).
 export FAKE_PHONE_CONTROL=$W/phone-control
 rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
-Xvfb "$DISPLAY_NUM" -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
+Xvfb "$DISPLAY_NUM" -dpi 96 -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 for _ in $(seq 100); do [ -S "/tmp/.X11-unix/X${DISPLAY_NUM#:}" ] && break; sleep 0.1; done
 # The phone's file server, once the service has created its key (after the first run).
-if [ -f "$W/data/tether/key.der" ] && [ -x /usr/sbin/sshd ]; then
+if [ -f "$W/data/tether/key.der" ] && command -v sshd >/dev/null; then
   "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-${SFTP_PORT:-2300}}" > "$W/sftp.out" & pids+=($!)
   for _ in $(seq 50); do [ -s "$W/sftp.out" ] && break; sleep 0.1; done
   export FAKE_SFTP=$(head -1 "$W/sftp.out")
