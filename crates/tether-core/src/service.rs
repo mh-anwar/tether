@@ -207,6 +207,16 @@ struct LinkHandle {
     tasks: [JoinHandle<()>; 2],
 }
 
+/// Never advance a user-initiated pairing if its packet didn't even reach the writer.
+fn queue_packet(tx: &mpsc::Sender<Packet>, id: &str, packet: Packet) -> Result<()> {
+    tx.try_send(packet).map_err(|e| match e {
+        mpsc::error::TrySendError::Closed(_) => Error::NotConnected(id.into()),
+        mpsc::error::TrySendError::Full(_) => {
+            Error::Protocol("The phone is busy. Try again in a moment.".into())
+        }
+    })
+}
+
 impl Drop for LinkHandle {
     fn drop(&mut self) {
         // Aborting both halves drops the socket, which closes the connection.
@@ -259,6 +269,12 @@ impl Dev {
 
     fn connected(&self) -> bool {
         self.link.is_some()
+    }
+
+    fn link(&self) -> Result<&LinkHandle> {
+        self.link
+            .as_ref()
+            .ok_or_else(|| Error::NotConnected(self.identity.device_id.clone()))
     }
 }
 
@@ -586,13 +602,11 @@ impl Service {
             drop(devs);
             return self.accept_pair(id);
         }
-        let link = d
-            .link
-            .as_ref()
-            .ok_or_else(|| Error::NotConnected(id.into()))?;
-        let _ = link
-            .tx
-            .try_send(Packet::new(PAIR, json!({"pair": true, "timestamp": ts})));
+        queue_packet(
+            &d.link()?.tx,
+            id,
+            Packet::new(PAIR, json!({"pair": true, "timestamp": ts})),
+        )?;
         d.pair = Pair::RequestedByUs {
             ts,
             at: Instant::now(),
@@ -614,9 +628,7 @@ impl Service {
                 "no pairing request from this device".into(),
             ));
         }
-        if let Some(l) = &d.link {
-            let _ = l.tx.try_send(Packet::new(PAIR, json!({"pair": true})));
-        }
+        queue_packet(&d.link()?.tx, id, Packet::new(PAIR, json!({"pair": true})))?;
         self.inner.become_paired(d);
         let s = self.inner.summary(d);
         drop(devs);
@@ -647,7 +659,6 @@ impl Service {
         Ok(())
     }
 
-    /// Sends a packet to a paired, connected device.
     /// A picture message's full file: the cached copy if there is one, otherwise asks the phone
     /// and returns None; an `Attachment` update follows when it arrives.
     pub fn sms_attachment(
@@ -682,6 +693,7 @@ impl Service {
         Ok(to)
     }
 
+    /// Sends a packet to a paired, connected device.
     pub fn send(&self, id: &str, p: Packet) -> Result<()> {
         let devs = self.inner.lock();
         let d = devs
@@ -690,17 +702,14 @@ impl Service {
         if !matches!(d.pair, Pair::Paired) {
             return Err(Error::NotPaired(id.into()));
         }
-        let l = d
-            .link
-            .as_ref()
-            .ok_or_else(|| Error::NotConnected(id.into()))?;
+        let l = d.link()?;
         if let Some(f) = plugins::off_outgoing(&self.inner.config.features_off, &p.kind) {
             return Err(Error::FeatureOff(f.label()));
         }
         if !accepts(&d.identity, &p.kind) {
             return Err(Error::Unsupported(p.kind));
         }
-        l.tx.try_send(p).map_err(|_| Error::NotConnected(id.into()))
+        queue_packet(&l.tx, id, p)
     }
 
     /// Asks the phone to open its camera; the picture arrives as `Update::PhotoTaken`. Only phones
@@ -895,10 +904,8 @@ impl Inner {
             Pair::RequestedByPeer { ts, .. } => (PairState::RequestedByPeer, Some(ts)),
             Pair::Paired => (PairState::Paired, None),
         };
-        let verification_key = ts.and_then(|ts| {
-            let cert = d.link.as_ref()?.cert.clone();
-            cert::verification_key(&self.cert.cert_der, &cert, ts)
-        });
+        let verification_key = ts
+            .and_then(|ts| cert::verification_key(&self.cert.cert_der, &d.link.as_ref()?.cert, ts));
         DeviceSummary {
             incoming_capabilities: d.identity.incoming_capabilities.clone(),
             outgoing_capabilities: d.identity.outgoing_capabilities.clone(),
@@ -914,15 +921,22 @@ impl Inner {
         }
     }
 
+    fn request_initial_state(&self, peer: &Identity, link: &LinkHandle) {
+        for packet in plugins::on_connected() {
+            if self.may_send(peer, &packet.kind) {
+                if let Err(e) = queue_packet(&link.tx, &peer.device_id, packet) {
+                    debug!("could not request initial state: {e}");
+                    break;
+                }
+            }
+        }
+    }
+
     fn become_paired(&self, d: &mut Dev) {
         d.pair = Pair::Paired;
         if let Some(l) = &d.link {
             d.trusted_cert = Some(l.cert.clone());
-            for p in plugins::on_connected() {
-                if self.may_send(&d.identity, &p.kind) {
-                    let _ = l.tx.try_send(p);
-                }
-            }
+            self.request_initial_state(&d.identity, l);
         }
         self.persist(d);
     }
@@ -1082,11 +1096,7 @@ impl Inner {
         d.last_address = Some(tcp_addr);
         let paired = matches!(d.pair, Pair::Paired);
         if paired {
-            for p in plugins::on_connected() {
-                if self.may_send(&d.identity, &p.kind) {
-                    let _ = handle.tx.try_send(p);
-                }
-            }
+            self.request_initial_state(&d.identity, &handle);
         }
         // Replacing drops the old link, which closes it.
         d.link = Some(handle);
@@ -2426,6 +2436,17 @@ fn reserve_path(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_writer_is_not_a_disconnected_phone() -> Result<()> {
+        let (tx, rx) = mpsc::channel(1);
+        let send = || queue_packet(&tx, "phone", Packet::new(PAIR, json!({"pair":true})));
+        send()?;
+        assert!(matches!(send(), Err(Error::Protocol(_))));
+        drop(rx);
+        assert!(matches!(send(), Err(Error::NotConnected(_))));
+        Ok(())
+    }
 
     #[test]
     fn no_broadcasts_while_a_paired_phone_is_connected() {
