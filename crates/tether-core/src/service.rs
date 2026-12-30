@@ -2386,7 +2386,7 @@ fn safe_file_name(name: &str) -> String {
 /// `supportsPacketType`: only protocol packets and types the peer lists as incoming are sent; the
 /// peer would drop anything else unanswered. A peer that listed nothing (an older or minimal
 /// implementation) gets everything, as on Android while capabilities are unknown.
-fn accepts(peer: &Identity, kind: &str) -> bool {
+pub(crate) fn accepts(peer: &Identity, kind: &str) -> bool {
     kind == PAIR
         || kind == identity::IDENTITY
         || peer.incoming_capabilities.is_empty()

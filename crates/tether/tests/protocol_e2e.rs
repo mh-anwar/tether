@@ -113,6 +113,22 @@ async fn discovery_and_pair_timeout() -> Result<()> {
     Ok(())
 }
 
+async fn next_update(
+    events: &mut tokio::io::Lines<impl tokio::io::AsyncBufRead + Unpin>,
+    kind: &str,
+) -> Result<Value> {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let line = events.next_line().await?.ok_or("event stream closed")?;
+            let mut event: Value = serde_json::from_str(&line)?;
+            if event["update"]["kind"] == kind {
+                return Ok(event["update"].take());
+            }
+        }
+    })
+    .await?
+}
+
 #[tokio::test]
 async fn plugins_and_payloads() -> Result<()> {
     // Clipboard sync off would leave the clipboard out of our capabilities (Settings > Features), so
@@ -331,6 +347,7 @@ async fn plugins_and_payloads() -> Result<()> {
             break;
         }
     }
+    let before_copy = tether_core::packet::now_millis();
     for (kind, body, update) in [
         (
             "kdeconnect.clipboard",
@@ -351,17 +368,20 @@ async fn plugins_and_payloads() -> Result<()> {
     ] {
         eprintln!("stage: incoming {update}");
         sim.send(Packet::new(kind, body)).await?;
-        tokio::time::timeout(WAIT, async {
-            loop {
-                let line = events.next_line().await?.ok_or("event stream closed")?;
-                let event: Value = serde_json::from_str(&line)?;
-                if event["update"]["kind"] == update {
-                    return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
-                }
-            }
-        })
-        .await??;
+        next_update(&mut events, update).await?;
     }
+    // Reconnecting carries the copy time, not the reconnect time, in milliseconds.
+    let after_copy = tether_core::packet::now_millis();
+    sim.disconnect();
+    api.until("devices", json!({}), |v| v[0]["connected"] == false)
+        .await?;
+    sim.reconnect().await?;
+    let update = next_update(&mut events, "clipboard").await?;
+    assert_eq!(update["content"], "phone clip");
+    let timestamp = update["timestamp"]
+        .as_i64()
+        .ok_or("missing clipboard timestamp")?;
+    assert!((before_copy..=after_copy).contains(&timestamp));
     Ok(())
 }
 

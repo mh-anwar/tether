@@ -260,8 +260,15 @@ impl Simulator {
         let task = tokio::spawn(async move {
             let Some(inner) = weak.upgrade() else { return };
             let mut pairing = pairing::Pairing::load(inner.dir.join("paired"));
+            let phone = inner.phone.clone();
+            let sync_clipboard = crate::service::accepts(&l.peer, plugins::CLIPBOARD_CONNECT)
+                && inner
+                    .identity
+                    .outgoing_capabilities
+                    .iter()
+                    .any(|k| k == plugins::CLIPBOARD_CONNECT);
             if pairing.paired() && !reused {
-                scenario::greet(&task_tx).await;
+                scenario::greet(&task_tx, &phone, sync_clipboard).await;
             }
             drop(inner);
             loop {
@@ -279,8 +286,12 @@ impl Simulator {
                             }
                         }
                         if link::write_packet(&mut wr, &out).await.is_err() { break; }
-                        if out.kind == PAIR && pairing.paired() {
-                            scenario::greet(&task_tx).await;
+                        if pairing.paired() {
+                            match out.kind.as_str() {
+                                PAIR => scenario::greet(&task_tx, &phone, sync_clipboard).await,
+                                plugins::CLIPBOARD => phone.lock().unwrap_or_else(|e| e.into_inner()).copy(&out),
+                                _ => {}
+                            }
                         }
                     }
                     line = lines.next_line() => {
@@ -301,10 +312,10 @@ impl Simulator {
                                 break;
                             }
                             if pairing.paired() {
-                                scenario::greet(&task_tx).await;
+                                scenario::greet(&task_tx, &phone, sync_clipboard).await;
                             }
                         } else if pairing.paired() {
-                            scenario::handle(&p, &inner.phone, &task_tx, &inner.tls, &l.peer_cert).await;
+                            scenario::handle(&p, &phone, &task_tx, &inner.tls, &l.peer_cert).await;
                         }
                     }
                 }

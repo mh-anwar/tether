@@ -233,6 +233,28 @@ pub(super) struct Phone {
     notifications: BTreeMap<String, Value>,
     next_id: i64,
     media: Media,
+    clipboard: Option<(String, i64)>,
+}
+
+impl Phone {
+    // kdeconnect-android plugins/clipboard/ClipboardPlugin.kt `onPacketReceived`: a live
+    // copy replaces the clipboard, but a snapshot on connection must not roll it back.
+    pub(super) fn copy(&mut self, packet: &Packet) {
+        let Some(text) = packet.str("content") else {
+            return;
+        };
+        let timestamp = if packet.kind == plugins::CLIPBOARD_CONNECT {
+            let theirs = packet.i64("timestamp").unwrap_or_default();
+            let ours = self.clipboard.as_ref().map_or(0, |(_, ts)| *ts);
+            if !plugins::clipboard_connect_wins(theirs, ours) {
+                return;
+            }
+            theirs
+        } else {
+            now_millis()
+        };
+        self.clipboard = Some((text.to_owned(), timestamp));
+    }
 }
 
 const CONTACTS: &[(&str, &str, &str)] = &[
@@ -439,10 +461,22 @@ pub(super) fn seed() -> Phone {
         msgs,
         notifications,
         media: Media::new(now),
+        clipboard: None,
     }
 }
 
-pub(super) async fn greet(tx: &mpsc::Sender<Packet>) {
+pub(super) async fn greet(tx: &mpsc::Sender<Packet>, phone: &Mutex<Phone>, sync_clipboard: bool) {
+    // ClipboardPlugin.kt `sendConnectPacket`: no snapshot until there has been a copy.
+    if sync_clipboard {
+        let clip = phone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clipboard
+            .clone();
+        if let Some((text, timestamp)) = clip {
+            let _ = tx.send(plugins::clipboard_connect(&text, timestamp)).await;
+        }
+    }
     // The phone's Remote keyboard starts inactive until the user picks it (RemoteKeyboardPlugin).
     let _ = tx
         .send(Packet::new(
@@ -720,6 +754,10 @@ pub(super) async fn handle(
     let out: Vec<Packet> = {
         let mut ph = phone.lock().unwrap_or_else(|e| e.into_inner());
         match p.kind.as_str() {
+            plugins::CLIPBOARD | plugins::CLIPBOARD_CONNECT => {
+                ph.copy(p);
+                vec![]
+            }
             mpris::REQUEST => mpris_request(&mut ph.media, p),
             "kdeconnect.notification.request" if p.bool("request") == Some(true) => ph
                 .notifications
