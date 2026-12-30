@@ -26,27 +26,21 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   agents read sign-in codes in texts; agents may text by exact contact name; Messages on by default;
   Clipboard sync off also blocks `tether clip`; a feature switch restarts the service; Codes shows before
   the phone app is set up.
-- Q62 **Agent codes on the emulator**: ask the Tether app for a code as an agent with "Ask on my phone
-  before an agent gets a code" off (no prompt) and on (prompt; no means no code). Built in #39 and covered
-  by unit tests and the stand-in phone only.
 - [~] Q63 **Phone slow or blank after the service restarts**: battery and signal now return on every new
   connection (#44, 1.3.2), and the phone reconnects within seconds because its address is saved when it
   dials us and Tether dials it back with quick retries (#49, 1.3.3; protocol.md trap 15). 2026-12-13 on the
   owner's laptop with 1.3.3: 6 restarts, each connected with battery, signal and notifications in 1-2.6 s
   (before: 2 of 6 took 17 s, one 37 s). Left: the same with the phone's screen locked (needs wireless
   debugging on for adb). Done when: 2 locked-screen restarts also come back within ~5 s.
-- Q61 **Google Play** (owner wants it soon; plan in the 2026-12-12 chat): a personal Play developer account
-  made after Nov 2023 needs a closed test with 12 testers for 14 days before production; an organisation
-  account (D-U-N-S number) skips that. The app uses the accessibility service for remote control, which
-  Play allows only with a declaration, an in-app disclosure and consent, and review can refuse it; a Play
-  build with codes only (no accessibility) is the low-risk first listing. Internal testing gets the
-  owner's own phone on Play within minutes. Also needed: privacy policy URL, data safety form, foreground
-  service declarations. KDE Connect from the Play Store stays the base for everything else, so Tether
-  works fully without our app being on Play. Waits on the owner: create the developer account.
+- [~] Q61 **Google Play**. The 1.5.1 APK and Play bundle are signed. The full app asks for consent
+  before screen control and opens Android battery settings. Next, confirm access to a Play developer
+  account, check signing continuity and start an internal track (docs/companion-app.md). Before wider
+  release, complete the privacy, data safety, Accessibility and foreground service declarations and any
+  closed test required for production access.
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
-  owner: install the APK (on the 1.3.1 release page), follow the app's four steps and open an app from the
+  owner: install the signed test APK, follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid: see Q69.
 - Q69 **F-Droid** (2026-12-24): recipe, store text and screenshots are ready (docs/fdroid/, docs/companion-app.md
@@ -161,19 +155,6 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   cancel-on-set timerfd) wake it at once, without D-Bus. Left: Wayland clipboard without the 1 s check
   (data-control protocol where offered); hide Flatpak portal shortcuts while Phone apps is off. Check on
   the laptop: suspend and resume, and switching Wi-Fi, still reconnect within seconds.
-- [ ] Q66 **Window tests on NixOS**: since the box moved to NixOS (2026-12-21), `testing/ui/wd.sh` inside
-  `nix-shell` runs, but 22 of 42 checks fail the same way with the old and the new window code (clicks
-  that open the Apps setup, Files (no `/usr/sbin/sshd` for the stand-in sftp server), the drawer's close
-  button over Settings, column drags). WebKitGTK here is 2.54; CI on Ubuntu stays the reference and
-  passes. Done when: the suite passes here, or each remaining failure is explained in docs/gotchas.md.
-- [ ] Q65 **Left from the 2026-12-22 review**: the phone's music row is rebuilt on each media event, which
-  breaks a drag of the seek slider; unpaired links that never ask to pair stay open (now capped at 42, as
-  upstream). Done when: a drag survives a media update, and idle unpaired links close after a while.
-- [ ] Q57 **Flaky tests**: the mDNS test is fixed (#38). `edge_e2e::announcement_from_a_connected_phone_redials`
-  is half-fixed: it now pings until the new link is up, but 2 of 40 heavily loaded runs still timed out
-  after 8 s; next step is keeping the service's log from a failing run. `phone_cancels_mid_request_then_pairs`
-  didn't fail in 104 loaded runs. Done when: each passes 20 runs in a row under load or its race is fixed.
-
 ## Later
 
 - [ ] Q13 **Drag-and-drop send** verified for real (needs a session with a window manager or the owner).
@@ -183,8 +164,6 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   on a pinned app opens it in that app on the phone.
 - [ ] Q16 **Forked Android app** only if a feature can't go through KDE Connect (for example call control
   without Bluetooth).
-- [ ] Q58 **Phone screen window shape**: when the phone rotates, the picture turns but the window keeps
-  its portrait shape, so a landscape picture is small.
 - [ ] Q59 **Flathub polish**: phone notifications through the notification portal instead of
   `--talk-name=org.freedesktop.Notifications` (if it handles inline replies and in-place updates); store
   screenshots as windows at most 1000x700; adb from source (android-tools) for wireless debugging on
@@ -192,23 +171,26 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
 
 ## Later (small leftovers, from the Dec 3 batch)
 
-- [ ] Q45 **Small leftovers**: Contacts page has no loading or error state of its own, and narrow windows
-  show the unread count only in the nav button's spoken name. `apps::close(package)` ignores which phone a
-  window belongs to, and there is no rollback after a failed app update. Simulator: a `clipboard.connect`
-  scenario, and a paired simulator doesn't unpair on `pair:true` with a timestamp as Android does.
-  Calls: `calls::rings_here()` hides KDE Connect's ringing pop-up whenever any phone is ready for calls
-  (needs a matched-phone flag and a `notify.rs` change), a pop-up left over from before a restart has dead
-  buttons, and with calls on two phones "Use this computer" moves the sound of the first call listed.
-  Flatpak: the window's pin button stays hidden until the portal pin works on a real desktop.
-  Done when: each is fixed or dropped with a reason.
-- [ ] Q60 **Leftovers from the 2026-12-12 bug hunt** (#28): Settings > Agents, Recent activity: an entry from an earlier day reads "Yesterday 6:56 PM" and wraps onto two lines in the narrow time column; scheduled texts to a phone without the SMS
-  plugin retry every 5 s (needs a "blocked" state); scheduled texts to a new recipient can't be seen or
-  cancelled in the window; clipboard sync doesn't reconnect after the display goes away; X11 remote input
-  types nothing for newlines and is slow for non-Latin text; desktop players muted for a call stay muted
-  if Tether restarts mid-call; clear the link-preview cache on unpair; arrow keys between pictures in the
-  viewer.
+- [~] Q45 **Small leftovers**. Narrow windows show the unread count only in the navigation button's
+  spoken name. `apps::close(package)` still needs a phone selector. Check Flatpak launcher pinning on a
+  real desktop before exposing its button.
+- [~] Q60 **Desktop follow-ups**. Scheduled texts retry every five seconds on a phone without SMS.
+  Show why delivery is blocked. Reconnect clipboard sync when the display returns, handle newlines
+  and non-Latin text in X11 input, restore desktop players after a mid-call restart and clear the
+  link-preview cache on unpair.
 
 ## Done
+
+- 2026-12-30 (1.5.1 candidate). Q62 tested on the signed app on Android 16 with a simulated paired
+  computer. An agent request returned a test code with confirmation off. With confirmation on,
+  approval sent it and refusal returned no code. Disabling requests while sharing also took effect.
+- Q57 waits for the receiving phone's greeting before testing reconnection. Q65 expires idle unpaired
+  connections and preserves a seek drag through media updates. Q58 resizes the screen window on
+  rotation. Q66 fixes WebDriver coordinates, finds sshd on PATH and checks the simulator up front.
+- Q45 and Q60 partial. Contacts gained loading and retry states, updates can roll back, simulated
+  pairing and clipboard reconnect match the phone, and calls follow the active phone. Scheduled
+  texts without a conversation can be edited and cancelled. Photo navigation and activity times
+  work from the keyboard and in narrow columns respectively.
 
 - 2026-12-13: builds and tests sped up across CI, Cargo, Rust tests, WebDriver window suites and Android
   Gradle (`t3/speed-up-builds-and-tests`): path filters and concurrency cancellation in CI, `rust` job

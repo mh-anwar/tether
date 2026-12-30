@@ -249,10 +249,13 @@ asset protocol.
 ## Chats from other apps (crates/tether/src/chats.rs)
 WhatsApp, Signal and Telegram chats in Messages, built from phone notifications. Each one repeats the messages
 it already showed (`conversation`), so only what follows the known end is added; the same post sent again on
-connecting adds nothing. A chat is known by app, kind and title. Replying uses the notification's reply id, so
-it stops when the notification leaves the phone. Kept in `chats.json` (0600) for 30 days, at most 300 messages
-a chat; turning `chats` off deletes it. In the window a chat is a thread whose id is a string. Its links get no
-preview, and the tray badge doesn't count it.
+connecting adds nothing. The phone's notification key, kind and title identify a chat. The key includes
+the app and distinguishes people with the same name. New chats get opaque UUIDs. Existing IDs stay valid.
+Dismissal clears the reply ID but keeps the notification key for future posts. Older histories that lost
+the key stay readable and separate because a name alone cannot identify a safe reply destination.
+Tether keeps up to 300 messages per chat for 30 days in `chats.json` (0600). Turning `chats` off deletes
+the file. In the window a chat is a thread with a string ID. Its links get no preview, and the tray
+badge excludes it.
 
 ## Spam folder (crates/tether/src/spam.rs)
 The service sorts conversations each time they are asked for: the user's own choice first (`spam.json`,

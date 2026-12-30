@@ -22,16 +22,16 @@ opens on the first step not done yet (`Setup.kt`), read fresh from the phone eve
 front, so a trip to Settings and back moves on by itself:
 
 1. **Install the app.** From the release page (the Apps page sends a direct link to the newest
-   `tether-android.apk`) or, later, F-Droid. Not the Play Store at first: Google reviews accessibility
-   use and expects a stated disability purpose.
+   `tether-android.apk`) or the internal testing track when available. See the checklist below for Play builds.
 2. **Pair it with the computer.** On the Apps page, "Send pairing link" sends a `tetherscreen://` link over
    the existing KDE Connect connection. The stock KDE Connect app opens links it receives with a plain
    VIEW intent; on Android 10+ it can't open them from the background, so it posts a notification "Tap to
    open" (upstream `SharePlugin.receiveUrl` and `IntentHelper.startActivityFromBackgroundOrCreateNotification`,
    kdeconnect-android `8050a94`). The tap opens Tether, which asks "Pair with <computer>?". The phone's
    screen "Step 1 of 4" says what to do on the computer.
-3. **Turn on the accessibility service, once** ("Step 2 of 4"). It is what taps and types for the
-   computer, and it keeps Tether running after a reboot. "Open Accessibility" opens Android's list with
+3. **Choose whether to allow control** ("Step 2 of 4"). The disclosure explains what Tether can read
+   and do. "Not now" leaves two-factor codes available. Even after an upgrade with Accessibility already
+   enabled, screen control waits for "Agree". The service taps and types for the paired computer. "Open Accessibility" opens Android's list with
    Tether's row highlighted where the Settings app supports it; the screen names the list: "Installed
    apps" on Samsung One UI, "Downloaded apps" on Pixel and most others.
    **Android 13+ blocks this switch for apps installed from a browser or file manager** ("Restricted
@@ -48,8 +48,8 @@ front, so a trip to Settings and back moves on by itself:
    share" notification can't show. After two refusals Android stops asking, so the button opens the
    app's notification settings instead.
 5. **Background use** ("Step 4 of 4", skippable). Without it, Doze cuts the app off from Wi-Fi while the
-   phone is idle, and the computer can't connect. One tap shows Android's own "Let app always run in
-   background?" (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). On Samsung the screen also points to Battery >
+   phone is idle, and the computer can't connect. On Android 12 and later, Open settings leads to App info,
+   then Battery > Unrestricted. Older phones use the battery optimization list. On Samsung also check Battery >
    Background usage limits, where "Sleeping apps" and "Deep sleeping apps" must not list Tether.
 6. **Allow sharing when it starts.** Every screen-sharing session needs the phone's consent: a system
    dialog, no way around it for a normal app. Its button says "Start now" up to Android 13, "Start" on
@@ -167,8 +167,8 @@ video frame (a JPEG). Frames over 16 MiB close the connection.
 | kind 2 frames | The screen, while sharing is on |
 
 Two-factor codes (`codes`, `code`, `codes-import`) use the same link and are in authenticator.md. The
-phone's hello lists `features` (`screen` while the accessibility service runs, `codes` while codes are on);
-an app without the field means `["screen"]`.
+phone advertises `screen` when the service runs with consent. `codes` and `debugging` indicate protocol
+support. Permission is checked on the phone. A missing list means `["screen"]`.
 
 ## Video
 
@@ -187,7 +187,8 @@ CPU for compression. ScreenStream (F-Droid) streams the same way. H.264 can be a
 frame kind without changing the rest.
 
 **Frame flow on the computer.** The daemon keeps only the newest frame (a `watch` channel), so a slow
-window drops frames instead of building a delay.
+window drops frames instead of building a delay. The screen window follows the orientation of the
+incoming picture on rotation. Only that window has permission to resize itself.
 
 ## Input
 
@@ -196,8 +197,10 @@ Through the accessibility service, so no Developer options:
 - Taps, touch-and-hold and drags: `dispatchGesture` (API 24) at the 0..1 coordinates times the real
   display size.
 - Back, Home, Recents: `performGlobalAction`.
-- Text: `ACTION_SET_TEXT` on the focused input field (the existing text plus the new characters); Enter is
-  `ACTION_IME_ENTER` (API 30), Backspace removes one character.
+- Android 14+ uses the accessibility input method for text and Backspace. With no input connection,
+  Tether edits the selection in the focused field via `ACTION_SET_TEXT`. Android masks passwords, so
+  the fallback can only continue text entered from the computer in that field. It clears this temporary
+  copy on window or session changes. Enter uses `ACTION_IME_ENTER` (API 30+).
 - Opening an app: `getLaunchIntentForPackage` and `startActivity`. A bound accessibility service may start
   activities from the background (Android's listed exception for services "bound by the system").
 
@@ -248,6 +251,22 @@ adb only, as before.
   reading it off the lock screen can't pair.
 - Input works without screen sharing (the accessibility service taps on its own), so pairing is the
   real permission; that is why the pairing question names the computer and asks for a link just sent.
+
+## Internal testing on Google Play
+
+1. Use the signed `.aab` from the Android workflow artifact. The APK is for direct installation.
+   Verify the package `app.tether.screen` and a version code higher than the previous upload.
+2. Check [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756)
+   before rollout. For an in-place update from the direct APK, use the existing app signing key.
+   A generated, unrelated signing key prevents that upgrade. Keep key material out of build artifacts.
+3. Create an [internal test](https://support.google.com/googleplay/android-developer/answer/9845334),
+   upload the bundle, select testers, then share the opt-in link with them. The build never publishes
+   to Play automatically. Check both a fresh install and an upgrade with an existing pairing.
+4. Try skipping control, granting it later, rotating the phone, locking it mid-session and reconnecting.
+   With a test account, decline and approve a code request, then disable requests during a live session.
+   Verify that texts to new recipients can be found and cancelled before delivery on the desktop.
+
+[Consent screen](screenshots/internal-testing/consent.png) · [Rotation](screenshots/internal-testing/rotation.png) · [Scheduled text](screenshots/internal-testing/scheduled.png)
 
 ## Release and F-Droid
 

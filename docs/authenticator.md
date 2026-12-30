@@ -61,7 +61,7 @@ least 8 characters is required.
 
 - **Secrets stay on the phone.** The vault is a JSON list encrypted with an AES-256-GCM key in the Android
   Keystore, in `noBackupFilesDir/codes.vault`, excluded from cloud backup and device transfer
-  (`data_extraction_rules.xml`, `backup_rules.xml`). The screens that show codes are `FLAG_SECURE`
+  (`data_extraction_rules.xml` and `fullBackupContent="false"`). The screens that show codes are `FLAG_SECURE`
   (no screenshots, blank in Recents; a debug build skips it when `files/allow-screenshots` exists, for
   tests). Copy on the phone marks the clip sensitive.
 - **Codes only cross.** `codes` returns accounts without secrets (and current codes when allowed); `code`
@@ -96,8 +96,10 @@ least 8 characters is required.
 ## Wire protocol
 
 Over the phone app's link (pinned TLS, HMAC handshake: companion-app.md). The phone's hello has
-`features`: `codes` when two-factor codes are on, `screen` when the accessibility service runs. Old apps
-send no `features`; the computer reads that as `["screen"]`.
+a `features` list. `codes` means the app understands code requests. The phone checks the switch on
+each request because the screen session may stay open across a settings change. Switching it off also
+cancels pending confirmations. `screen` requires consent and a running accessibility service. For old
+apps that omit the list the computer assumes `["screen"]`.
 
 | Request | Answer |
 | --- | --- |
@@ -123,7 +125,7 @@ The phone limits code requests to 30 a minute per computer.
 ## Battery
 
 Android stops background apps; a stopped app can't answer the computer. Codes walks the user through
-"Allow background use" (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). Samsung One UI also has "Sleeping apps"
+the same battery settings as screen control. Samsung One UI also has "Sleeping apps"
 and "Deep sleeping apps" (Settings > Battery > Background usage limits); Tether must not be in
 either, and Codes says so. Notifications must be allowed on Android 13+, or the confirm request can't
 show; Codes asks for that too.

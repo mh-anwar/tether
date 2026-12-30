@@ -9,8 +9,12 @@ Traps that already cost time. Add new ones here with the symptom first.
   `Xvfb` and `xdotool` on `PATH` for `testing/ui/wd.sh` (2026-12-22, after the box moved to NixOS).
 - **5-minute rebuild for no reason**: building `-p tether` and `-p tether-app` in separate commands changes
   dependency features, so everything recompiles. Always build them together.
-- **Change not picked up**: `cargo build ... --example fake_phone` builds only the example, not the listed
-  binaries. Build binaries and examples in separate commands.
+- **Window tests start without a phone**. Include both target selectors in the build, e.g.
+  `cargo build -p tether -p tether-app -p tether-core --bins --example fake_phone`. The example
+  selector alone leaves the binaries stale. Use the same `CARGO_TARGET_DIR` for the build and test.
+- **WebDriver clicks miss buttons farther down the window**. WebKitGTK under Xvfb can use 100 DPI
+  while WebDriver coordinates assume 96. Set Xvfb to 96 DPI in both launchers. Changing individual
+  click offsets masks the problem and breaks other displays.
 - **Tests or binaries don't have your change (worktrees sharing one `target/`)**: `cargo test` says
   "Finished" in a fraction of a second and runs old tests. Another checkout built the same crate since,
   and cargo's fingerprint looks at that checkout's files. `touch` the files you changed (for the window,
