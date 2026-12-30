@@ -1,0 +1,379 @@
+//! The tools agents see, what each one needs switched on, and how MCP describes it.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::approval::APPROVAL_WAIT;
+use crate::config::Config;
+
+pub(super) const MAX_RECIPIENTS: usize = 20;
+pub(super) const MAX_TEXT: usize = 5000;
+pub(super) const MAX_CLIPBOARD: usize = 100_000;
+
+/// Which switch in Settings > Agents a tool needs, on top of the main one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Perm {
+    /// The main switch alone: phone status, ring, media, phone apps.
+    Basic,
+    /// "Read messages and notifications" (texts, notifications, contacts).
+    Read,
+    /// "Send texts", with the optional Allow/Deny pop-up.
+    Send,
+    /// "Files and clipboard".
+    Files,
+    /// "Two-factor codes": its own switch, never `Read`, because a code is worth more than the
+    /// messages around it. No pop-up here: the phone itself asks before each code it sends to an
+    /// agent (docs/authenticator.md), whatever its own settings say.
+    Codes,
+    /// "Debug my phone": adb, which can do anything on the phone, so never part of another switch.
+    Debug,
+}
+
+impl Perm {
+    /// The config key and the switch's name in Settings, as the error tells the agent.
+    pub(super) fn switch(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Perm::Basic => None,
+            Perm::Read => Some(("agents_read", "Read messages and notifications")),
+            Perm::Send => Some(("agents_send", "Send texts")),
+            Perm::Files => Some(("agents_files", "Files and clipboard")),
+            Perm::Codes => Some(("agents_codes", "Two-factor codes")),
+            Perm::Debug => Some(("agents_debug", "Debug my phone")),
+        }
+    }
+
+    pub(super) fn allowed(self, cfg: &Config) -> bool {
+        match self {
+            Perm::Basic => true,
+            Perm::Read => cfg.agents_read,
+            Perm::Send => cfg.agents_send,
+            Perm::Files => cfg.agents_files,
+            Perm::Codes => cfg.agents_codes,
+            Perm::Debug => cfg.agents_debug,
+        }
+    }
+}
+
+/// What a tool does to the world, for the MCP annotations clients show and gate on.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Effect {
+    /// Only reads.
+    Reads,
+    /// Adds or starts something (a text, a ring, a file on the phone).
+    Adds,
+    /// Replaces something that was there (the phone's clipboard).
+    Replaces,
+}
+
+pub struct Tool {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub perm: Perm,
+    pub effect: Effect,
+    /// Reaches people or services beyond this computer and the user's own phone.
+    pub open_world: bool,
+    /// The same call twice has no further effect.
+    pub idempotent: bool,
+    /// How long `tether mcp` waits for the service's answer.
+    pub wait: Duration,
+    pub params: Value,
+}
+
+impl Tool {
+    /// The entry in MCP's `tools/list`.
+    pub fn listing(&self) -> Value {
+        json!({
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.params,
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": self.effect == Effect::Reads,
+                "destructiveHint": self.effect == Effect::Replaces,
+                "idempotentHint": self.idempotent,
+                "openWorldHint": self.open_world,
+            },
+        })
+    }
+}
+
+const PHONE_PARAM: &str =
+    "The phone's name, only needed when more than one phone is paired with this computer.";
+
+fn schema(props: Value, required: &[&str]) -> Value {
+    let mut props = props;
+    props["phone"] = json!({"type": "string", "description": PHONE_PARAM});
+    json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
+}
+
+fn limit_param(what: &str, default: usize) -> Value {
+    json!({"type": "integer", "minimum": 1, "maximum": 100, "default": default,
+        "description": format!("How many {what} to return, newest first.")})
+}
+
+/// Every tool, in the order agents see them.
+pub fn tools() -> Vec<Tool> {
+    let t = |name, title, description, perm, effect, params| Tool {
+        name,
+        title,
+        description,
+        perm,
+        effect,
+        open_world: false,
+        idempotent: effect != Effect::Adds,
+        wait: Duration::from_secs(30),
+        params,
+    };
+    vec![
+        t(
+            "phone_status",
+            "Phone status",
+            "The user's paired phones: name, whether connected, battery, mobile signal and what is playing.",
+            Perm::Basic,
+            Effect::Reads,
+            json!({"type": "object", "properties": {}, "additionalProperties": false}),
+        ),
+        t(
+            "recent_notifications",
+            "Recent notifications",
+            "Notifications showing on the phone right now, newest first: app, title, text and time.",
+            Perm::Read,
+            Effect::Reads,
+            schema(json!({"limit": limit_param("notifications", 20)}), &[]),
+        ),
+        t(
+            "list_conversations",
+            "List text conversations",
+            "Text message (SMS/MMS) conversations, newest first, with who they're with and the last message. Use thread_id with read_conversation.",
+            Perm::Read,
+            Effect::Reads,
+            schema(json!({"limit": limit_param("conversations", 20)}), &[]),
+        ),
+        t(
+            "read_conversation",
+            "Read a conversation",
+            "The newest messages of one text conversation, oldest first. Tether keeps the newest 30 of each.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "thread_id": {"type": "integer", "description": "From list_conversations."},
+                    "limit": limit_param("messages", 30),
+                }),
+                &["thread_id"],
+            ),
+        ),
+        t(
+            "list_chats",
+            "List WhatsApp, Signal and Telegram chats",
+            "Chats from WhatsApp, Signal and Telegram that arrived on the phone in the last 30 days, newest first, with the last message. can_reply says whether reply_in_chat works right now. Use chat_id with read_chat and reply_in_chat.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "app": {"type": "string", "enum": ["WhatsApp", "WhatsApp Business", "Signal", "Telegram"], "description": "Only this app's chats."},
+                    "limit": limit_param("chats", 20),
+                }),
+                &[],
+            ),
+        ),
+        t(
+            "read_chat",
+            "Read a chat",
+            "The newest messages of one WhatsApp, Signal or Telegram chat, oldest first. Only what arrived while Tether was connected, and replies sent from Tether: older messages, and what the user wrote on the phone, may be missing.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "chat_id": {"type": "string", "description": "From list_chats."},
+                    "limit": limit_param("messages", 30),
+                }),
+                &["chat_id"],
+            ),
+        ),
+        t(
+            "search_messages",
+            "Search messages",
+            "Finds text messages and WhatsApp, Signal and Telegram messages that contain some words, newest first. Searches what Tether has on this computer, not the phone's whole history.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({
+                    "query": {"type": "string", "minLength": 1, "description": "Words as they appear in the message."},
+                    "limit": limit_param("messages", 20),
+                }),
+                &["query"],
+            ),
+        ),
+        t(
+            "find_contact",
+            "Look up a contact",
+            "Finds the phone's contacts by part of a name or number. Returns names and numbers.",
+            Perm::Read,
+            Effect::Reads,
+            schema(
+                json!({"query": {"type": "string", "minLength": 1, "description": "Part of a name, or at least 3 digits of a number."}}),
+                &["query"],
+            ),
+        ),
+        Tool {
+            open_world: true,
+            wait: Duration::from_secs(APPROVAL_WAIT.as_secs() + 30),
+            ..t(
+                "send_text",
+                "Send a text",
+                "Sends a text message (SMS) from the phone. The user may have to allow each one in a pop-up on this computer; a denied text was not sent, so don't retry it unless the user asks.",
+                Perm::Send,
+                Effect::Adds,
+                schema(
+                    json!({
+                        "to": {"type": "array", "minItems": 1, "maxItems": MAX_RECIPIENTS,
+                            "items": {"type": "string"},
+                            "description": "Phone numbers, or exact contact names. More than one makes a group message."},
+                        "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
+                    }),
+                    &["to", "message"],
+                ),
+            )
+        },
+        Tool {
+            open_world: true,
+            wait: Duration::from_secs(APPROVAL_WAIT.as_secs() + 30),
+            ..t(
+                "reply_in_chat",
+                "Reply in a chat",
+                "Answers a WhatsApp, Signal or Telegram chat through the app on the phone. Works only while the chat's notification is on the phone (can_reply in list_chats), and can't start a new chat. The user may have to allow each one in a pop-up on this computer; a denied reply was not sent, so don't retry it unless the user asks.",
+                Perm::Send,
+                Effect::Adds,
+                schema(
+                    json!({
+                        "chat_id": {"type": "string", "description": "From list_chats."},
+                        "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
+                    }),
+                    &["chat_id", "message"],
+                ),
+            )
+        },
+        t(
+            "get_phone_clipboard",
+            "Read the phone's clipboard",
+            "The text the phone last shared from its clipboard with this computer since Tether started. Android 10 and later only share it when the user taps \"Send clipboard\" in KDE Connect.",
+            Perm::Files,
+            Effect::Reads,
+            schema(json!({}), &[]),
+        ),
+        t(
+            "set_phone_clipboard",
+            "Set the phone's clipboard",
+            "Puts text on the phone's clipboard, replacing what was there, ready to paste.",
+            Perm::Files,
+            Effect::Replaces,
+            schema(
+                json!({"text": {"type": "string", "minLength": 1, "maxLength": MAX_CLIPBOARD}}),
+                &["text"],
+            ),
+        ),
+        Tool {
+            wait: Duration::from_secs(600),
+            ..t(
+                "send_file_to_phone",
+                "Send a file to the phone",
+                "Sends a file from this computer to the phone's Downloads. Answers once the whole file has arrived.",
+                Perm::Files,
+                Effect::Adds,
+                schema(
+                    json!({"path": {"type": "string", "description": "The file's absolute path on this computer."}}),
+                    &["path"],
+                ),
+            )
+        },
+        t(
+            "send_link_to_phone",
+            "Open a link on the phone",
+            "Sends a web link to the phone, which opens it in its browser.",
+            Perm::Files,
+            Effect::Adds,
+            schema(
+                json!({"url": {"type": "string", "description": "Starts with http:// or https://."}}),
+                &["url"],
+            ),
+        ),
+        t(
+            "ring_phone",
+            "Ring the phone",
+            "Makes the phone ring at full volume, even on silent, so the user can find it.",
+            Perm::Basic,
+            Effect::Adds,
+            schema(json!({}), &[]),
+        ),
+        t(
+            "media_control",
+            "Control media on the phone",
+            "Play, pause or skip what is playing on the phone (music, podcasts, videos).",
+            Perm::Basic,
+            Effect::Adds,
+            schema(
+                json!({"action": {"type": "string", "enum": ["play", "pause", "play_pause", "next", "previous"]}}),
+                &["action"],
+            ),
+        ),
+        t(
+            "list_phone_apps",
+            "List phone apps",
+            "The apps on the phone that can open in a window on this computer. Needs phone apps set up on the Apps page of the Tether window.",
+            Perm::Basic,
+            Effect::Reads,
+            schema(json!({}), &[]),
+        ),
+        Tool {
+            // When the phone asks, the person gets a minute to unlock it and answer.
+            wait: Duration::from_secs(90),
+            // A counter-based account gives a new code each time.
+            idempotent: false,
+            ..t(
+                "get_two_factor_code",
+                "Get a two-factor code",
+                "A sign-in code (TOTP or HOTP) from the authenticator in the Tether app on the user's phone, for a service such as GitHub. If the user chose to approve codes on the phone, this waits for their answer; a refused code wasn't sent, so don't ask again unless the user says so. Time-based codes come with the seconds they stay valid.",
+                Perm::Codes,
+                Effect::Reads,
+                // No `phone`: codes come from the one phone paired with the Tether app.
+                json!({"type": "object", "properties": {
+                    "account": {"type": "string", "minLength": 1, "description": "The service or account name, or part of it, like \"github\". When it matches none or several, the error lists the accounts."},
+                }, "required": ["account"], "additionalProperties": false}),
+            )
+        },
+        Tool {
+            wait: crate::apps::DEBUG_WAIT + Duration::from_secs(30),
+            ..t(
+                "debug_phone",
+                "Debug the phone",
+                "Connects to the user's phone over Android's wireless debugging and returns the adb program and serial to use, for developing and testing Android apps: install a build, read logcat, take a screenshot, run shell commands. Tether has already paired the phone, so never run adb pair, adb connect or adb kill-server. Call this again when adb says the device is offline or not found: the serial changes when the phone reconnects.",
+                Perm::Debug,
+                Effect::Adds,
+                // No `phone`: this is the one phone set up for wireless debugging.
+                json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            )
+        },
+        Tool {
+            wait: Duration::from_secs(90),
+            ..t(
+                "open_phone_app",
+                "Open a phone app",
+                "Opens a phone app in its own window on this computer, by name or package.",
+                Perm::Basic,
+                Effect::Adds,
+                schema(
+                    json!({"app": {"type": "string", "minLength": 1, "description": "The app's name (as list_phone_apps gives it) or its package."}}),
+                    &["app"],
+                ),
+            )
+        },
+    ]
+}
+
+pub fn tool(name: &str) -> Option<Tool> {
+    tools().into_iter().find(|t| t.name == name)
+}

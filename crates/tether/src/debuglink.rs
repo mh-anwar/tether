@@ -160,7 +160,7 @@ async fn hold(svc: &Service, server: &str) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    crate::apps::die_with_parent(&mut cmd);
+    crate::apps::windows::die_with_parent(&mut cmd);
     let mut child = cmd.spawn()?;
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())

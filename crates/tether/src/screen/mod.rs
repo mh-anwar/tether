@@ -522,7 +522,7 @@ fn forget_link() {
 /// Forgets the pairing on this computer (the phone keeps its entry until removed there).
 pub fn forget(svc: &Service) -> Result<Value> {
     forget_link();
-    crate::apps::close_screen_windows();
+    crate::apps::windows::close_screen_windows();
     match std::fs::remove_file(pairing_file(svc)) {
         Ok(()) => Ok(json!(true)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!(true)),
@@ -682,7 +682,7 @@ pub async fn open(svc: &Service, package: Option<&str>) -> Result<Value> {
         )
         .await?;
     }
-    let opened = crate::apps::open_screen_window(&l.phone, || spawn_window(svc, &l))?;
+    let opened = crate::apps::windows::open_screen_window(&l.phone, || spawn_window(svc, &l))?;
     Ok(
         json!({"opened": true, "alreadyOpen": !opened && package.is_none(), "sharedScreen": package.is_some()}),
     )
@@ -709,7 +709,7 @@ fn spawn_window(svc: &Service, l: &Link) -> Result<tokio::process::Child> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    crate::apps::die_with_parent(&mut cmd);
+    crate::apps::windows::die_with_parent(&mut cmd);
     cmd.spawn()
         .map_err(|e| anyhow!("Couldn't open the Phone screen window: {e}"))
 }

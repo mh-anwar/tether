@@ -78,7 +78,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     }
     crate::spam::start(&service, cfg.filter_spam);
     crate::tray::start(service.clone());
-    crate::apps::refresh_menu_entries(cfg.features.apps);
+    crate::apps::menu::refresh(cfg.features.apps);
     crate::update::start(cfg.update_url.clone(), cfg.auto_update);
     let path = crate::socket_path();
     // A login service is stopped with SIGTERM; leave no socket behind for clients to hit.
