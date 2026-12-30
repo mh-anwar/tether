@@ -2,8 +2,11 @@
 #![allow(dead_code)]
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
+    io::BufRead,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tether_core::sim::{Result, Simulator};
@@ -166,6 +169,13 @@ impl Daemon {
         self.child = spawn(&self.dir, self.port, self.mdns, &self.env)?;
         self.ready().await
     }
+    /// Asks the service to stop the way systemd does.
+    pub fn terminate(&self) -> Result<()> {
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()?;
+        sent.success().then_some(()).ok_or("kill failed".into())
+    }
     /// Waits for the service to end by itself; its exit status, or None if it's still running.
     pub async fn exited(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
         let end = std::time::Instant::now() + timeout;
@@ -273,6 +283,143 @@ impl Daemon {
             },
         )
         .await?;
+        Ok(())
+    }
+}
+
+/// A pop-up a daemon asked the stand-in desktop to show.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub id: u32,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Notifier {
+    Works,
+    /// Takes the call and never answers it, like a desktop shell that froze.
+    Hangs,
+}
+
+/// A session bus of its own with a stand-in notification server. Pass `address` to the daemon as
+/// `DBUS_SESSION_BUS_ADDRESS`.
+pub struct Desktop {
+    bus: Child,
+    pub address: String,
+    conn: zbus::Connection,
+    shown: Arc<Mutex<Vec<Shown>>>,
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = self.bus.kill();
+        let _ = self.bus.wait();
+    }
+}
+
+struct Server(Arc<Mutex<Vec<Shown>>>, Notifier);
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Server {
+    #[allow(clippy::too_many_arguments)] // The D-Bus method's own signature.
+    async fn notify(
+        &self,
+        _app: String,
+        _replaces: u32,
+        _icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        _hints: HashMap<String, zbus::OwnedVariant>,
+        _timeout: i32,
+    ) -> u32 {
+        let id = {
+            let mut shown = self.0.lock().unwrap();
+            let id = shown.len() as u32 + 1;
+            shown.push(Shown {
+                id,
+                summary,
+                body,
+                actions,
+            });
+            id
+        };
+        if self.1 == Notifier::Hangs {
+            std::future::pending::<()>().await;
+        }
+        id
+    }
+    fn close_notification(&self, _id: u32) {}
+}
+
+impl Desktop {
+    /// None where dbus-daemon isn't installed; the caller skips.
+    pub async fn start(kind: Notifier) -> Result<Option<Desktop>> {
+        let Ok(mut bus) = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("SKIP: dbus-daemon isn't installed");
+            return Ok(None);
+        };
+        let mut address = String::new();
+        std::io::BufReader::new(bus.stdout.take().ok_or("no bus output")?)
+            .read_line(&mut address)?;
+        let address = address.trim().to_string();
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let conn = zbus::conn::Builder::address(address.as_str())
+            .serve_at(
+                "/org/freedesktop/Notifications",
+                Server(shown.clone(), kind),
+            )
+            .name("org.freedesktop.Notifications")
+            .build()
+            .await?;
+        Ok(Some(Desktop {
+            bus,
+            address,
+            conn,
+            shown,
+        }))
+    }
+
+    /// The first pop-up from number `skip` on that `check` accepts.
+    pub async fn pop_up(&self, skip: usize, check: impl Fn(&Shown) -> bool) -> Result<Shown> {
+        for _ in 0..200 {
+            let found = self
+                .shown
+                .lock()
+                .unwrap()
+                .iter()
+                .skip(skip)
+                .find(|s| check(s))
+                .cloned();
+            if let Some(s) = found {
+                return Ok(s);
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        Err(format!("no such pop-up: {:?}", self.shown.lock().unwrap()).into())
+    }
+
+    pub fn count(&self) -> usize {
+        self.shown.lock().unwrap().len()
+    }
+
+    /// Clicks a pop-up's button.
+    pub async fn click(&self, id: u32, action: &str) -> Result<()> {
+        self.conn
+            .emit_signal(
+                None::<()>,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                &(id, action),
+            )
+            .await?;
         Ok(())
     }
 }

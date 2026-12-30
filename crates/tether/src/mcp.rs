@@ -46,12 +46,18 @@ pub async fn run() -> Result<()> {
     });
     let client = Arc::new(Mutex::new(None::<String>));
     let mut running = tokio::task::JoinSet::new();
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    while let Some(line) = lines.next_line().await? {
-        if line.trim().is_empty() {
+    let mut stdin = BufReader::new(tokio::io::stdin());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Bytes, not text: `lines()` fails for good on one line that isn't UTF-8.
+        if stdin.read_until(b'\n', &mut line).await? == 0 {
+            break;
+        }
+        if line.trim_ascii().is_empty() {
             continue;
         }
-        let msg = match serde_json::from_str::<Value>(&line) {
+        let msg = match serde_json::from_slice::<Value>(&line) {
             Ok(Value::Object(m)) => Value::Object(m),
             Ok(_) => {
                 let _ = out.send(error(

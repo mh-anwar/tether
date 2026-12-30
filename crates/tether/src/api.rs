@@ -90,8 +90,9 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         }
     });
     let mut reader = BufReader::new(rd);
-    // A connection that made an agent call belongs to `tether mcp` and may make only those, so a
-    // bug or a changed copy there can't reach settings or the other methods.
+    // A connection that made an agent call belongs to `tether mcp`. It may make only those, so a
+    // bug or a changed copy there can't reach settings or the other methods, and it gets no more
+    // events: they carry texts and notifications whatever Settings > Agents allows.
     let mut agent = false;
     while let Ok(Some(line)) = request_line(&mut reader).await {
         if line.iter().all(u8::is_ascii_whitespace) {
@@ -106,7 +107,11 @@ async fn handle_conn(service: Service, stream: UnixStream) {
                 continue;
             }
         };
-        agent |= method == "agent_call";
+        if method == "agent_call" && !agent {
+            agent = true;
+            forward.abort();
+            forward_ui.abort();
+        }
         if agent && method != "agent_call" {
             let e = "This connection belongs to an agent and can only use agent tools.";
             let _ = tx.send(json!({"id": id, "error": e})).await;
@@ -297,12 +302,12 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "agent_call" => crate::agents::call(svc, p).await,
         "agents_status" => crate::agents::status(),
         "apps_status" => crate::apps::status(svc).await,
-        "apps_pair_qr" => crate::apps::pair_qr(svc),
+        "apps_pair_qr" => crate::apps::pairing::pair_qr(svc),
         "apps_pair_code" => {
             let address = p.get("address").and_then(Value::as_str);
-            crate::apps::pair_code(svc, address, s(p, "code")?).await
+            crate::apps::pairing::pair_code(svc, address, s(p, "code")?).await
         }
-        "apps_cancel" => Ok(crate::apps::cancel()),
+        "apps_cancel" => Ok(crate::apps::pairing::cancel()),
         "update_status" => Ok(crate::update::status()),
         "update_check" => crate::update::check(false).await,
         "update_install" => crate::update::install().await,
@@ -395,25 +400,25 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "schedule_add" => crate::schedule::add(svc, p),
         "schedule_edit" => crate::schedule::edit(p),
         "schedule_cancel" => crate::schedule::cancel(p),
-        "apps_find_port" => Ok(crate::apps::find_pairing_port(svc)),
+        "apps_find_port" => Ok(crate::apps::pairing::find_pairing_port(svc)),
         "apps_doctor" => crate::apps::doctor(svc).await,
-        "apps_download" => crate::apps::download(svc),
+        "apps_download" => crate::apps::helper::download(svc),
         "apps_list" => crate::apps::list(svc).await,
-        "apps_menu" => Ok(crate::apps::menu_entries()),
+        "apps_menu" => Ok(crate::apps::menu::entries()),
         "apps_menu_set" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
             let icon = p.get("icon").and_then(Value::as_str).map(str::to_owned);
             let (package, name) = (s(p, "package")?.to_owned(), s(p, "name")?.to_owned());
             // In the Flatpak this waits on the desktop's portal dialog; keep it off the workers.
             tokio::task::spawn_blocking(move || {
-                crate::apps::set_menu_entry(&package, &name, icon.as_deref(), on)
+                crate::apps::menu::set(&package, &name, icon.as_deref(), on)
             })
             .await?
         }
         "apps_open" => {
             let package = p.get("package").and_then(Value::as_str);
             let title = p.get("title").and_then(Value::as_str).unwrap_or("Phone");
-            crate::apps::open(svc, package, title).await
+            crate::apps::windows::open(svc, package, title).await
         }
         "call_status" => Ok(crate::calls::status()),
         "call_answer" => crate::calls::answer(p.get("id").and_then(Value::as_str))
@@ -449,8 +454,10 @@ async fn call(svc: &Service, method: &str, p: &Value) -> Result<Value> {
         "code_copy" => crate::codes::copy(svc, s(p, "account")?, crate::codes::from(p)).await,
         "codes_import" => crate::codes::import(svc, p).await,
         "codes_scan_screen" => crate::codes::scan_screen(svc).await,
-        "apps_windows" => Ok(crate::apps::windows()),
-        "apps_close" => Ok(crate::apps::close(p.get("package").and_then(Value::as_str))),
+        "apps_windows" => Ok(crate::apps::windows::list()),
+        "apps_close" => Ok(crate::apps::windows::close(
+            p.get("package").and_then(Value::as_str),
+        )),
         _ => {
             // Checked after the method is known, so an unknown method says so rather than asking
             // for a device. No device has the empty id, so a missing one can't reach a phone.

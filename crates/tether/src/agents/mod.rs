@@ -4,395 +4,27 @@
 //! the Allow/Deny pop-up before a text goes out, and the recent-activity list. See docs/agents.md
 //! and docs/decisions.md ("Agents").
 
+mod activity;
+mod approval;
+mod tools;
+
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
-    time::Duration,
 };
 
+use crate::config::Config;
+use activity::{record, Outcome};
 use anyhow::{anyhow, bail, Context, Result};
-use serde::{Deserialize, Serialize};
+use approval::{approve, Declined, CODE_REFUSED};
 use serde_json::{json, Value};
 use tether_core::{
+    packet::now_millis,
     plugins::{self, sms, Update},
     Event, PairState, Service,
 };
-use tracing::{debug, info};
-
-use crate::config::Config;
-
-/// Which switch in Settings > Agents a tool needs, on top of the main one.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Perm {
-    /// The main switch alone: phone status, ring, media, phone apps.
-    Basic,
-    /// "Read messages and notifications" (texts, notifications, contacts).
-    Read,
-    /// "Send texts", with the optional Allow/Deny pop-up.
-    Send,
-    /// "Files and clipboard".
-    Files,
-    /// "Two-factor codes": its own switch, never `Read`, because a code is worth more than the
-    /// messages around it. No pop-up here: the phone itself asks before each code it sends to an
-    /// agent (docs/authenticator.md), whatever its own settings say.
-    Codes,
-    /// "Debug my phone": adb, which can do anything on the phone, so never part of another switch.
-    Debug,
-}
-
-impl Perm {
-    /// The config key and the switch's name in Settings, as the error tells the agent.
-    fn switch(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Perm::Basic => None,
-            Perm::Read => Some(("agents_read", "Read messages and notifications")),
-            Perm::Send => Some(("agents_send", "Send texts")),
-            Perm::Files => Some(("agents_files", "Files and clipboard")),
-            Perm::Codes => Some(("agents_codes", "Two-factor codes")),
-            Perm::Debug => Some(("agents_debug", "Debug my phone")),
-        }
-    }
-
-    fn allowed(self, cfg: &Config) -> bool {
-        match self {
-            Perm::Basic => true,
-            Perm::Read => cfg.agents_read,
-            Perm::Send => cfg.agents_send,
-            Perm::Files => cfg.agents_files,
-            Perm::Codes => cfg.agents_codes,
-            Perm::Debug => cfg.agents_debug,
-        }
-    }
-}
-
-/// What a tool does to the world, for the MCP annotations clients show and gate on.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Effect {
-    /// Only reads.
-    Reads,
-    /// Adds or starts something (a text, a ring, a file on the phone).
-    Adds,
-    /// Replaces something that was there (the phone's clipboard).
-    Replaces,
-}
-
-pub struct Tool {
-    pub name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    pub perm: Perm,
-    pub effect: Effect,
-    /// Reaches people or services beyond this computer and the user's own phone.
-    pub open_world: bool,
-    /// The same call twice has no further effect.
-    pub idempotent: bool,
-    /// How long `tether mcp` waits for the service's answer.
-    pub wait: Duration,
-    pub params: Value,
-}
-
-impl Tool {
-    /// The entry in MCP's `tools/list`.
-    pub fn listing(&self) -> Value {
-        json!({
-            "name": self.name,
-            "title": self.title,
-            "description": self.description,
-            "inputSchema": self.params,
-            "annotations": {
-                "title": self.title,
-                "readOnlyHint": self.effect == Effect::Reads,
-                "destructiveHint": self.effect == Effect::Replaces,
-                "idempotentHint": self.idempotent,
-                "openWorldHint": self.open_world,
-            },
-        })
-    }
-}
-
-const PHONE_PARAM: &str =
-    "The phone's name, only needed when more than one phone is paired with this computer.";
-
-fn schema(props: Value, required: &[&str]) -> Value {
-    let mut props = props;
-    props["phone"] = json!({"type": "string", "description": PHONE_PARAM});
-    json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
-}
-
-fn limit_param(what: &str, default: usize) -> Value {
-    json!({"type": "integer", "minimum": 1, "maximum": 100, "default": default,
-        "description": format!("How many {what} to return, newest first.")})
-}
-
-/// Every tool, in the order agents see them.
-pub fn tools() -> Vec<Tool> {
-    let t = |name, title, description, perm, effect, params| Tool {
-        name,
-        title,
-        description,
-        perm,
-        effect,
-        open_world: false,
-        idempotent: effect != Effect::Adds,
-        wait: Duration::from_secs(30),
-        params,
-    };
-    vec![
-        t(
-            "phone_status",
-            "Phone status",
-            "The user's paired phones: name, whether connected, battery, mobile signal and what is playing.",
-            Perm::Basic,
-            Effect::Reads,
-            json!({"type": "object", "properties": {}, "additionalProperties": false}),
-        ),
-        t(
-            "recent_notifications",
-            "Recent notifications",
-            "Notifications showing on the phone right now, newest first: app, title, text and time.",
-            Perm::Read,
-            Effect::Reads,
-            schema(json!({"limit": limit_param("notifications", 20)}), &[]),
-        ),
-        t(
-            "list_conversations",
-            "List text conversations",
-            "Text message (SMS/MMS) conversations, newest first, with who they're with and the last message. Use thread_id with read_conversation.",
-            Perm::Read,
-            Effect::Reads,
-            schema(json!({"limit": limit_param("conversations", 20)}), &[]),
-        ),
-        t(
-            "read_conversation",
-            "Read a conversation",
-            "The newest messages of one text conversation, oldest first. Tether keeps the newest 30 of each.",
-            Perm::Read,
-            Effect::Reads,
-            schema(
-                json!({
-                    "thread_id": {"type": "integer", "description": "From list_conversations."},
-                    "limit": limit_param("messages", 30),
-                }),
-                &["thread_id"],
-            ),
-        ),
-        t(
-            "list_chats",
-            "List WhatsApp, Signal and Telegram chats",
-            "Chats from WhatsApp, Signal and Telegram that arrived on the phone in the last 30 days, newest first, with the last message. can_reply says whether reply_in_chat works right now. Use chat_id with read_chat and reply_in_chat.",
-            Perm::Read,
-            Effect::Reads,
-            schema(
-                json!({
-                    "app": {"type": "string", "enum": ["WhatsApp", "WhatsApp Business", "Signal", "Telegram"], "description": "Only this app's chats."},
-                    "limit": limit_param("chats", 20),
-                }),
-                &[],
-            ),
-        ),
-        t(
-            "read_chat",
-            "Read a chat",
-            "The newest messages of one WhatsApp, Signal or Telegram chat, oldest first. Only what arrived while Tether was connected, and replies sent from Tether: older messages, and what the user wrote on the phone, may be missing.",
-            Perm::Read,
-            Effect::Reads,
-            schema(
-                json!({
-                    "chat_id": {"type": "string", "description": "From list_chats."},
-                    "limit": limit_param("messages", 30),
-                }),
-                &["chat_id"],
-            ),
-        ),
-        t(
-            "search_messages",
-            "Search messages",
-            "Finds text messages and WhatsApp, Signal and Telegram messages that contain some words, newest first. Searches what Tether has on this computer, not the phone's whole history.",
-            Perm::Read,
-            Effect::Reads,
-            schema(
-                json!({
-                    "query": {"type": "string", "minLength": 1, "description": "Words as they appear in the message."},
-                    "limit": limit_param("messages", 20),
-                }),
-                &["query"],
-            ),
-        ),
-        t(
-            "find_contact",
-            "Look up a contact",
-            "Finds the phone's contacts by part of a name or number. Returns names and numbers.",
-            Perm::Read,
-            Effect::Reads,
-            schema(
-                json!({"query": {"type": "string", "minLength": 1, "description": "Part of a name, or at least 3 digits of a number."}}),
-                &["query"],
-            ),
-        ),
-        Tool {
-            open_world: true,
-            wait: Duration::from_secs(APPROVAL_WAIT.as_secs() + 30),
-            ..t(
-                "send_text",
-                "Send a text",
-                "Sends a text message (SMS) from the phone. The user may have to allow each one in a pop-up on this computer; a denied text was not sent, so don't retry it unless the user asks.",
-                Perm::Send,
-                Effect::Adds,
-                schema(
-                    json!({
-                        "to": {"type": "array", "minItems": 1, "maxItems": MAX_RECIPIENTS,
-                            "items": {"type": "string"},
-                            "description": "Phone numbers, or exact contact names. More than one makes a group message."},
-                        "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
-                    }),
-                    &["to", "message"],
-                ),
-            )
-        },
-        Tool {
-            open_world: true,
-            wait: Duration::from_secs(APPROVAL_WAIT.as_secs() + 30),
-            ..t(
-                "reply_in_chat",
-                "Reply in a chat",
-                "Answers a WhatsApp, Signal or Telegram chat through the app on the phone. Works only while the chat's notification is on the phone (can_reply in list_chats), and can't start a new chat. The user may have to allow each one in a pop-up on this computer; a denied reply was not sent, so don't retry it unless the user asks.",
-                Perm::Send,
-                Effect::Adds,
-                schema(
-                    json!({
-                        "chat_id": {"type": "string", "description": "From list_chats."},
-                        "message": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
-                    }),
-                    &["chat_id", "message"],
-                ),
-            )
-        },
-        t(
-            "get_phone_clipboard",
-            "Read the phone's clipboard",
-            "The text the phone last shared from its clipboard with this computer since Tether started. Android 10 and later only share it when the user taps \"Send clipboard\" in KDE Connect.",
-            Perm::Files,
-            Effect::Reads,
-            schema(json!({}), &[]),
-        ),
-        t(
-            "set_phone_clipboard",
-            "Set the phone's clipboard",
-            "Puts text on the phone's clipboard, replacing what was there, ready to paste.",
-            Perm::Files,
-            Effect::Replaces,
-            schema(
-                json!({"text": {"type": "string", "minLength": 1, "maxLength": MAX_CLIPBOARD}}),
-                &["text"],
-            ),
-        ),
-        Tool {
-            wait: Duration::from_secs(600),
-            ..t(
-                "send_file_to_phone",
-                "Send a file to the phone",
-                "Sends a file from this computer to the phone's Downloads. Answers once the whole file has arrived.",
-                Perm::Files,
-                Effect::Adds,
-                schema(
-                    json!({"path": {"type": "string", "description": "The file's absolute path on this computer."}}),
-                    &["path"],
-                ),
-            )
-        },
-        t(
-            "send_link_to_phone",
-            "Open a link on the phone",
-            "Sends a web link to the phone, which opens it in its browser.",
-            Perm::Files,
-            Effect::Adds,
-            schema(
-                json!({"url": {"type": "string", "description": "Starts with http:// or https://."}}),
-                &["url"],
-            ),
-        ),
-        t(
-            "ring_phone",
-            "Ring the phone",
-            "Makes the phone ring at full volume, even on silent, so the user can find it.",
-            Perm::Basic,
-            Effect::Adds,
-            schema(json!({}), &[]),
-        ),
-        t(
-            "media_control",
-            "Control media on the phone",
-            "Play, pause or skip what is playing on the phone (music, podcasts, videos).",
-            Perm::Basic,
-            Effect::Adds,
-            schema(
-                json!({"action": {"type": "string", "enum": ["play", "pause", "play_pause", "next", "previous"]}}),
-                &["action"],
-            ),
-        ),
-        t(
-            "list_phone_apps",
-            "List phone apps",
-            "The apps on the phone that can open in a window on this computer. Needs phone apps set up on the Apps page of the Tether window.",
-            Perm::Basic,
-            Effect::Reads,
-            schema(json!({}), &[]),
-        ),
-        Tool {
-            // When the phone asks, the person gets a minute to unlock it and answer.
-            wait: Duration::from_secs(90),
-            // A counter-based account gives a new code each time.
-            idempotent: false,
-            ..t(
-                "get_two_factor_code",
-                "Get a two-factor code",
-                "A sign-in code (TOTP or HOTP) from the authenticator in the Tether app on the user's phone, for a service such as GitHub. If the user chose to approve codes on the phone, this waits for their answer; a refused code wasn't sent, so don't ask again unless the user says so. Time-based codes come with the seconds they stay valid.",
-                Perm::Codes,
-                Effect::Reads,
-                // No `phone`: codes come from the one phone paired with the Tether app.
-                json!({"type": "object", "properties": {
-                    "account": {"type": "string", "minLength": 1, "description": "The service or account name, or part of it, like \"github\". When it matches none or several, the error lists the accounts."},
-                }, "required": ["account"], "additionalProperties": false}),
-            )
-        },
-        Tool {
-            wait: crate::apps::DEBUG_WAIT + Duration::from_secs(30),
-            ..t(
-                "debug_phone",
-                "Debug the phone",
-                "Connects to the user's phone over Android's wireless debugging and returns the adb program and serial to use, for developing and testing Android apps: install a build, read logcat, take a screenshot, run shell commands. Tether has already paired the phone, so never run adb pair, adb connect or adb kill-server. Call this again when adb says the device is offline or not found: the serial changes when the phone reconnects.",
-                Perm::Debug,
-                Effect::Adds,
-                // No `phone`: this is the one phone set up for wireless debugging.
-                json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
-            )
-        },
-        Tool {
-            wait: Duration::from_secs(90),
-            ..t(
-                "open_phone_app",
-                "Open a phone app",
-                "Opens a phone app in its own window on this computer, by name or package.",
-                Perm::Basic,
-                Effect::Adds,
-                schema(
-                    json!({"app": {"type": "string", "minLength": 1, "description": "The app's name (as list_phone_apps gives it) or its package."}}),
-                    &["app"],
-                ),
-            )
-        },
-    ]
-}
-
-pub fn tool(name: &str) -> Option<Tool> {
-    tools().into_iter().find(|t| t.name == name)
-}
-
-const MAX_RECIPIENTS: usize = 20;
-const MAX_TEXT: usize = 5000;
-const MAX_CLIPBOARD: usize = 100_000;
-/// How long the Allow/Deny pop-up waits before it counts as Deny.
-pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
+pub use tools::{tool, tools, Tool};
+use tools::{Perm, MAX_CLIPBOARD, MAX_RECIPIENTS, MAX_TEXT};
 
 /// The API method `agent_call`: `{tool, arguments, client}`. Errors are sentences the agent shows
 /// its user, so a turned-off switch says which one.
@@ -409,25 +41,8 @@ pub async fn call(svc: &Service, p: &Value) -> Result<Value> {
         Some(_) => bail!("The arguments must be an object."),
     };
     let cfg = Config::load()?;
-    let refused = if !cfg.agents_enabled {
-        Some(
-            "Agents are turned off in Tether. The user can turn them on in the Tether window, Settings > Agents."
-                .to_string(),
-        )
-    } else if !tool.perm.allowed(&cfg) {
-        tool.perm.switch().map(|(_, label)| {
-            format!("\"{label}\" is off for agents in Tether. The user can turn it on in the Tether window, Settings > Agents.")
-        })
-    } else {
-        None
-    };
-    if let Some(why) = refused {
-        record(
-            &tool,
-            &client,
-            Outcome::Denied,
-            Some(short_reason(&tool, &cfg)),
-        );
+    if let Some((note, why)) = refused(&tool, &cfg) {
+        record(&tool, &client, Outcome::Denied, Some(note));
         bail!(why);
     }
     match run(svc, &tool, &args, &client, &cfg).await {
@@ -437,54 +52,49 @@ pub async fn call(svc: &Service, p: &Value) -> Result<Value> {
         }
         Err(e) if e.is::<Declined>() => {
             record(&tool, &client, Outcome::Denied, Some(e.to_string()));
-            Err(anyhow!(declined_message(&e)))
+            Err(anyhow!(approval::declined_message(&e)))
         }
         Err(e) => {
-            record(
-                &tool,
-                &client,
-                Outcome::Failed,
-                Some(crate::api::human_error(&e)),
-            );
+            record(&tool, &client, Outcome::Failed, failure_note(&tool, &e));
             Err(e)
         }
     }
 }
 
-/// What the activity list says for a refusal by a switch.
-fn short_reason(tool: &Tool, cfg: &Config) -> String {
-    match tool.perm.switch() {
-        _ if !cfg.agents_enabled => "Agents are off".into(),
-        Some((_, label)) => format!("\"{label}\" is off"),
-        None => "Not allowed".into(),
+/// Why a switch refuses this call, in short for the activity list and in full for the agent.
+fn refused(tool: &Tool, cfg: &Config) -> Option<(String, String)> {
+    if !cfg.agents_enabled {
+        return Some((
+            "Agents are off".into(),
+            "Agents are turned off in Tether. The user can turn them on in the Tether window, Settings > Agents.".into(),
+        ));
     }
+    if !tool.perm.allowed(cfg) {
+        let label = tool.perm.label();
+        return Some((
+            format!("\"{label}\" is off"),
+            format!("\"{label}\" is off for agents in Tether. The user can turn it on in the Tether window, Settings > Agents."),
+        ));
+    }
+    let name = tool.feature_off()?;
+    Some((
+        format!("\"{name}\" is turned off"),
+        format!("\"{name}\" is turned off in Tether. The user can turn it on in the Tether window, Settings > Features."),
+    ))
 }
 
-/// The user said no, or couldn't be asked.
-#[derive(Debug)]
-struct Declined(&'static str);
-
-impl std::fmt::Display for Declined {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
+/// Why a call didn't work, for the activity list, which never holds what was read or sent. An error
+/// from a tool that handles messages, contacts, files or accounts can quote them ("No contact is
+/// called ...", the list of accounts), so of those only the phone's own state is kept.
+fn failure_note(tool: &Tool, e: &anyhow::Error) -> Option<String> {
+    use tether_core::Error as E;
+    let phone_state = matches!(
+        e.downcast_ref::<E>(),
+        Some(E::NotConnected(_) | E::NotPaired(_) | E::Timeout | E::FeatureOff(_))
+    );
+    (phone_state || matches!(tool.perm, Perm::Basic | Perm::Debug))
+        .then(|| crate::api::human_error(e))
 }
-
-impl std::error::Error for Declined {}
-
-fn declined_message(e: &anyhow::Error) -> String {
-    match e.downcast_ref::<Declined>().map(|d| d.0) {
-        Some(NO_POPUPS) => "The text wasn't sent: Tether couldn't ask the user, because this desktop shows no pop-ups. The user can turn off \"Ask me before an agent sends a text\" in Settings > Agents.".into(),
-        Some(TIMED_OUT) => "The text wasn't sent: the user didn't answer Tether's pop-up within a minute.".into(),
-        Some(CODE_REFUSED) => "The user didn't allow this code on the phone, or didn't answer there within a minute. It wasn't sent.".into(),
-        _ => "The user denied sending this text. It wasn't sent.".into(),
-    }
-}
-
-const DENIED: &str = "You denied it";
-const TIMED_OUT: &str = "No answer in time";
-const NO_POPUPS: &str = "Couldn't show the pop-up";
-const CODE_REFUSED: &str = "Not allowed on the phone";
 
 /// Always asked as an agent: the phone asks its owner first when "Ask on my phone before an agent
 /// gets a code" is on (docs/authenticator.md). The answer leaves out the next code, which the
@@ -519,15 +129,9 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         return Ok(phone_status(svc));
     }
     if tool.name == "get_two_factor_code" {
-        if !crate::config::running_features().codes {
-            bail!("Two-factor codes are turned off in Tether. The user can turn them on in the Tether window, Settings > Features.");
-        }
         return two_factor_code(svc, text(a, "account")?).await;
     }
     if tool.name == "debug_phone" {
-        if !crate::config::running_features().apps {
-            bail!("Phone apps are turned off in Tether, and debugging needs them. The user can turn them on in the Tether window, Settings > Features.");
-        }
         return crate::apps::debug_connection(svc).await;
     }
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;
@@ -551,7 +155,7 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
                 "thread_id": m.thread_id,
                 "with": people(svc, &dev, m),
                 "last_message": message(svc, &dev, m, false),
-                "unread": m.read == 0 && !from_me(m),
+                "unread": m.read == 0 && !from_me(m.kind),
             })).collect::<Vec<_>>()}))
         }
         "read_conversation" => {
@@ -738,7 +342,7 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
                 found["package"].as_str().unwrap_or(""),
                 found["name"].as_str().unwrap_or(want),
             );
-            let r = crate::apps::open(svc, Some(package), name).await?;
+            let r = crate::apps::windows::open(svc, Some(package), name).await?;
             if r["alreadyOpen"] == true {
                 ok(format!("{name} is already open in its own window."))
             } else {
@@ -836,9 +440,10 @@ fn phone_status(svc: &Service) -> Value {
     json!({"phones": phones})
 }
 
-fn from_me(m: &sms::Message) -> bool {
-    // Android's message types: 1 received, 2 sent, 4 outbox, 5 failed, 6 queued.
-    matches!(m.kind, 2 | 4 | 5 | 6)
+/// Whether the person wrote it, from Android's message type: 1 received, 2 sent, 4 outbox, 5
+/// failed, 6 queued.
+pub(crate) fn from_me(kind: i64) -> bool {
+    matches!(kind, 2 | 4 | 5 | 6)
 }
 
 fn people(svc: &Service, dev: &str, m: &sms::Message) -> Vec<Value> {
@@ -851,11 +456,11 @@ fn people(svc: &Service, dev: &str, m: &sms::Message) -> Vec<Value> {
 /// One message as agents see it; `group` adds who sent each received one.
 fn message(svc: &Service, dev: &str, m: &sms::Message, group: bool) -> Value {
     let mut v = json!({
-        "from_me": from_me(m),
+        "from_me": from_me(m.kind),
         "text": m.body,
         "time": iso_time(m.date),
     });
-    if group && !from_me(m) {
+    if group && !from_me(m.kind) {
         if let Some(a) = m.addresses.first() {
             v["from"] = json!(svc
                 .contact_name(dev, &a.address)
@@ -946,83 +551,6 @@ fn names_of(to: &[(String, Option<String>)]) -> String {
         .join(", ")
 }
 
-/// Asks the user with a desktop pop-up: Allow sends, Deny, closing it, no answer within
-/// `APPROVAL_WAIT` or no notification server all refuse.
-async fn approve(summary: &str, svc: &Service, dev: &str, to: &str, body: &str) -> Result<()> {
-    let phone = svc
-        .devices()
-        .into_iter()
-        .find(|d| d.id == dev)
-        .map(|d| d.name)
-        .unwrap_or_default();
-    let shown: String = body.chars().take(300).collect();
-    let more = if body.chars().count() > 300 {
-        "..."
-    } else {
-        ""
-    };
-    let text = format!("To {} from {phone}:\n{}{more}", escape(to), escape(&shown));
-    let mut n = notify_rust::Notification::new();
-    n.appname("Tether")
-        .summary(summary)
-        .body(&text)
-        .icon(&std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into()))
-        .action("allow", "Allow")
-        .action("deny", "Deny")
-        // Servers that honour it close the pop-up as the wait ends; the rest are closed below.
-        .timeout(notify_rust::Timeout::Milliseconds(
-            APPROVAL_WAIT.as_millis() as u32,
-        ))
-        .hint(notify_rust::Hint::Resident(true));
-    let (id_tx, id_rx) = tokio::sync::oneshot::channel();
-    let answer = tokio::task::spawn_blocking(move || {
-        let handle = match n.show() {
-            Ok(h) => h,
-            Err(e) => {
-                debug!("agent approval pop-up failed: {e}");
-                let _ = id_tx.send(None);
-                return None;
-            }
-        };
-        let _ = id_tx.send(Some(handle.id()));
-        let mut answer = None;
-        handle.wait_for_action(|a| answer = Some(a == "allow"));
-        Some(answer.unwrap_or(false))
-    });
-    let Ok(Some(id)) = id_rx.await else {
-        return Err(Declined(NO_POPUPS).into());
-    };
-    match tokio::time::timeout(APPROVAL_WAIT, answer).await {
-        Ok(Ok(Some(true))) => Ok(()),
-        Ok(_) => Err(Declined(DENIED).into()),
-        Err(_) => {
-            close_popup(id).await;
-            Err(Declined(TIMED_OUT).into())
-        }
-    }
-}
-
-async fn close_popup(id: u32) {
-    let Ok(conn) = crate::bus::session().await else {
-        return;
-    };
-    let _ = conn
-        .call_method(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            Some("org.freedesktop.Notifications"),
-            "CloseNotification",
-            &(id,),
-        )
-        .await;
-}
-
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// The agent's own name for itself (MCP `clientInfo`), kept short and printable: it is shown in
 /// the pop-up and the activity list.
 fn client_name(given: Option<&str>) -> String {
@@ -1056,7 +584,7 @@ pub async fn watch(service: Service) {
                 CLIPBOARDS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(device_id, (content, now_ms()));
+                    .insert(device_id, (content, now_millis()));
             }
             Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
             Err(_) => break,
@@ -1064,78 +592,9 @@ pub async fn watch(service: Service) {
     }
 }
 
-// ---------- recent activity ----------
-
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
-#[serde(rename_all = "snake_case")]
-enum Outcome {
-    Allowed,
-    Denied,
-    /// Allowed, but it didn't work (phone away, bad arguments).
-    Failed,
-}
-
-/// One line of Settings > Agents > Recent activity. Never what was read or sent: only when, who,
-/// which tool and what Tether decided.
-#[derive(Clone, Serialize, Deserialize, Debug)]
-struct Entry {
-    at: i64,
-    client: String,
-    tool: String,
-    title: String,
-    outcome: Outcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-}
-
-const KEEP: usize = 30;
-static ACTIVITY: Mutex<Option<Vec<Entry>>> = Mutex::new(None);
-
-fn activity_path() -> Option<std::path::PathBuf> {
-    Config::load()
-        .ok()
-        .map(|c| c.data_dir.join("agent-activity.json"))
-}
-
-fn with_activity<T>(f: impl FnOnce(&mut Vec<Entry>) -> T) -> T {
-    let mut guard = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
-    let list = guard.get_or_insert_with(|| {
-        activity_path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
-    });
-    f(list)
-}
-
-fn record(tool: &Tool, client: &str, outcome: Outcome, note: Option<String>) {
-    info!("agent \"{client}\": {} {outcome:?}", tool.name);
-    // A failure's reason can quote what the agent passed (a path); keep it short.
-    let note = note.map(|n| n.chars().take(160).collect());
-    let entry = Entry {
-        at: now_ms(),
-        client: client.into(),
-        tool: tool.name.into(),
-        title: tool.title.into(),
-        outcome,
-        note,
-    };
-    let bytes = with_activity(|list| {
-        list.insert(0, entry);
-        list.truncate(KEEP);
-        serde_json::to_vec(list).ok()
-    });
-    if let (Some(path), Some(bytes)) = (activity_path(), bytes) {
-        if let Err(e) = crate::config::write_atomic(&path, &bytes) {
-            debug!("saving agent activity: {e}");
-        }
-    }
-    crate::api::ui_event(json!({"event": "agent_activity"}));
-}
-
 /// The API method `agents_status`, for Settings > Agents: the setup lines and recent activity.
 pub fn status() -> Result<Value> {
-    let activity = with_activity(|l| l.clone());
+    let activity = activity::recent();
     Ok(json!({"setup": setup()?, "activity": activity, "debug": crate::debuglink::status()}))
 }
 
@@ -1187,13 +646,6 @@ pub(crate) fn shell_quote(s: &str) -> String {
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 /// Unix milliseconds as an ISO 8601 UTC time, which agents read without guessing the unit.
 pub(crate) fn iso_time(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
@@ -1218,7 +670,7 @@ pub(crate) fn iso_time(ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{approval::APPROVAL_WAIT, *};
 
     #[test]
     fn times_are_iso_utc() {
