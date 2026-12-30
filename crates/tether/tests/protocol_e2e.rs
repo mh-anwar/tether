@@ -16,13 +16,17 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
         json!({"currentCharge":13}),
     ))
     .await?;
-    // A reply to our ping gives an ordering barrier after the injected untrusted packet.
+    // The daemon answers the unexpected battery packet with pair:false. Don't let that
+    // reply cross our next request or mistake it for the explicit rejection below.
+    sim.wait_for("kdeconnect.pair", json!({"pair":false}), 0, WAIT)
+        .await?;
     assert!(api.device_call(&sim, "ping", json!({})).await.is_err());
     assert!(api.device_call(&sim, "device_data", json!({})).await?["battery"].is_null());
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
+    let mark = sim.received().len();
     api.device_call(&sim, "reject", json!({})).await?;
-    sim.wait_for("kdeconnect.pair", json!({"pair":false}), 0, WAIT)
+    sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
         .await?;
     api.pair_state(&sim, "unpaired").await?;
     api.device_call(&sim, "pair", json!({})).await?;
@@ -30,7 +34,10 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
         .await?;
     sim.reject().await?;
     api.pair_state(&sim, "unpaired").await?;
+    let mark = sim.received().len();
     api.device_call(&sim, "pair", json!({})).await?;
+    sim.wait_for("kdeconnect.pair", json!({"pair":true}), mark, WAIT)
+        .await?;
     sim.accept().await?;
     api.pair_state(&sim, "paired").await?;
     // The phone dialed us without a `tcpPort`, as the real app does; its address must still be
@@ -53,7 +60,10 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
         v[0]["connected"] == true && v[0]["pair"] == "paired"
     })
     .await?;
+    let mark = sim.received().len();
     api.device_call(&sim, "unpair", json!({})).await?;
+    sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
+        .await?;
     api.pair_state(&sim, "unpaired").await?;
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;

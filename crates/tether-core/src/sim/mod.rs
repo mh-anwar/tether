@@ -1,5 +1,6 @@
 //! Scriptable Android protocol peer for integration tests and screenshots.
 //! Each connection records packets before scenario handling, including payload bytes.
+mod pairing;
 mod scenario;
 pub mod screen;
 
@@ -7,6 +8,7 @@ use crate::{
     cert::LocalCert,
     identity::{self, PROTOCOL_VERSION},
     link, payload, plugins,
+    service::PAIR,
     tls::TlsContext,
     Identity, Packet,
 };
@@ -165,7 +167,7 @@ impl Simulator {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .address = Some(addr);
-        self.attach(link).await;
+        self.attach(link);
         Ok(())
     }
     /// Advertise a listener, then accept the daemon's dial (also exercises the opposite TLS role).
@@ -224,11 +226,10 @@ impl Simulator {
                 Err(e) => return Err(e.into()),
             }
         };
-        self.attach(link::accept(tcp, addr, &identity, &self.0.tls).await?)
-            .await;
+        self.attach(link::accept(tcp, addr, &identity, &self.0.tls).await?);
         Ok(())
     }
-    async fn attach(&self, l: link::Link) {
+    fn attach(&self, l: link::Link) {
         let (reused, gen) = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
             let reused = match state.phone_link {
@@ -258,10 +259,8 @@ impl Simulator {
         let task_tx = tx.clone();
         let task = tokio::spawn(async move {
             let Some(inner) = weak.upgrade() else { return };
-            let mut paired = inner.dir.join("paired").exists();
-            let mut requested = false;
-            let mut incoming = false;
-            if paired && !reused {
+            let mut pairing = pairing::Pairing::load(inner.dir.join("paired"));
+            if pairing.paired() && !reused {
                 scenario::greet(&task_tx).await;
             }
             drop(inner);
@@ -272,27 +271,17 @@ impl Simulator {
                         if wr.write_all(&bytes).await.is_err() || wr.flush().await.is_err() { break; }
                     }
                     out = rx.recv() => {
-                        let Some(out) = out else { break };
-                        if out.kind == "kdeconnect.pair" {
-                            let wants = out.bool("pair") == Some(true);
-                            // kdeconnect-android PairingHandler.kt `requestPairing`: a paired
-                            // phone that asks again (reset) is Requested, not Paired, and sends
-                            // nothing else until the desktop answers.
-                            if wants && paired {
-                                incoming = false;
-                                if let Some(inner) = weak.upgrade() {
-                                    let _ = std::fs::remove_file(inner.dir.join("paired"));
-                                }
+                        let Some(mut out) = out else { break };
+                        if out.kind == PAIR {
+                            if let Err(e) = pairing.send(&mut out) {
+                                tracing::warn!("could not save simulated pairing: {e}");
+                                break;
                             }
-                            requested = wants;
-                            // Saying no also ends the desktop's pending request.
-                            if !wants {
-                                incoming = false;
-                            }
-                            paired = requested && incoming;
-                            if paired { scenario::greet(&task_tx).await; }
                         }
                         if link::write_packet(&mut wr, &out).await.is_err() { break; }
+                        if out.kind == PAIR && pairing.paired() {
+                            scenario::greet(&task_tx).await;
+                        }
                     }
                     line = lines.next_line() => {
                         let Ok(Some(line)) = line else { break };
@@ -306,18 +295,15 @@ impl Simulator {
                         }
                         inner.state.lock().unwrap_or_else(|e| e.into_inner()).received.push(received);
                         inner.changed.notify_waiters();
-                        if p.kind == "kdeconnect.pair" {
-                            incoming = p.bool("pair") == Some(true);
-                            // A desktop that says no ends our own pending request too.
-                            if !incoming {
-                                requested = false;
+                        if p.kind == PAIR {
+                            if let Err(e) = pairing.receive(&p) {
+                                tracing::warn!("could not save simulated pairing: {e}");
+                                break;
                             }
-                            paired = incoming && requested;
-                            if paired {
-                                let _ = std::fs::write(inner.dir.join("paired"), b"1");
+                            if pairing.paired() {
                                 scenario::greet(&task_tx).await;
-                            } else if !incoming { let _ = std::fs::remove_file(inner.dir.join("paired")); }
-                        } else if paired {
+                            }
+                        } else if pairing.paired() {
                             scenario::handle(&p, &inner.phone, &task_tx, &inner.tls, &l.peer_cert).await;
                         }
                     }
@@ -338,7 +324,9 @@ impl Simulator {
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         state.tx = Some(tx);
         state.raw = Some(raw_tx);
-        state.task = Some(task);
+        if let Some(old) = state.task.replace(task) {
+            old.abort();
+        }
     }
     /// The phone drops the link itself (Wi-Fi off, app closed) and lets the computer go.
     pub fn disconnect(&self) {
@@ -379,7 +367,7 @@ impl Simulator {
                 };
                 let addr = SocketAddr::new(from.ip(), port);
                 if let Ok(l) = link::connect(addr, &sim.0.identity, &sim.0.tls).await {
-                    sim.attach(l).await;
+                    sim.attach(l);
                 }
             }
         });
@@ -430,25 +418,18 @@ impl Simulator {
             Some(ts) => json!({"pair": true, "timestamp": ts}),
             None => json!({"pair": true}),
         };
-        self.send(Packet::new("kdeconnect.pair", body)).await
+        self.send(Packet::new(PAIR, body)).await
     }
 
     pub async fn pair(&self) -> Result<()> {
-        self.send(Packet::new(
-            "kdeconnect.pair",
-            json!({"pair":true,"timestamp":crate::packet::now_millis()/1000}),
-        ))
-        .await
+        self.pair_at(Some(crate::packet::now_millis() / 1000)).await
     }
     /// Accept a desktop-initiated pairing request.
     pub async fn accept(&self) -> Result<()> {
-        std::fs::write(self.0.dir.join("paired"), b"1")?;
-        self.pair().await
+        self.pair_at(None).await
     }
     pub async fn unpair(&self) -> Result<()> {
-        let _ = std::fs::remove_file(self.0.dir.join("paired"));
-        self.send(Packet::new("kdeconnect.pair", json!({"pair":false})))
-            .await
+        self.send(Packet::new(PAIR, json!({"pair":false}))).await
     }
     pub async fn reject(&self) -> Result<()> {
         self.unpair().await

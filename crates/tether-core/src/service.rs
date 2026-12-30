@@ -2394,7 +2394,7 @@ fn accepts(peer: &Identity, kind: &str) -> bool {
 }
 
 /// Pair requests carry the sender's clock; untrusted, so no arithmetic that can overflow.
-fn clock_close_enough(ts: i64) -> bool {
+pub(crate) fn clock_close_enough(ts: i64) -> bool {
     now_secs().abs_diff(ts) <= PAIR_MAX_SKEW_SECS.unsigned_abs()
 }
 
