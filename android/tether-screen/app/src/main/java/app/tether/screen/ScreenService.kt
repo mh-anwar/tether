@@ -56,6 +56,7 @@ class ScreenService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        clearTyping()
         if (bound === this) bound = null
         if (instance === this) {
             instance = null
@@ -66,7 +67,13 @@ class ScreenService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // A different app or window must never inherit the previous field's contents.
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = clearTyping()
+
+    @Synchronized
+    fun clearTyping() {
+        password = null
+    }
 
     override fun onInterrupt() {}
 
@@ -221,8 +228,9 @@ class ScreenService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        password = if (node.isPassword) node to text else null
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val changed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        password = if (changed && node.isPassword) node to text else null
+        if (!changed) return
         val sel = Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)

@@ -23,7 +23,7 @@ import android.util.Log
  * and only a visible service may keep a listening socket for hours. Type "connectedDevice": the
  * computer is a paired device on the network (CHANGE_NETWORK_STATE satisfies the type's rule), and
  * unlike "dataSync" it has no daily time limit (Android 15). Samsung's battery manager still stops
- * apps it thinks are unused, so the Codes screen asks for the battery-optimisation exemption.
+ * apps it thinks are unused, so the Codes screen links to the background battery settings.
  */
 class LinkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

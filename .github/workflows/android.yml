@@ -63,7 +63,7 @@ jobs:
           fi
       - name: Build, unit tests and lint
         # PRs build the installable debug APK + unit tests + lint (skipping R8 release and duplicate
-        # lintRelease). Pushes to main, tags and manual runs build the minified release APK + tests +
+        # lintRelease). Pushes to main, tags and manual runs build the release APK and bundle + tests +
         # lintRelease (skipping debug APK and duplicate lintDebug / lintVitalAnalyzeRelease).
         env:
           TETHER_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.TETHER_SCREEN_KEYSTORE_PASSWORD }}
@@ -73,7 +73,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
           else
-            ./gradlew --no-daemon assembleRelease testDebugUnitTest lintRelease -x lintVitalAnalyzeRelease
+            ./gradlew --no-daemon assembleRelease bundleRelease testDebugUnitTest lintRelease -x lintVitalAnalyzeRelease
           fi
       - name: Collect
         id: collect
@@ -88,16 +88,21 @@ jobs:
           else
             apk=app/build/outputs/apk/release
             version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
-            apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+            apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             if [ -f "$apk/app-release.apk" ]; then
               "$apksigner" verify --print-certs "$apk/app-release.apk" | grep -v -i "^warning"
               cp "$apk/app-release.apk" "$out/tether-android.apk"
+              # Keep the Play bundle in the build artifact. Only the APK goes on the release page.
+              bundle=app/build/outputs/bundle/release/app-release.aab
+              # jarsigner also exits successfully for an unsigned archive.
+              jarsigner -J-Duser.language=en -verify "$bundle" | grep -F 'jar verified.'
+              cp "$bundle" "$out/tether-android-$version.aab"
             else
               cp "$apk/app-release-unsigned.apk" "$out/tether-android-$version-unsigned.apk"
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          (cd "$out" && sha256sum *.apk | tee SHA256SUMS-android)
+          (cd "$out" && sha256sum tether-android* | tee SHA256SUMS-android)
       - uses: actions/upload-artifact@v4
         with:
           name: tether-android-apk

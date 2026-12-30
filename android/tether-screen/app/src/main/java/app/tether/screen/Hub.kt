@@ -140,6 +140,7 @@ object Hub {
     fun unwatch(s: Session? = null) {
         s?.let { refused.remove(it.desktop.fp) }
         if (watchers() == 0) {
+            ScreenService.instance?.clearTyping()
             main.removeCallbacks(stopLater)
             main.postDelayed(stopLater, LINGER_MS)
             CaptureService.watchersChanged()

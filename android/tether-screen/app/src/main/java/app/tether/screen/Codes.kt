@@ -41,6 +41,8 @@ object Codes {
 
     fun handle(ctx: Context, desktop: Desktop, msg: JSONObject, reply: (JSONObject) -> Unit) {
         fun fail(text: String, extra: JSONObject = JSONObject()) = reply(extra.put("ok", false).put("error", text))
+        // Screen control can keep the same connection open after code access is switched off.
+        if (!Vault.enabled(ctx)) return fail(ctx.getString(R.string.codes_disabled))
         val accounts = try {
             Vault.accounts(ctx)
         } catch (e: IllegalStateException) {
@@ -80,7 +82,7 @@ object Codes {
                 if (!mustConfirm) send()
                 else if (!Confirm.canAsk(ctx)) fail(ctx.getString(R.string.codes_cant_ask))
                 else Confirm.ask(ctx, desktop, a, from) { yes ->
-                    if (yes) send() else fail("Not allowed on the phone.", JSONObject().put("denied", true))
+                    if (yes && Vault.enabled(ctx)) send() else fail("Not allowed on the phone.", JSONObject().put("denied", true))
                 }
             }
             "codes-import" -> {
@@ -130,6 +132,10 @@ object Codes {
                         .put("error", if (r.wrong) "That password doesn't open this ${r.format} export." else "This ${r.format} export is protected with a password."),
                 )
                 is Importer.Result.Accounts -> {
+                    if (!Vault.enabled(ctx)) {
+                        reply(out.put("ok", false).put("error", ctx.getString(R.string.codes_disabled)))
+                        return
+                    }
                     val list = JSONArray()
                     val saved = Vault.identities(ctx)
                     var fresh = 0
@@ -175,6 +181,10 @@ object Confirm {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         return nm.areNotificationsEnabled() &&
             nm.getNotificationChannel(ConfirmActivity.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun cancelAll(ctx: Context) {
+        waiting.keys.forEach { decide(ctx, it, false) }
     }
 
     fun get(id: Int): Request? = waiting[id]

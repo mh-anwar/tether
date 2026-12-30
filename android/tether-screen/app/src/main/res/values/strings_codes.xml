@@ -62,8 +62,6 @@
 
     <string name="codes_no_computer">To see these codes on your computer, pair this app with Tether there first: open Tether\'s main screen for the steps.</string>
     <string name="codes_battery_title">Let your computer reach this phone</string>
-    <string name="codes_battery">To keep Tether running in the background, tap Battery, then Unrestricted.</string>
-    <string name="codes_battery_legacy">To keep Tether running in the background, select Tether and choose Don\'t optimize.</string>
     <string name="codes_battery_allow">Allow background use</string>
     <string name="codes_notify_title">Allow notifications</string>
     <string name="codes_notify">When a code request needs your yes, this phone asks with a notification.</string>

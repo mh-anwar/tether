@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package app.tether.screen
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -16,8 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
-import android.os.PowerManager
-import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -31,7 +26,8 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import com.google.zxing.integration.android.IntentIntegrator
+import com.journeyapps.barcodescanner.ScanIntentResult
+import com.journeyapps.barcodescanner.ScanOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,10 +104,16 @@ class CodesActivity : Activity() {
             })
             return
         }
-        val accounts = try {
-            Vault.accounts(this)
-        } catch (e: IllegalStateException) {
-            body.addView(Ui.text(this, getString(R.string.codes_vault_broken)))
+        val accounts = Vault.snapshot
+        if (accounts == null) {
+            body.addView(Ui.text(this, getString(R.string.codes_loading)))
+            Vault.run(this, { Vault.accounts(this) }) { result ->
+                if (locked) return@run
+                if (result.isSuccess) render() else {
+                    body.removeAllViews()
+                    body.addView(Ui.text(this, getString(R.string.codes_vault_broken)))
+                }
+            }
             return
         }
         setup()
@@ -159,29 +161,17 @@ class CodesActivity : Activity() {
             return
         }
         if (!Vault.enabled(this)) return
-        val pm = getSystemService(PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+        if (!Setup.backgroundAllowed(this)) {
             body.addView(Ui.heading(this, getString(R.string.codes_battery_title)))
-            body.addView(Ui.text(this, getString(R.string.codes_battery)))
-            body.addView(Ui.secondary(this, getString(R.string.codes_battery_allow)) { askBattery() })
+            body.addView(Ui.text(this, Setup.backgroundHow(this)))
+            body.addView(Ui.secondary(this, getString(R.string.codes_battery_allow)) { Setup.askBackground(this) })
         }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (!Setup.notificationsAllowed(this)) {
             body.addView(Ui.heading(this, getString(R.string.codes_notify_title)))
             body.addView(Ui.text(this, getString(R.string.codes_notify)))
             body.addView(Ui.secondary(this, getString(R.string.codes_notify_allow)) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+                Setup.askNotifications(this)
             })
-        }
-    }
-
-    @SuppressLint("BatteryLife")
-    private fun askBattery() {
-        // The exemption is what keeps Samsung and others from stopping the service; F-Droid allows
-        // asking for it directly, and it is the reason this app holds the permission.
-        try {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        } catch (e: Exception) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
     }
 
@@ -279,15 +269,28 @@ class CodesActivity : Activity() {
     }
 
     private fun tapped(a: Account, view: TextView) {
-        val code = if (a.kind == "hotp") {
-            (Vault.nextHotp(this, a.id) ?: return).also {
-                view.tag = it
-                asCode(view, true)
-                view.text = group(it)
-            }
-        } else {
-            a.code(System.currentTimeMillis() / 1000).first
+        if (a.kind != "hotp") {
+            copyCode(a, a.code(System.currentTimeMillis() / 1000).first)
+            return
         }
+        if (!view.isEnabled) return
+        view.isEnabled = false
+        Vault.run(this, { Vault.nextHotp(this, a.id) }) { result ->
+            view.isEnabled = true
+            val code = result.getOrElse { return@run showFailure(it) } ?: return@run
+            if (!view.isAttachedToWindow || !hasWindowFocus() || locked) return@run
+            view.tag = code
+            asCode(view, true)
+            view.text = group(code)
+            copyCode(a, code)
+        }
+    }
+
+    private fun showFailure(error: Throwable) {
+        Toast.makeText(this, error.message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun copyCode(a: Account, code: String) {
         val clip = ClipData.newPlainText(a.label(), code)
         // Android 13+ hides sensitive text in its clipboard preview (ClipDescription.EXTRA_IS_SENSITIVE,
         // spelled out because older versions just ignore it).
@@ -329,7 +332,9 @@ class CodesActivity : Activity() {
             .setView(form(issuer, name))
             .setPositiveButton(R.string.codes_save) { _, _ ->
                 if (issuer.text.isBlank() && name.text.isBlank()) return@setPositiveButton
-                Vault.rename(this, a.id, issuer.text.toString(), name.text.toString())
+                val service = issuer.text.toString()
+                val account = name.text.toString()
+                Vault.run(this, { Vault.rename(this, a.id, service, account) }) { it.onFailure(::showFailure) }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -339,7 +344,9 @@ class CodesActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.codes_delete_title, a.label()))
             .setMessage(R.string.codes_delete_body)
-            .setPositiveButton(R.string.codes_delete) { _, _ -> Vault.remove(this, a.id) }
+            .setPositiveButton(R.string.codes_delete) { _, _ ->
+                Vault.run(this, { Vault.remove(this, a.id) }) { it.onFailure(::showFailure) }
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
@@ -381,9 +388,15 @@ class CodesActivity : Activity() {
                         issuer.text.toString(), name.text.toString(), bytes,
                         algo.selectedItem.toString(), digits.selectedItem.toString().toInt(), period.selectedItem.toString().toInt(), 0,
                     )
-                    val added = Vault.addAll(this, listOf(a))
-                    Toast.makeText(this, getString(if (added == 1) R.string.codes_added_one else R.string.codes_already), Toast.LENGTH_SHORT).show()
-                    d.dismiss()
+                    val button = d.getButton(AlertDialog.BUTTON_POSITIVE)
+                    button.isEnabled = false
+                    Vault.run(this, { Vault.addAll(this, listOf(a)) }) { result ->
+                        button.isEnabled = true
+                        val added = result.getOrElse { return@run showFailure(it) }
+                        val message = if (added == 1) R.string.codes_added_one else R.string.codes_already
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        d.dismiss()
+                    }
                 } catch (e: ImportException) {
                     key.error = e.message
                 }
@@ -393,12 +406,13 @@ class CodesActivity : Activity() {
     }
 
     private fun scan() {
-        IntentIntegrator(this)
-            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+        val scan = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
             .setPrompt(getString(R.string.codes_scan_prompt))
             .setBeepEnabled(false)
             .setOrientationLocked(false)
-            .initiateScan()
+            .createScanIntent(this)
+        startActivityForResult(scan, REQ_SCAN)
     }
 
     private fun pickFile() {
@@ -410,6 +424,7 @@ class CodesActivity : Activity() {
         body.addView(Ui.heading(this, getString(R.string.codes_settings)))
         body.addView(switch(R.string.codes_set_enabled, R.string.codes_set_enabled_hint, Vault.enabled(this)) {
             Vault.setEnabled(this, it)
+            if (!it) Confirm.cancelAll(this)
             LinkService.sync(this)
             render()
         })
@@ -440,7 +455,7 @@ class CodesActivity : Activity() {
     }
 
     private fun exportBackup() {
-        if (Vault.accounts(this).isEmpty()) {
+        if (Vault.snapshot.isNullOrEmpty()) {
             Toast.makeText(this, getString(R.string.codes_backup_nothing), Toast.LENGTH_SHORT).show()
             return
         }
@@ -477,8 +492,8 @@ class CodesActivity : Activity() {
     @Deprecated("Activity results without AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.let { r ->
-            r.contents?.let { scanned(it) }
+        if (requestCode == REQ_SCAN) {
+            ScanIntentResult.parseActivityResult(resultCode, data)?.contents?.let { scanned(it) }
             return
         }
         val uri = data?.data
@@ -495,11 +510,10 @@ class CodesActivity : Activity() {
     }
 
     private fun saveBackup(uri: Uri, password: String) {
-        val accounts = Vault.accounts(this)
         Toast.makeText(this, getString(R.string.codes_backup_saving), Toast.LENGTH_SHORT).show()
         Thread {
             val ok = try {
-                val bytes = Backup.export(accounts, password)
+                val bytes = Backup.export(Vault.accounts(this), password)
                 contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null
             } catch (e: Exception) {
                 false
@@ -549,8 +563,8 @@ class CodesActivity : Activity() {
     }
 
     companion object {
+        private const val REQ_SCAN = 1
         private const val REQ_PICK = 2
         private const val REQ_SAVE = 3
-        private const val REQ_NOTIFY = 4
     }
 }
