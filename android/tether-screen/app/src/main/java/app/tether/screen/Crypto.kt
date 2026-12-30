@@ -2,7 +2,6 @@
 package app.tether.screen
 
 import java.security.SecureRandom
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -62,9 +61,7 @@ object Crypto {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
         c.doFinal(cipherAndTag)
-    } catch (e: AEADBadTagException) {
-        null
-    } catch (e: java.security.GeneralSecurityException) {
+    } catch (_: java.security.GeneralSecurityException) {
         null
     }
 
@@ -75,14 +72,23 @@ object Crypto {
         return c.doFinal(plain)
     }
 
-    /** Memory scrypt may use: 128 * r * N bytes. Aegis uses 32 MiB; a file asking for more is refused. */
     private const val MAX_SCRYPT_BYTES = 256L shl 20
 
-    /** scrypt (RFC 7914). */
-    fun scrypt(password: ByteArray, salt: ByteArray, n: Int, r: Int, p: Int, length: Int): ByteArray {
-        if (n < 2 || n and (n - 1) != 0 || r < 1 || p < 1 || p > 16 || 128L * r * n > MAX_SCRYPT_BYTES) {
+    internal fun checkScrypt(n: Int, r: Int, p: Int) {
+        // Each of V (n), B (p), X and Y holds blocks of 128*r bytes. Reserve room for
+        // the export and the rest of the app. Divide first so the budget can't overflow.
+        val budget = minOf(MAX_SCRYPT_BYTES, Runtime.getRuntime().maxMemory() / 2)
+        if (n < 2 || n and (n - 1) != 0 || r < 1 || p !in 1..16 ||
+            128L * r > budget / (n.toLong() + p + 2)
+        ) {
             throw ImportException("The file asks for settings Tether won't use.")
         }
+    }
+
+    /** scrypt (RFC 7914). */
+    @Synchronized // A backup and an import share the same memory budget.
+    fun scrypt(password: ByteArray, salt: ByteArray, n: Int, r: Int, p: Int, length: Int): ByteArray {
+        checkScrypt(n, r, p)
         val blockInts = 32 * r
         val b = pbkdf2("HmacSHA256", password, salt, 1, p * 128 * r)
         val x = IntArray(blockInts)

@@ -7,7 +7,7 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Opened by the pairing link Tether sends through KDE Connect. Any app or web page could open such
+ * Opened by the pairing link Tether sends through KDE Connect. Any app on this phone could open such
  * a link, so nothing is trusted until the person here taps Allow.
  */
 class PairActivity : Activity() {
@@ -18,6 +18,7 @@ class PairActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent) // so turning the phone keeps showing this computer, not the first one
         show(intent)
     }
 
@@ -43,6 +44,13 @@ class PairActivity : Activity() {
         }
         // An app drawing over this screen must not be able to steer a tap onto Allow.
         allow.filterTouchesWhenObscured = true
+        // Nor may a second link swap the computer under a finger already on its way down.
+        allow.isEnabled = false
+        allow.postDelayed({ allow.isEnabled = true }, SETTLE_MS)
         body.addView(Ui.row(this, allow, Ui.secondary(this, getString(R.string.pair_cancel)) { finish() }))
+    }
+
+    private companion object {
+        const val SETTLE_MS = 700L
     }
 }

@@ -29,6 +29,18 @@ object Hub {
 
     fun connectedNames(): List<String> = sessions.map { it.desktop.name }.distinct()
 
+    fun connected(d: Desktop): Boolean = sessions.any { it.desktop.fp == d.fp }
+
+    /** The person removed this computer: it's cut off now, and stops seeing the screen now. */
+    fun forget(ctx: Context, d: Desktop) {
+        Store.remove(ctx, d.fp)
+        val (its, others) = sessions.partition { it.desktop.fp == d.fp }
+        its.forEach { it.close() }
+        if (others.none { it.watching }) CaptureService.stop()
+        LinkService.sync(ctx)
+        changed()
+    }
+
     /**
      * Computers whose window was open when sharing was turned down or stopped. A window that
      * reconnects after a network change asks to watch again; that must not bring the question back
@@ -47,6 +59,12 @@ object Hub {
         changed()
     }
 
+    /** Screen control went on or off: a computer only hears what's offered when it connects. */
+    fun screenChanged() {
+        sessions.forEach { it.close() }
+        changed()
+    }
+
     fun changed() {
         main.post { onChange?.invoke() }
     }
@@ -61,23 +79,32 @@ object Hub {
         if (again) refused.remove(s.desktop.fp)
         if (CaptureService.running) {
             s.sendState("on")
-            CaptureService.resendLast()
+            CaptureService.watchersChanged()
             return
         }
         if ((sharing == "denied" || sharing == "stopped") && s.desktop.fp in refused) {
             s.sendState(sharing)
             return
         }
-        if (sharing == "asking" || CaptureService.starting) {
+        // Share again while the question is up shows it anew: it may be hidden behind an app.
+        if (CaptureService.starting || (sharing == "asking" && !again)) {
             s.sendState("asking")
             return
         }
-        ask(ctx)
+        setSharing("asking")
+        main.post { ask(ctx.applicationContext) }
     }
 
     private fun ask(ctx: Context) {
-        setSharing("asking")
-        main.post { ConsentActivity.ask(ctx.applicationContext) }
+        currentDialog = 0
+        ConsentActivity.ask(ctx)
+        main.removeCallbacks(unseen)
+        main.postDelayed(unseen, ConsentActivity.NOTIFICATION_MS)
+    }
+
+    /** Android never opened the dialog and nobody tapped the notification: that is a no, not a wait. */
+    private val unseen = Runnable {
+        if (sharing == "asking" && currentDialog == 0 && !CaptureService.starting) setSharing("denied")
     }
 
     /** Numbers the dialogs; only the newest one's answer counts. */
@@ -104,7 +131,7 @@ object Hub {
         currentDialog = 0 // the covered dialog closing is not a "no"
         main.postDelayed({
             if (sharing == "asking" && !CaptureService.running && !CaptureService.starting && watchers() > 0) {
-                ConsentActivity.ask(ctx.applicationContext)
+                ask(ctx.applicationContext)
             }
         }, 800)
     }
@@ -115,6 +142,7 @@ object Hub {
         if (watchers() == 0) {
             main.removeCallbacks(stopLater)
             main.postDelayed(stopLater, LINGER_MS)
+            CaptureService.watchersChanged()
         }
         changed()
     }

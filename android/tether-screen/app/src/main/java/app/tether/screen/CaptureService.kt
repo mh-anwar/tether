@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -22,6 +23,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import java.io.ByteArrayOutputStream
 
 /**
@@ -40,6 +42,9 @@ class CaptureService : Service() {
     private var lastSent = 0L
     private var pending = false
     private var bitmap: Bitmap? = null
+    /** Nobody watches: the projection is kept but draws nowhere, which costs nothing. */
+    private var paused = false
+    @Volatile private var destroyed = false
     /** What the computer hears when this ends while sharing: "off" when nobody watched any more. */
     @Volatile private var endState = "stopped"
 
@@ -96,6 +101,7 @@ class CaptureService : Service() {
         getSystemService(DisplayManager::class.java).registerDisplayListener(rotation, handler)
         handler.post {
             starting = false
+            if (destroyed) return@post
             if (setUp()) {
                 current = this
                 Hub.setSharing("on")
@@ -112,13 +118,13 @@ class CaptureService : Service() {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            if (id == android.view.Display.DEFAULT_DISPLAY) resize()
+            if (id == Display.DEFAULT_DISPLAY) resize()
         }
     }
 
     private fun size(): Pair<Int, Int> {
         val p = ScreenService.instance?.displaySize() ?: resources.displayMetrics.let {
-            android.graphics.Point(it.widthPixels, it.heightPixels)
+            Point(it.widthPixels, it.heightPixels)
         }
         val long = maxOf(p.x, p.y)
         val scale = if (long > MAX_SIZE) MAX_SIZE.toFloat() / long else 1f
@@ -157,9 +163,28 @@ class CaptureService : Service() {
         r.setOnImageAvailableListener({ onImage() }, handler)
         reader = r
         display?.resize(w, h, resources.displayMetrics.densityDpi)
-        display?.surface = r.surface
+        if (!paused) display?.surface = r.surface
         old?.close()
         bitmap = null
+    }
+
+    /**
+     * Stops drawing when the last window closes and starts again for the next one. Giving the display
+     * its surface back makes Android draw the whole screen once, so a window that comes back sees the
+     * phone as it is now, even when nothing moves.
+     */
+    private fun followWatchers() {
+        val watched = Hub.watchers() > 0
+        if (watched && paused) {
+            paused = false
+            display?.surface = reader?.surface
+        } else if (watched) {
+            last?.let { Hub.frame(it) }
+        } else if (!paused) {
+            paused = true
+            display?.surface = null
+            last = null
+        }
     }
 
     private fun onImage() {
@@ -175,22 +200,20 @@ class CaptureService : Service() {
         }
         val image = try { reader?.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
-            if (Hub.watchers() == 0) return
+            if (paused) return
             val plane = image.planes[0]
             val rowWidth = plane.rowStride / plane.pixelStride
-            var bmp = bitmap
-            if (bmp == null || bmp.width != rowWidth || bmp.height != image.height) {
-                bmp = Bitmap.createBitmap(rowWidth, image.height, Bitmap.Config.ARGB_8888)
-                bitmap = bmp
-            }
-            bmp!!.copyPixelsFromBuffer(plane.buffer)
+            val bmp = bitmap?.takeIf { it.width == rowWidth && it.height == image.height }
+                ?: Bitmap.createBitmap(rowWidth, image.height, Bitmap.Config.ARGB_8888).also { bitmap = it }
+            bmp.copyPixelsFromBuffer(plane.buffer)
             val out = ByteArrayOutputStream(128 * 1024)
             val visible = if (rowWidth != image.width) Bitmap.createBitmap(bmp, 0, 0, image.width, image.height) else bmp
             visible.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
             if (visible !== bmp) visible.recycle()
-            last = out.toByteArray()
+            val jpeg = out.toByteArray()
+            last = jpeg
             lastSent = now
-            Hub.frame(last!!)
+            Hub.frame(jpeg)
         } catch (e: Exception) {
             Log.w(TAG, "frame", e)
         } finally {
@@ -207,6 +230,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         if (current === this) current = null
         starting = false
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(rotation)
@@ -280,9 +304,9 @@ class CaptureService : Service() {
             }
         }
 
-        /** A computer that starts watching gets the current picture straight away. */
-        fun resendLast() {
-            last?.let { Hub.frame(it) }
+        /** A window opened or closed: draw for it straight away, or stop when it was the last. */
+        fun watchersChanged() {
+            current?.let { it.handler.post { it.followWatchers() } }
         }
     }
 }

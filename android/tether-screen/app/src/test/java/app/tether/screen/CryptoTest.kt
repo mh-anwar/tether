@@ -3,6 +3,7 @@ package app.tether.screen
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class CryptoTest {
@@ -34,5 +35,12 @@ class CryptoTest {
         val sealed = Crypto.gcmSeal(key, nonce, "hi".toByteArray())
         assertEquals("hi", String(Crypto.gcmOpen(key, nonce, sealed)!!))
         assertNull(Crypto.gcmOpen(ByteArray(32), nonce, sealed))
+    }
+
+    @Test
+    fun scryptBudgetCountsScratchSpaceWithoutAllocatingIt() {
+        Crypto.checkScrypt(32768, 8, 1) // standard Aegis backup
+        // The table alone fits in 256 MiB but the other buffers don't.
+        assertThrows(ImportException::class.java) { Crypto.checkScrypt(2, 1 shl 19, 4) }
     }
 }

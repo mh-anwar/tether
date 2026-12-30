@@ -365,8 +365,9 @@ async function loadDevice() {
   const id = state.deviceId;
   loadsInFlight++;
   try {
+    contactsState = 'loading';
     const [data, threads, contacts, spam, chats] = await Promise.all([
-      api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }), api('spam_list', { device: id }), api('chats', { device: id }),
+      api('device_data', { device: id }), api('threads', { device: id }), api('contacts', { device: id }).catch((e) => { contactsError = e.message || String(e); return null; }), api('spam_list', { device: id }), api('chats', { device: id }),
     ]);
     if (state.deviceId !== id) return; // another phone was picked meanwhile
     const received = await api('received_list');
@@ -379,11 +380,13 @@ async function loadDevice() {
     state.callLog = data.call_log || [];
     state.media = data.media || {};
     state.keyboardActive = data.keyboard_active;
-    state.contacts = contacts;
+    state.contacts = contacts || [];
+    contactsState = contacts === null ? 'error' : 'ready';
     state.spam = new Set(spam);
     mergeMessages(threads);
     mergeChats(chats);
   } catch (e) {
+    if (contactsState === 'loading') { contactsState = 'error'; contactsError = e.message || String(e); }
     toast(String(e), 'error');
   } finally {
     if (--loadsInFlight === 0) liveNotes.clear();
@@ -688,14 +691,15 @@ function renderList() {
     const shown = items.slice(0, Math.max(listLimit, items.findIndex((m) => m.thread_id === state.selected) + 1));
     listMore = shown.length < items.length;
     const rows = new Map();
-    const nodes = shown.map((m) => {
+    const waiting = q ? [] : scheduledHeads();
+    const nodes = [...waiting, ...shown].map((m) => {
       const title = threadTitle(m.addresses);
       const unread = isUnread(m) && !state.spam.has(m.thread_id);
       const preview = (q && state.spam.has(m.thread_id) ? 'Spam: ' : '') + (m.type === 2 ? 'You: ' : m.sender ? `${m.sender}: ` : '') + (m.body || attachmentWord(m.attachments));
       const selected = state.selected === m.thread_id;
       const time = shortTime(m.date);
       // Rows that look the same as last time are reused, so one new text builds one row, not all.
-      const sig = `${m._id}|${state.chats.size > 0}|${title}|${preview}|${time}|${unread}|${selected}`;
+      const sig = `${m._scheduled ? 's' : ''}${m._id}|${state.chats.size > 0}|${title}|${preview}|${time}|${unread}|${selected}`;
       const old = listRows.get(m.thread_id);
       const row = old && old.sig === sig ? old : { sig, el: threadRow(m, title, preview, time, unread, selected) };
       rows.set(m.thread_id, row);
@@ -720,6 +724,12 @@ function listScroll(e) {
 }
 
 function threadRow(m, title, preview, time, unread, selected) {
+  if (m._scheduled) {
+    return h('button', { class: 'thread-item scheduled-item', role: 'option', 'data-key': `t${m.thread_id}`, 'aria-selected': 'false', onclick: () => openSchedule({ item: m.item }) },
+      h('span', { class: 'avatar' }, icon('clock', 'sm')),
+      h('div', { style: 'min-width:0' }, h('div', { class: 'who', dir: 'auto', text: title }), h('div', { class: 'preview', text: preview })),
+      h('div', { class: 'meta' }, h('button', { class: 'stamp-btn', 'aria-label': `Cancel the text to ${title}`, onclick: (e) => { e.stopPropagation(); cancelScheduled(m.item); } }, 'Cancel')));
+  }
   return h('button', {
     class: `thread-item ${unread ? 'unread' : ''}`, role: 'option', 'data-key': `t${m.thread_id}`,
     'aria-selected': selected ? 'true' : 'false', onclick: () => selectThread(m.thread_id),
@@ -878,6 +888,11 @@ function sendingThumb(f) {
 // What was typed into each conversation and not sent, by phone and conversation, so switching
 // conversations or a service restart doesn't lose it.
 const drafts = new Map();
+/** Contacts for the open phone: loading, ready or error, and the error's words. */
+let contactsState = 'ready';
+let contactsError = '';
+/** A text is on its way out. Enter twice in that moment must not send it twice. */
+let sendingNow = false;
 const draftKey = (thread) => `${state.deviceId}|${thread}`;
 function keepDraft(thread, text) {
   if (thread === null || thread === undefined) return;
@@ -910,6 +925,7 @@ async function send(ta) {
   if (attached.some((f) => f.state === 'checking')) return toast('Wait until the attached files are ready', 'error');
   const files = attached.slice();
   if (!body && !files.length) return;
+  if (sendingNow) return;
   let addresses, thread = state.selected;
   const draftThread = thread;
   if (thread === 'new') {
@@ -926,11 +942,13 @@ async function send(ta) {
   renderDraftFiles();
   const p = { key: `p${Date.now()}-${Math.random()}`, device: state.deviceId, body, thread, addresses: addresses.map((a) => ({ address: a })), date: Date.now(), state: 'pending', files };
   state.pending.push(p);
+  sendingNow = true;
   if (thread !== null) renderThreadPane(false);
   else toast('Sending', 'progress', 4000);
   try {
     await api('sms_send', { device: state.deviceId, addresses, body, ...(files.length ? { attachments: files.map((f) => f.path) } : {}) });
   } catch (e) {
+    sendingNow = false;
     p.state = 'failed';
     if (thread === null) {
       // A new conversation has no thread to show a failed bubble in: put the text back to retry.
@@ -942,6 +960,7 @@ async function send(ta) {
     renderThreadPane(false);
     return toast(String(e), 'error');
   }
+  sendingNow = false;
   // No echo in time: maybe no signal or permission, maybe just slow. Say so, don't claim failure.
   // A picture message goes out over mobile data and takes longer than a text.
   setTimeout(() => {
@@ -1034,6 +1053,16 @@ function mediaAction(p, action) {
 // One row at the foot of the sidebar while the phone has something loaded in a player. Clicking
 // the title (or Enter on it) unfolds the position bar and previous/next.
 let mediaOpen = false;
+/** A drag of the position bar is in progress; rebuilding the row would throw it away. */
+let mediaSeeking = false;
+/** Texts scheduled to someone with no conversation yet, shown at the top of the list. */
+function scheduledHeads() {
+  const seen = new Set();
+  return scheduled.items.filter((x) => x.device === state.deviceId && x.thread_id == null && (x.addresses || []).length).filter((x) => {
+    const key = x.addresses.slice().sort().join(',');
+    return seen.has(key) ? false : seen.add(key);
+  }).map((x) => ({ _scheduled: true, thread_id: `sched:${x.id}`, addresses: x.addresses.map((a) => ({ address: a })), body: `Sends ${whenLabel(x.at)}`, date: x.at, item: x }));
+}
 function mediaCard() {
   const d = device();
   const p = activePlayer();
@@ -1048,7 +1077,11 @@ function mediaCard() {
           type: 'range', min: '0', max: String(p.length_ms), step: '1000', value: String(pos), 'data-key': 'media-seek',
           disabled: !p.can_seek, 'aria-label': 'Position in the song', 'aria-valuetext': `${clock(pos)} of ${clock(p.length_ms)}`,
           oninput: (e) => { const t = $('.media .pos'); if (t) t.textContent = clock(+e.target.value); },
-          onchange: (e) => api('media_seek', { device: state.deviceId, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')),
+          // A drag counts as being in use, so a rebuild while the phone reports progress keeps it.
+          onpointerdown: () => { mediaSeeking = true; },
+          onpointerup: () => { mediaSeeking = false; },
+          onpointercancel: () => { mediaSeeking = false; },
+          onchange: (e) => { mediaSeeking = false; api('media_seek', { device: state.deviceId, player: p.name, position_ms: +e.target.value }).catch((err) => toast(String(err), 'error')); },
         }),
         h('div', { class: 'times' }, h('span', { class: 'pos', text: clock(pos) }), h('span', { text: clock(p.length_ms) }))) : null,
       h('div', { class: 'media-controls' },
@@ -1067,7 +1100,7 @@ function mediaCard() {
 setInterval(() => {
   const p = activePlayer();
   const range = $('.media input[type=range]');
-  if (!p || !p.is_playing || !range || document.activeElement === range) return;
+  if (!p || !p.is_playing || !range || mediaSeeking) return;
   const pos = mediaPosition(p);
   range.value = String(pos);
   range.setAttribute('aria-valuetext', `${clock(pos)} of ${clock(p.length_ms)}`);
@@ -1111,7 +1144,7 @@ async function fetchAttachment(a) {
 }
 
 // A picture in a dialog: `buttons` go in its bar, `load` resolves to the element to show.
-function openViewer(label, buttons, load, retry, waiting = 'Getting it from your phone') {
+function openViewer(label, buttons, load, retry, waiting = 'Getting it from your phone', keys = {}) {
   const close = () => closeModal();
   const body = h('div', { class: 'viewer-body', 'aria-live': 'polite' }, h('div', { class: 'spinner' }), h('p', { text: waiting }));
   const closeBtn = h('button', { class: 'btn ghost icon-only', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, icon('x'));
@@ -1119,6 +1152,7 @@ function openViewer(label, buttons, load, retry, waiting = 'Getting it from your
   openModal(h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
     h('div', { class: 'viewer-bar' }, buttons, closeBtn), body), 'viewer-backdrop');
   closeBtn.focus();
+  if (keys.onKey) document.querySelector('.viewer')?.addEventListener('keydown', keys.onKey);
   load().then((el) => {
     body.replaceChildren(el);
     for (const b of buttons) b.disabled = false;
@@ -1528,6 +1562,8 @@ function renderPhotos() {
 function pickPhotoTab(i) { photos.tab = i; renderPhotos(); pumpThumbs(); }
 
 function openPhoto(path) {
+  const items = photos.folders[photos.tab]?.items || [];
+  const at = items.indexOf(path);
   const act = (method, done) => async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -1535,10 +1571,14 @@ function openPhoto(path) {
   };
   const copyBtn = h('button', { class: 'btn', onclick: act('photo_copy', () => toast('Picture copied')) }, icon('copy', 'sm'), 'Copy');
   const save = h('button', { class: 'btn', onclick: act('photo_save', (r) => toast(savedTo(r.path))) }, icon('download', 'sm'), 'Save to Downloads');
+  const step = (by) => { const next = items[at + by]; if (next) { closeModal(); openPhoto(next); } };
   openViewer(photoName(path), [copyBtn, save], async () => {
     const r = await api('photo_get', { device: state.deviceId, path });
     return h('img', { src: T.core.convertFileSrc(r.path), alt: photoName(path) });
-  }, () => openPhoto(path));
+  }, () => openPhoto(path), 'Getting it from your phone', { onKey: (e) => {
+    if (e.key === 'ArrowLeft' && at > 0) { e.preventDefault(); step(-1); }
+    else if (e.key === 'ArrowRight' && at >= 0 && at < items.length - 1) { e.preventDefault(); step(1); }
+  } });
 }
 
 // ---------- banners ----------
@@ -2515,7 +2555,7 @@ function onEvent(ev) {
     case 'keyboard_echo': if ($('#keyboard-status')) $('#keyboard-status').textContent = 'Received by your phone'; break;
     case 'battery': state.battery = u; renderRail(); break;
     case 'attachment': waitingAttachments.get(u.unique_identifier)?.resolve(u.path); waitingAttachments.delete(u.unique_identifier); break;
-    case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); renderRail(); break;
+    case 'media': state.media = Object.fromEntries(u.players.map((p) => [p.name, p])); if (!mediaSeeking) renderRail(); break;
     case 'signal': state.signal = u.signal; renderRail(); break;
     case 'notification': state.notifications[u.id] = u; if (loadsInFlight) liveNotes.set(u.id, u); invalidate('feed', 'rail'); break;
     case 'notification_removed': delete state.notifications[u.id]; if (loadsInFlight) liveNotes.set(u.id, null); replies.delete(u.id); invalidate('feed', 'rail'); break;
@@ -2725,8 +2765,11 @@ function renderTools() {
     swap(page, () => [toolHead('Contacts', 'Contacts shared by your phone.'),
       h('div', { class: 'tools-body' },
         h('label', { class: 'search' }, icon('search', 'sm'), h('input', { type: 'search', 'data-key': 'contacts-search', 'aria-label': 'Search contacts', placeholder: 'Search names or numbers', value: contactsQuery, oninput: (e) => { contactsQuery = e.target.value; renderTools(); } })),
-        !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
-          !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
+        contactsState === 'loading' ? h('div', { class: 'empty' }, h('div', { class: 'spinner' }), h('p', { text: 'Loading contacts' }))
+          : contactsState === 'error' ? h('div', { class: 'empty' }, icon('alert'), h('p', { text: contactsError || "Your phone didn't share its contacts." }),
+            h('button', { class: 'btn', 'data-key': 'contacts-retry', onclick: () => { contactsState = 'loading'; loadDevice(); } }, icon('refresh', 'sm'), 'Try again'))
+          : !groups.size ? h('div', { class: 'empty' }, icon('user'), h('p', { text: query ? 'No matching contacts.' : 'No contacts shared yet.' }),
+            !query ? (readinessHint('contacts') || h('p', { text: phoneSetup('contacts') })) : null) :
           [...groups].map(([name, numbers]) => h('article', { class: 'contact-card person' }, avatar(name, false, '', numbers[0]?.number), h('h2', { dir: 'auto', text: name }), numbers.map((c) =>
             h('div', { class: 'row' }, h('span', { class: 'grow', text: prettyNumber(c.number) }), toolButton('Text', () => openNew(c)), toolButton('Call', () => dialNumber(c.number, c.name)), toolButton('Copy number', () => copy(c.number, 'Number copied'))))))) ]);
   }
@@ -2908,6 +2951,7 @@ async function setCallMute(muted) {
     await api('call_mute', { muted });
     if (calls.status) calls.status.muted = muted;
   } catch (e) {
+    if (contactsState === 'loading') { contactsState = 'error'; contactsError = e.message || String(e); }
     toast(String(e), 'error');
   } finally {
     calls.muting = false;
@@ -3209,6 +3253,25 @@ function openSchedule({ body = '', composer = null, item = null }) {
     h('p', { class: 'hint', text: 'Tether sends it from your phone, even with this window closed. If your phone is out of reach then, it goes out once it is back.' }),
     h('div', { class: 'dialog-actions' }, cancel)));
   (buttons[0] || text).focus();
+}
+
+/** Scheduled texts with no conversation yet: a row in the list, so they can be seen and cancelled. */
+function scheduledRows() {
+  const seen = new Set();
+  return scheduled.items.filter((x) => x.device === state.deviceId && x.thread_id == null).filter((x) => {
+    const key = (x.addresses || []).slice().sort().join(',');
+    return seen.has(key) ? false : seen.add(key);
+  }).map((x) => h('button', { class: 'conv scheduled-conv', 'data-key': `sched-conv-${x.id}`, onclick: () => openScheduled(x) },
+    h('span', { class: 'avatar' }, icon('clock', 'sm')),
+    h('span', { class: 'conv-body' },
+      h('b', { dir: 'auto', text: x.addresses.map(prettyNumber).join(', ') || 'New text' }),
+      h('span', { text: `Sends ${whenLabel(x.at)}` }))));
+}
+
+function openScheduled(x) {
+  state.threadId = null;
+  state.draftTo = x.addresses;
+  renderThreadPane();
 }
 
 function scheduledNodes(id, msgs) {

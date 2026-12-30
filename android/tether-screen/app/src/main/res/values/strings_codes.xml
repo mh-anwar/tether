@@ -17,8 +17,12 @@
     <string name="codes_locked">Codes are locked.</string>
     <string name="codes_unlock">Unlock</string>
     <string name="codes_lock_prompt">Unlock to see your codes</string>
-    <string name="codes_vault_broken">The saved codes can\'t be opened on this phone. This can happen after the phone\'s security settings were reset. Import your backup to get them back.</string>
+    <string name="codes_vault_broken">The saved codes can\'t be opened on this phone. This can happen after the phone\'s security settings were reset. Your saved file hasn\'t been changed. Restart the phone and try again. If you have an encrypted backup, you can open it in Aegis.</string>
 
+    <string name="codes_loading">Opening your accounts</string>
+    <string name="codes_save_failed">Couldn\'t save your changes. Check the phone\'s storage and try again.</string>
+    <string name="codes_counter_full">This account has reached its last counter. Set up two-factor sign-in again.</string>
+    <string name="codes_disabled">Code requests from the computer are turned off on the phone.</string>
     <string name="codes_scan">Scan QR code</string>
     <string name="codes_type">Enter key</string>
     <string name="codes_import">Import</string>
@@ -45,7 +49,7 @@
     <string name="codes_more_hint">Only change these if the website says so.</string>
     <string name="codes_kind_time">Time-based (most websites)</string>
     <string name="codes_kind_counter">Counter-based</string>
-    <string name="codes_bad_key">The key can only have the letters A to Z and the digits 2 to 7.</string>
+    <string name="codes_bad_key">Check that the whole key is there. Use letters A to Z and digits 2 to 7.</string>
     <string name="codes_added_one">Account added</string>
     <string name="codes_already">This account is already on the phone</string>
 
@@ -58,7 +62,8 @@
 
     <string name="codes_no_computer">To see these codes on your computer, pair this app with Tether there first: open Tether\'s main screen for the steps.</string>
     <string name="codes_battery_title">Let your computer reach this phone</string>
-    <string name="codes_battery">Phones stop apps in the background to save battery, and your computer then can\'t get a code. Allow Tether to run in the background. On Samsung phones, also check Settings, Battery, Background usage limits: Tether must not be in Sleeping apps or Deep sleeping apps.</string>
+    <string name="codes_battery">To keep Tether running in the background, tap Battery, then Unrestricted.</string>
+    <string name="codes_battery_legacy">To keep Tether running in the background, select Tether and choose Don\'t optimize.</string>
     <string name="codes_battery_allow">Allow background use</string>
     <string name="codes_notify_title">Allow notifications</string>
     <string name="codes_notify">When a code request needs your yes, this phone asks with a notification.</string>
@@ -96,11 +101,12 @@
     <string name="codes_import_password">This %1$s export is protected with a password. Enter the password you chose when you exported it.</string>
     <string name="codes_import_password_hint">Password</string>
     <string name="codes_import_wrong_password">That password doesn\'t open it</string>
+    <string name="codes_import_saving">Saving accounts</string>
     <string name="codes_import_open">Open</string>
     <string name="codes_import_from">From %1$s:</string>
     <string name="codes_import_dup">%1$s (already on this phone)</string>
     <string name="codes_import_skipped_title">Left out</string>
-    <string name="codes_import_skipped">These aren\'t supported: %1$s.</string>
+    <string name="codes_import_skipped">Couldn\'t read or support these accounts: %1$s.</string>
     <string name="codes_import_nothing_new">Everything here is already on this phone.</string>
     <plurals name="codes_import_add">
         <item quantity="one">Add %1$d account</item>
@@ -126,5 +132,5 @@
     <string name="codes_from_window">Tether\'s window</string>
     <string name="codes_from_cli">The tether command</string>
     <string name="codes_from_agent">An AI agent</string>
-    <string name="codes_cant_ask">Not sent: Tether Screen can\'t ask you on the phone because its notifications are off. Turn them on in the phone\'s settings for Tether Screen.</string>
+    <string name="codes_cant_ask">Not sent: Tether can\'t ask you on the phone because its notifications are off. Turn them on in the phone\'s settings for Tether.</string>
 </resources>

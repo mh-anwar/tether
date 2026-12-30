@@ -12,7 +12,15 @@
     <string name="pair_step_body">On your computer, open Tether, go to Apps or Codes and choose Send pairing link. KDE Connect on this phone shows a notification: tap it, then tap Allow.</string>
     <string name="pair_step_waiting">Waiting for the pairing link. Nothing arrived? Check that KDE Connect on this phone is connected to the computer.</string>
 
-    <!-- Step: accessibility -->
+    <!-- Step: accessibility. First the agreement Google Play requires before the switch: what the
+         service does, what it reads and where that goes. Keep it true when the service changes. -->
+    <string name="agree_title">Let your computer control this phone?</string>
+    <string name="agree_what">Tether uses Android\'s AccessibilityService API so that a computer you paired with can tap, swipe, type and press Back, Home and Recents on this phone. It only does what you do on that computer.</string>
+    <string name="agree_reads">When you type from the computer, Tether reads the text field you are typing in, to put your text in the right place. It reads nothing else on the screen this way.</string>
+    <string name="agree_where">This stays between your phone and your computer, over an encrypted connection. Nothing goes to Tether\'s makers or anyone else.</string>
+    <string name="agree_without">You can turn it off in Accessibility at any time. Without it you can\'t use phone apps from the computer; two-factor codes still work.</string>
+    <string name="agree">Agree</string>
+    <string name="agree_no">Not now</string>
     <string name="access_step_title">Turn on Tether in Accessibility</string>
     <string name="access_step_body">Tether taps and types for your computer through Android\'s accessibility settings. You do this once; it stays on after a restart.</string>
     <string name="access_step_where">In Accessibility, open %1$s, then Tether, and turn it on.</string>
@@ -37,9 +45,12 @@
 
     <!-- Step: battery -->
     <string name="battery_step_title">Let Tether run in the background</string>
-    <string name="battery_step_body">To save battery, Android can cut Tether off from Wi-Fi while the phone is idle, and your computer then can\'t reach it. Tap Allow when Android asks.</string>
+    <string name="battery_step_body">To save battery, Android can cut Tether off from Wi-Fi while the phone is idle, and your computer then can\'t reach it.</string>
+    <!-- What to choose in Android's own settings: from Android 12, and before it. -->
+    <string name="battery_how">Tap Open settings, then Battery, choose Unrestricted, and come back here.</string>
+    <string name="battery_how_11">Tap Open settings, show All apps, tap Tether, choose Don\'t optimize, and come back here.</string>
     <string name="battery_step_samsung">On Samsung phones, also open Settings, then Battery, then Background usage limits, and check that Tether isn\'t in Sleeping apps or Deep sleeping apps.</string>
-    <string name="allow_background">Allow in the background</string>
+    <string name="open_battery">Open settings</string>
 
     <string name="skip">Skip</string>
     <!-- The button in Android's own screen-sharing question: "Start now" up to Android 13, "Start" on
@@ -60,6 +71,7 @@
     <string name="remove_named">Remove %1$s</string>
     <string name="removed">%1$s removed</string>
     <string name="fix">Fix</string>
+    <string name="turn_on">Turn on</string>
 
     <string name="share_title">Screen sharing</string>
     <string name="share_state_idle">Not sharing</string>
@@ -83,11 +95,12 @@
     <string name="setting_access_stuck">On, but not running. Turn it off and on again.</string>
     <string name="setting_background">Runs in the background</string>
     <string name="setting_background_on">Allowed</string>
-    <string name="setting_background_off">Limited by Android</string>
+    <string name="setting_background_off">Limited by Android. %1$s</string>
     <string name="setting_notifications">Notifications</string>
     <string name="setting_notifications_on">On</string>
     <string name="setting_notifications_off">Off</string>
     <string name="setting_samsung">Samsung battery limits</string>
+    <string name="key_broken">Android won\'t open Tether\'s key for secure connections. Restart the phone. If that doesn\'t help, clear Tether\'s storage and pair again; your saved codes are deleted with it.</string>
     <string name="port_busy">Another app is using the network port Tether needs (1765). Tether keeps trying; restarting the phone usually frees it.</string>
 
     <!-- Pairing link -->

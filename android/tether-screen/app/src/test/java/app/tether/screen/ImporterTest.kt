@@ -2,6 +2,7 @@
 package app.tether.screen
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -140,5 +141,42 @@ class ImporterTest {
         assertEquals("Aegis (encrypted)", back.format)
         assertEquals(mine.map { it.copy(id = "") }, back.accounts.map { it.copy(id = "") })
         assertTrue(Importer.read(file, "other") is Importer.Result.NeedsPassword)
+    }
+
+    @Test
+    fun damagedSettingsAreSkippedRatherThanChangingTheCode() {
+        val entries = """[
+            {"label":"Good","secret":"MY"},
+            {"label":"Digits","secret":"ME","digits":"six"},
+            {"label":"Fraction","secret":"MI","period":30.5},
+            {"label":"Counter","secret":"MM","type":"HOTP","counter":"bad"},
+            {"label":"Overflow","secret":"MQ","type":"HOTP","counter":9223372036854775808}
+        ]"""
+        val result = Importer.read(entries.toByteArray(), null) as Importer.Result.Accounts
+        assertEquals(listOf("Good"), labels(result))
+        assertEquals(listOf("Digits", "Fraction", "Counter", "Overflow"), result.skipped)
+    }
+
+    @Test
+    fun freeOtpBytesNeverWrapAround() {
+        val text = """{"tokens":[{"label":"Bad","secret":[256]}]}"""
+        val result = Importer.read(text.toByteArray(), null) as Importer.Result.Accounts
+        assertEquals(listOf("Bad"), result.skipped)
+        assertTrue(result.accounts.isEmpty())
+    }
+
+    @Test
+    fun rejectPartialOrUnreasonablyNestedJson() {
+        val text = String(file("aegis-plain.json"))
+        for (bad in listOf(text + "{}", text.replaceFirst("{", "{\"extra\":" + "[".repeat(64) + "]".repeat(64) + ","))) {
+            assertThrows(ImportException::class.java) { Importer.read(bad.toByteArray(), null) }
+        }
+    }
+
+    @Test
+    fun malformedEncryptedHeaderIsAnImportError() {
+        val text = """{"header":{},"db":"abc"}"""
+        val bad = text.replace("{}", "null")
+        assertThrows(ImportException::class.java) { Importer.read(bad.toByteArray(), "test") }
     }
 }

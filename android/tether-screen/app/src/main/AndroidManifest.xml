@@ -9,9 +9,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- The "tap to share" notification when Android won't open the dialog by itself. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- One tap to keep Wi-Fi in Doze: otherwise the computer can't reach an idle phone. The person
-         still answers Android's own question; nothing is exempted without it. -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Two-factor codes (docs/authenticator.md): a foreground service keeps the computer's code
          requests answered without the accessibility service, restarted after a reboot or update. The

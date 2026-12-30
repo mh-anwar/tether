@@ -46,25 +46,60 @@ object Importer {
     /** Files bigger than this aren't authenticator exports (an Aegis vault with icons is a few MB). */
     const val MAX_BYTES = 12 shl 20
 
-    fun read(bytes: ByteArray, password: String?): Result {
+    fun read(bytes: ByteArray, password: String?): Result = try {
+        parse(bytes, password)
+    } catch (_: JSONException) {
+        // Android's exception messages can include the entire export.
+        throw ImportException("This file looks like JSON but is damaged. $SUPPORTED")
+    }
+
+    private fun parse(bytes: ByteArray, password: String?): Result {
         if (bytes.size > MAX_BYTES) throw ImportException("This file is too big to be an authenticator export.")
         val text = utf8(bytes)?.trim()?.removePrefix("\uFEFF")?.trim()
         if (text == null) return andOtpEncrypted(bytes, password)
         if (text.startsWith("{") || text.startsWith("[")) {
-            val v = try {
-                JSONTokener(text).nextValue()
-            } catch (e: JSONException) {
-                throw ImportException("This file looks like JSON but is damaged. $SUPPORTED")
-            }
-            return when (v) {
+            return when (val v = parseJson(text)) {
                 is JSONArray -> andOtp(v, "andOTP")
                 is JSONObject -> json(v, password)
                 else -> throw ImportException("This file isn't an export Tether can read. $SUPPORTED")
             }
         }
-        if (text.lines().any { it.trim().startsWith("otpauth", ignoreCase = true) }) return links(text)
+        if (text.lineSequence().any { it.trim().startsWith("otpauth", ignoreCase = true) }) return links(text)
         throw ImportException("This file isn't an export Tether can read. $SUPPORTED")
     }
+
+    // Android's JSONTokener recurses without a depth limit and accepts trailing data.
+    // Check before it builds the object tree, including for decrypted backups.
+    private const val MAX_DEPTH = 32
+    private const val MAX_CONTAINERS = 50_000
+
+    private fun parseJson(text: String): Any {
+        var quoted = false
+        var escape = false
+        var depth = 0
+        var containers = 0
+        for (c in text) {
+            if (quoted) {
+                if (!escape && c == '"') quoted = false
+                escape = !escape && c == '\\'
+            } else when (c) {
+                '"' -> quoted = true
+                // Disallow JSONTokener's non-JSON comments and single-quoted strings.
+                '/', '#', '\'' -> throw ImportException("This JSON file is damaged.")
+                '{', '[' -> if (++depth > MAX_DEPTH || ++containers > MAX_CONTAINERS) {
+                    throw ImportException("This JSON file is too large or nested too deeply.")
+                }
+                '}', ']' -> if (--depth < 0) throw ImportException("This JSON file is damaged.")
+            }
+        }
+        val parser = JSONTokener(text)
+        val value = parser.nextValue()
+        if (parser.nextClean() != '\u0000') throw ImportException("There is extra data after the JSON export.")
+        return value
+    }
+
+    private fun decrypted(bytes: ByteArray): Any =
+        parseJson(utf8(bytes) ?: throw ImportException("The decrypted export isn't valid text."))
 
     private fun utf8(b: ByteArray): String? = try {
         Charsets.UTF_8.newDecoder()
@@ -95,8 +130,10 @@ object Importer {
         val accounts = ArrayList<Account>()
         val skipped = ArrayList<String>()
 
+        private val seen = HashSet<Pair<String, String>>()
+
         fun add(a: Account) {
-            if (accounts.none { it.sameAs(a) }) accounts.add(a)
+            if (seen.add(a.identity())) accounts.add(a)
         }
 
         fun tryAdd(label: String, make: () -> Account) {
@@ -118,7 +155,7 @@ object Importer {
     private fun secretOf(s: String, what: String): ByteArray =
         Otp.base32Decode(s)?.takeIf { it.isNotEmpty() } ?: throw ImportException("$what has a key that isn't valid.")
 
-    private fun digitsOf(o: JSONObject, k: String) = o.optString(k).trim().toIntOrNull() ?: 6
+    private fun JSONObject.text(key: String): String = opt(key) as? String ?: ""
 
     // ---------- Aegis ----------
 
@@ -128,7 +165,8 @@ object Importer {
             is JSONObject -> db
             is String -> {
                 val pw = password ?: return Result.NeedsPassword("Aegis", false)
-                JSONObject(String(aegisOpen(v.getJSONObject("header"), db, pw) ?: return Result.NeedsPassword("Aegis", true), Charsets.UTF_8))
+                val plain = aegisOpen(v.getJSONObject("header"), db, pw) ?: return Result.NeedsPassword("Aegis", true)
+                decrypted(plain) as? JSONObject ?: throw ImportException("This Aegis file is damaged.")
             }
             else -> throw ImportException("This Aegis file is damaged.")
         }
@@ -136,14 +174,14 @@ object Importer {
         val entries = dbJson.optJSONArray("entries") ?: throw ImportException("This Aegis file has no accounts in it.")
         for (i in 0 until entries.length()) {
             val e = entries.optJSONObject(i) ?: continue
-            val issuer = e.optString("issuer")
-            val name = e.optString("name")
+            val issuer = e.text("issuer")
+            val name = e.text("name")
             val info = e.optJSONObject("info") ?: JSONObject()
             c.tryAdd(Otp.display(issuer, name)) {
                 Otp.make(
-                    e.optString("type"), issuer, name, secretOf(info.optString("secret"), "An account"),
-                    info.optString("algo", "SHA1"), digitsOf(info, "digits"),
-                    info.optInt("period", 30), info.optLong("counter", 0),
+                    e.text("type"), issuer, name, secretOf(info.text("secret"), "An account"),
+                    info.optString("algo", "SHA1"), info.number("digits", 6),
+                    info.number("period", 30), info.counter(),
                 )
             }
         }
@@ -163,7 +201,7 @@ object Importer {
             val kp = s.getJSONObject("key_params")
             val derived = Crypto.scrypt(
                 password.toByteArray(Charsets.UTF_8), Crypto.unhex(s.getString("salt")),
-                s.getInt("n"), s.getInt("r"), s.getInt("p"), 32,
+                s.number("n", 0), s.number("r", 0), s.number("p", 0), 32,
             )
             val master = Crypto.gcmOpen(derived, Crypto.unhex(kp.getString("nonce")), Crypto.unhex(s.getString("key")) + Crypto.unhex(kp.getString("tag")))
                 ?: continue
@@ -178,13 +216,13 @@ object Importer {
     // ---------- 2FAS ----------
 
     private fun twoFas(v: JSONObject, password: String?): Result {
-        val enc = v.optString("servicesEncrypted")
+        val enc = v.text("servicesEncrypted")
         val services: JSONArray
         val format: String
         if (enc.isNotEmpty() && (v.optJSONArray("services")?.length() ?: 0) == 0) {
             val pw = password ?: return Result.NeedsPassword("2FAS", false)
-            val parts = enc.split(':')
-            if (parts.size < 3) throw ImportException("This 2FAS backup is damaged.")
+            val parts = enc.split(':', limit = 4)
+            if (parts.size != 3) throw ImportException("This 2FAS backup is damaged.")
             val dec = Base64.getDecoder()
             val (data, salt, iv) = try {
                 Triple(dec.decode(parts[0]), dec.decode(parts[1]), dec.decode(parts[2]))
@@ -193,7 +231,7 @@ object Importer {
             }
             val key = Crypto.pbkdf2("HmacSHA256", pw.toByteArray(Charsets.UTF_8), salt, 10_000, 32)
             val plain = Crypto.gcmOpen(key, iv, data) ?: return Result.NeedsPassword("2FAS", true)
-            services = JSONArray(String(plain, Charsets.UTF_8))
+            services = decrypted(plain) as? JSONArray ?: throw ImportException("This 2FAS backup is damaged.")
             format = "2FAS (encrypted)"
         } else {
             services = v.optJSONArray("services") ?: JSONArray()
@@ -203,12 +241,12 @@ object Importer {
         for (i in 0 until services.length()) {
             val s = services.optJSONObject(i) ?: continue
             val otp = s.optJSONObject("otp") ?: JSONObject()
-            val issuer = otp.optString("issuer").ifBlank { s.optString("name") }
-            val name = otp.optString("account").ifBlank { otp.optString("label") }
+            val issuer = otp.text("issuer").ifBlank { s.text("name") }
+            val name = otp.text("account").ifBlank { otp.text("label") }
             c.tryAdd(Otp.display(issuer, name)) {
                 Otp.make(
-                    otp.optString("tokenType").ifBlank { "totp" }, issuer, name, secretOf(s.optString("secret"), "An account"),
-                    otp.optString("algorithm", "SHA1"), digitsOf(otp, "digits"), otp.optInt("period", 30), otp.optLong("counter", 0),
+                    otp.text("tokenType").ifBlank { "totp" }, issuer, name, secretOf(s.text("secret"), "An account"),
+                    otp.optString("algorithm", "SHA1"), otp.number("digits", 6), otp.number("period", 30), otp.counter(),
                 )
             }
         }
@@ -221,8 +259,8 @@ object Importer {
         val c = Collect()
         for (i in 0 until a.length()) {
             val e = a.optJSONObject(i) ?: continue
-            var issuer = e.optString("issuer")
-            var name = e.optString("label")
+            var issuer = e.text("issuer")
+            var name = e.text("label")
             // Older andOTP kept "Issuer - account" or "Issuer:account" in the label.
             if (issuer.isEmpty()) {
                 val sep = listOf(":", " - ").firstOrNull { name.contains(it) }
@@ -233,8 +271,8 @@ object Importer {
             }
             c.tryAdd(Otp.display(issuer, name)) {
                 Otp.make(
-                    e.optString("type", "TOTP"), issuer, name, secretOf(e.optString("secret"), "An account"),
-                    e.optString("algorithm", "SHA1"), digitsOf(e, "digits"), e.optInt("period", 30), e.optLong("counter", 0),
+                    e.optString("type", "TOTP"), issuer, name, secretOf(e.text("secret"), "An account"),
+                    e.optString("algorithm", "SHA1"), e.number("digits", 6), e.number("period", 30), e.counter(),
                 )
             }
         }
@@ -259,11 +297,7 @@ object Importer {
             plain = Crypto.gcmOpen(key, b.copyOfRange(0, 12), b.copyOfRange(12, b.size))
         }
         plain ?: return Result.NeedsPassword("andOTP", true)
-        val arr = try {
-            JSONArray(String(plain, Charsets.UTF_8))
-        } catch (e: JSONException) {
-            throw ImportException("This andOTP backup opened but is damaged.")
-        }
+        val arr = decrypted(plain) as? JSONArray ?: throw ImportException("This andOTP backup opened but is damaged.")
         return andOtp(arr, "andOTP (encrypted)")
     }
 
@@ -274,15 +308,19 @@ object Importer {
         val c = Collect()
         for (i in 0 until tokens.length()) {
             val t = tokens.optJSONObject(i) ?: continue
-            val issuer = t.optString("issuerExt").ifBlank { t.optString("issuerInt") }
-            val name = t.optString("label")
+            val issuer = t.text("issuerExt").ifBlank { t.text("issuerInt") }
+            val name = t.text("label")
             c.tryAdd(Otp.display(issuer, name)) {
                 // The key is a list of signed bytes.
                 val raw = t.getJSONArray("secret")
-                val key = ByteArray(raw.length()) { raw.getInt(it).toByte() }
+                val key = ByteArray(raw.length()) { index ->
+                    val byte = raw.get(index).toString().toIntOrNull()
+                    if (byte == null || byte !in -128..255) throw ImportException("Invalid byte in the key.")
+                    byte.toByte()
+                }
                 Otp.make(
                     t.optString("type", "TOTP"), issuer, name, key, t.optString("algo", "SHA1"),
-                    digitsOf(t, "digits"), t.optInt("period", 30), t.optLong("counter", 0),
+                    t.number("digits", 6), t.number("period", 30), t.counter(),
                 )
             }
         }
@@ -295,8 +333,8 @@ object Importer {
         for (i in 0 until entries.length()) {
             val e = entries.optJSONObject(i) ?: continue
             val content = e.optJSONObject("content") ?: e
-            val uri = content.optString("uri")
-            val label = content.optString("name")
+            val uri = content.text("uri")
+            val label = content.text("name")
             c.tryAdd(label) {
                 val a = Otp.parseOtpauth(uri)
                 if (a.issuer.isEmpty() && label.isNotBlank()) a.copy(issuer = label.trim().take(200)) else a
@@ -312,10 +350,10 @@ object Importer {
             val item = items.optJSONObject(i) ?: continue
             // Only the two-factor field is read; the rest of a password manager export is left alone.
             val login = item.optJSONObject("login") ?: continue
-            val totp = login.optString("totp").trim()
+            val totp = login.text("totp").trim()
             if (totp.isEmpty()) continue
-            val issuer = item.optString("name")
-            val name = login.optString("username")
+            val issuer = item.text("name")
+            val name = login.text("username")
             c.tryAdd(Otp.display(issuer, name)) {
                 when {
                     totp.startsWith("otpauth://", ignoreCase = true) -> Otp.parseOtpauth(totp).let {
@@ -337,7 +375,7 @@ object Importer {
         var migration: Otp.Migration? = null
         var firstError: ImportException? = null
         var google = false
-        for (line in text.lines().map { it.trim() }.filter { it.isNotEmpty() }) {
+        for (line in text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }) {
             try {
                 if (line.startsWith("otpauth-migration:", ignoreCase = true)) {
                     val m = Otp.parseMigration(line)

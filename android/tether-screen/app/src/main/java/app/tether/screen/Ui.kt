@@ -12,6 +12,8 @@ import android.widget.TextView
 
 /** A few plain views, built in code: the app has a few short screens and no UI library. */
 object Ui {
+    private const val LARGE_TEXT = 1.3f
+
     /** The theme's main text colour: a plain TextView gets the dimmer secondary one. */
     private fun ink(ctx: Context): android.content.res.ColorStateList? {
         val a = ctx.obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
@@ -86,8 +88,10 @@ object Ui {
         setPadding(0, 0, 0, dp(ctx, 4))
     }
 
+    /** Side by side, or one under the other when the person's text size leaves no room for that. */
     fun row(ctx: Context, vararg views: View) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
+        val large = ctx.resources.configuration.fontScale >= LARGE_TEXT
+        orientation = if (large) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         views.forEach { addView(it) }
     }
 }

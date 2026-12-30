@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+import android.view.View
 import android.widget.LinearLayout
 
 /**
@@ -30,8 +31,21 @@ object Setup {
     private const val TAG = "TetherScreen"
     const val REQUEST_NOTIFICATIONS = 10
     private const val UNLOCK_TRIED = "restricted-unlock-tried"
+    private const val CONTROL_AGREED = "control-agreed"
+    private const val ASKED_NOTIFICATIONS = "asked-notifications"
 
     // ---- what the phone says ----
+
+    /**
+     * The person read what the accessibility service is for and agreed. Google Play requires asking
+     * in the app, before Android's own switch, and nothing here acts without it.
+     */
+    fun controlAgreed(ctx: Context): Boolean = prefs(ctx).getBoolean(CONTROL_AGREED, false)
+
+    private fun agreeToControl(ctx: Context) {
+        prefs(ctx).edit().putBoolean(CONTROL_AGREED, true).apply()
+        ScreenService.agreed()
+    }
 
     fun accessibilityOn(ctx: Context): Boolean {
         val enabled = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
@@ -83,12 +97,13 @@ object Setup {
 
     private fun skipped(ctx: Context, step: Step) = prefs(ctx).getBoolean("skip-${step.name}", false)
 
-    private fun skip(ctx: Context, step: Step) = prefs(ctx).edit().putBoolean("skip-${step.name}", true).apply()
+    private fun skip(ctx: Context, step: Step, skip: Boolean = true) =
+        prefs(ctx).edit().putBoolean("skip-${step.name}", skip).apply()
 
     fun done(ctx: Context, step: Step): Boolean = when (step) {
         Step.PAIR -> Store.desktops(ctx).isNotEmpty()
         // Skippable: two-factor codes work without it (docs/authenticator.md).
-        Step.ACCESS -> (accessibilityOn(ctx) && ScreenService.instance != null) || skipped(ctx, step)
+        Step.ACCESS -> controlOn(ctx) || skipped(ctx, step)
         Step.NOTIFICATIONS -> notificationsAllowed(ctx) || skipped(ctx, step)
         Step.BATTERY -> backgroundAllowed(ctx) || skipped(ctx, step)
     }
@@ -96,10 +111,20 @@ object Setup {
     /** The first step still to do, or null when the phone is ready. */
     fun next(ctx: Context): Step? = Step.values().firstOrNull { !done(ctx, it) }
 
+    /** The computer can tap and type here: agreed to, turned on, and running. */
+    fun controlOn(ctx: Context): Boolean = accessibilityOn(ctx) && ScreenService.instance != null
+
     // ---- where the buttons go ----
 
+    /** To Android's switch, or first back to the step that asks. */
+    fun turnOnControl(a: Activity, refresh: () -> Unit) {
+        if (controlAgreed(a)) return openAccessibility(a)
+        skip(a, Step.ACCESS, false)
+        refresh()
+    }
+
     /** Accessibility settings, with Tether's row highlighted where the Settings app supports it. */
-    fun openAccessibility(a: Activity) {
+    private fun openAccessibility(a: Activity) {
         val key = ComponentName(a, ScreenService::class.java).flattenToString()
         val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .putExtra(":settings:fragment_args_key", key)
@@ -107,27 +132,33 @@ object Setup {
         open(a, i, Intent(Settings.ACTION_SETTINGS))
     }
 
-    fun openAppInfo(a: Activity) =
-        open(a, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null)), Intent(Settings.ACTION_SETTINGS))
+    private fun openAppInfo(a: Activity) = open(a, appInfo(a), Intent(Settings.ACTION_SETTINGS))
 
     fun askNotifications(a: Activity) {
         val p = prefs(a)
         // Android shows its question at most twice; after that only the app's settings can turn it on.
-        if (Build.VERSION.SDK_INT >= 33 && (!p.getBoolean("asked-notifications", false) ||
+        if (Build.VERSION.SDK_INT >= 33 && (!p.getBoolean(ASKED_NOTIFICATIONS, false) ||
                 a.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
         ) {
-            p.edit().putBoolean("asked-notifications", true).apply()
+            p.edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
             a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
             return
         }
         open(a, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName), appInfo(a))
     }
 
-    @Suppress("BatteryLife") // An app the computer reaches over Wi-Fi is the case this exists for.
+    /**
+     * Where the person lets Tether use Wi-Fi while the phone is idle. Google Play keeps Android's
+     * one-tap question for a few kinds of app this isn't, so this opens the setting itself.
+     */
     fun askBackground(a: Activity) {
-        val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", a.packageName, null))
-        open(a, i, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        if (Build.VERSION.SDK_INT >= 31) open(a, appInfo(a), list) else open(a, list, appInfo(a))
     }
+
+    /** What to choose there. */
+    fun backgroundHow(ctx: Context): String =
+        ctx.getString(if (Build.VERSION.SDK_INT >= 31) R.string.battery_how else R.string.battery_how_11)
 
     private fun appInfo(a: Activity) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null))
 
@@ -149,7 +180,7 @@ object Setup {
             null -> HubScreen.render(a, body, refresh)
             else -> {
                 // The main screen draws its own canvas and margins; a step has the plain page.
-                (body.parent as? android.view.View)?.background = null
+                (body.parent as? View)?.background = null
                 HubScreen.themeBars(a)
                 val p = Ui.dp(a, 20)
                 body.setPadding(p, p, p, p)
@@ -176,6 +207,7 @@ object Setup {
                 body.addView(Ui.text(a, a.getString(R.string.pair_step_waiting)))
             }
             Step.ACCESS -> {
+                if (!controlAgreed(a)) return agreement(a, body, refresh)
                 access(a, body)
                 body.addView(Ui.text(a, a.getString(R.string.codes_access_skip)))
                 body.addView(Ui.secondary(a, a.getString(R.string.skip)) { skip(a, step); refresh() })
@@ -189,11 +221,22 @@ object Setup {
             Step.BATTERY -> {
                 body.addView(Ui.title(a, a.getString(R.string.battery_step_title)))
                 body.addView(Ui.text(a, a.getString(R.string.battery_step_body)))
+                body.addView(Ui.text(a, backgroundHow(a)))
                 if (samsung()) body.addView(Ui.text(a, a.getString(R.string.battery_step_samsung)))
-                body.addView(Ui.primary(a, a.getString(R.string.allow_background)) { askBackground(a) })
+                body.addView(Ui.primary(a, a.getString(R.string.open_battery)) { askBackground(a) })
                 body.addView(Ui.secondary(a, a.getString(R.string.skip)) { skip(a, step); refresh() })
             }
         }
+    }
+
+    /** What screen control does and with what, before Android's switch: agreeing takes a tap. */
+    private fun agreement(a: Activity, body: LinearLayout, refresh: () -> Unit) {
+        body.addView(Ui.title(a, a.getString(R.string.agree_title)))
+        for (part in listOf(R.string.agree_what, R.string.agree_reads, R.string.agree_where, R.string.agree_without)) {
+            body.addView(Ui.text(a, a.getString(part)))
+        }
+        body.addView(Ui.primary(a, a.getString(R.string.agree)) { agreeToControl(a); refresh() })
+        body.addView(Ui.secondary(a, a.getString(R.string.agree_no)) { skip(a, Step.ACCESS); refresh() })
     }
 
     private fun access(a: Activity, body: LinearLayout) {

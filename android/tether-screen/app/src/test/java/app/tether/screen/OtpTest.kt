@@ -4,6 +4,7 @@ package app.tether.screen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -103,5 +104,45 @@ class OtpTest {
         } catch (e: ImportException) {
             assertTrue(e.message!!.contains("damaged"))
         }
+    }
+
+    @Test
+    fun labelsPreserveLiteralPlusAndEncodedPlus() {
+        for (label in listOf("me+work", "me%2Bwork")) {
+            assertEquals("me+work", Otp.parseOtpauth("otpauth://totp/$label?secret=MY").name)
+        }
+    }
+
+    @Test
+    fun aBrokenKeyIsNotSilentlyShortened() {
+        for (key in listOf("JBSWY3DPX", "MYA", "JBSW=Y3DP")) assertNull(key, Otp.base32Decode(key))
+        assertEquals("f", String(Otp.base32Decode("MY======")!!))
+    }
+
+    @Test
+    fun hotpNeverResetsANegativeCounterToZero() {
+        assertThrows(ImportException::class.java) { Otp.parseOtpauth("otpauth://hotp/X?secret=MY&counter=-1") }
+    }
+
+    @Test
+    fun invalidLinkParametersDoNotFallBackToDefaults() {
+        for (param in listOf("digits=4294967302", "period=4294967326", "period=%", "digits=6&digits=8")) {
+            assertThrows(param, ImportException::class.java) { Otp.parseOtpauth("otpauth://totp/X?secret=MY&$param") }
+        }
+    }
+
+    @Test
+    fun googlePartMustBelongToItsBatch() {
+        // A single exported entry, followed by batch_size=2 and batch_index=2 (zero-based).
+        val payload = "CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTACGAIgAg=="
+        assertThrows(ImportException::class.java) { Otp.parseMigration("otpauth-migration://offline?data=$payload") }
+    }
+
+    @Test
+    fun unreadableStoredCounterIsNotReset() {
+        val original = Otp.parseOtpauth("otpauth://hotp/X?secret=MY&counter=12")
+        assertEquals(original, Account.fromJson(original.toJson()))
+        val invalid = original.toJson().put("counter", "unreadable")
+        assertThrows(ImportException::class.java) { Account.fromJson(invalid) }
     }
 }

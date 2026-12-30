@@ -39,9 +39,9 @@ object HubScreen {
         Server.error?.let { err ->
             body.addView(card(a).apply { addView(row(a, R.drawable.ic_warning, Tone.WARN, a.getString(R.string.hub_problem), err)) })
         }
-        sharing(a, body)
+        sharing(a, body, refresh)
         codesAndComputers(a, body, refresh)
-        phone(a, body)
+        phone(a, body, refresh)
     }
 
     // ---- the parts ----
@@ -80,16 +80,15 @@ object HubScreen {
         })
     }
 
-    private fun sharing(a: Activity, body: LinearLayout) {
+    private fun sharing(a: Activity, body: LinearLayout, refresh: () -> Unit) {
         val start = Setup.startWord(a)
-        val ready = Setup.accessibilityOn(a) && ScreenService.instance != null
         val who = Hub.connectedNames().firstOrNull()
         val c = card(a)
         c.addView(cardTitle(a, a.getString(R.string.share_title)))
-        if (!ready) {
+        if (!Setup.controlOn(a)) {
             // The accessibility step was skipped, or Android turned the service off since.
             c.addView(row(a, R.drawable.ic_warning, Tone.WARN, a.getString(R.string.share_state_off), a.getString(R.string.share_off)))
-            c.addView(button(a, a.getString(R.string.open_accessibility), filled = false) { Setup.openAccessibility(a) })
+            c.addView(button(a, a.getString(R.string.turn_on), filled = false) { Setup.turnOnControl(a, refresh) })
         } else {
             val (title, detail) = when {
                 CaptureService.running -> R.string.share_state_on to
@@ -126,16 +125,14 @@ object HubScreen {
         c.addView(row(a, R.drawable.ic_key, if (count < 0) Tone.WARN else Tone.ACCENT, a.getString(R.string.codes_title), codesDetail,
             trailing = chevron(a), onClick = { Setup.openCodes(a) }))
 
-        val connected = Hub.connectedNames()
         for (d in Store.desktops(a)) {
             c.addView(divider(a))
             val remove = button(a, a.getString(R.string.remove), filled = false, link = true) {
-                Store.remove(a, d.fp)
-                Hub.sessions.filter { it.desktop.fp == d.fp }.forEach { it.close() }
+                Hub.forget(a, d)
                 Toast.makeText(a, a.getString(R.string.removed, d.name), Toast.LENGTH_SHORT).show()
                 refresh()
             }.apply { contentDescription = a.getString(R.string.remove_named, d.name) }
-            val state = a.getString(if (d.name in connected) R.string.computer_connected else R.string.computer_not_connected)
+            val state = a.getString(if (Hub.connected(d)) R.string.computer_connected else R.string.computer_not_connected)
             c.addView(row(a, R.drawable.ic_monitor, Tone.ACCENT, d.name, state, trailing = remove))
         }
         c.addView(divider(a))
@@ -145,30 +142,30 @@ object HubScreen {
         body.addView(c)
     }
 
-    private fun phone(a: Activity, body: LinearLayout) {
+    private fun phone(a: Activity, body: LinearLayout, refresh: () -> Unit) {
         val c = card(a)
         c.addView(cardTitle(a, a.getString(R.string.phone_settings_title)))
 
-        val accessOn = Setup.accessibilityOn(a)
-        val running = accessOn && ScreenService.instance != null
+        val running = Setup.controlOn(a)
         setting(a, c, R.string.setting_access, running,
-            when {
+            a.getString(when {
                 running -> R.string.setting_access_on
-                accessOn -> R.string.setting_access_stuck // Android cut it off (seen after updating the app)
+                // Android cut it off (seen after updating the app).
+                Setup.accessibilityOn(a) && Setup.controlAgreed(a) -> R.string.setting_access_stuck
                 else -> R.string.setting_access_off
-            },
-        ) { Setup.openAccessibility(a) }
+            }),
+        ) { Setup.turnOnControl(a, refresh) }
 
         c.addView(divider(a))
         val background = Setup.backgroundAllowed(a)
         setting(a, c, R.string.setting_background, background,
-            if (background) R.string.setting_background_on else R.string.setting_background_off,
+            if (background) a.getString(R.string.setting_background_on) else a.getString(R.string.setting_background_off, Setup.backgroundHow(a)),
         ) { Setup.askBackground(a) }
 
         c.addView(divider(a))
         val notifications = Setup.notificationsAllowed(a)
         setting(a, c, R.string.setting_notifications, notifications,
-            if (notifications) R.string.setting_notifications_on else R.string.setting_notifications_off,
+            a.getString(if (notifications) R.string.setting_notifications_on else R.string.setting_notifications_off),
         ) { Setup.askNotifications(a) }
 
         if (Setup.samsung()) {
@@ -180,11 +177,11 @@ object HubScreen {
     }
 
     /** One setting: a check when it's fine; a warning sign, the words and a tap to fix it when not. */
-    private fun setting(a: Activity, c: LinearLayout, name: Int, ok: Boolean, state: Int, fix: () -> Unit) {
+    private fun setting(a: Activity, c: LinearLayout, name: Int, ok: Boolean, state: String, fix: () -> Unit) {
         c.addView(if (ok) {
-            row(a, R.drawable.ic_check, Tone.OK, a.getString(name), a.getString(state))
+            row(a, R.drawable.ic_check, Tone.OK, a.getString(name), state)
         } else {
-            row(a, R.drawable.ic_warning, Tone.WARN, a.getString(name), a.getString(state),
+            row(a, R.drawable.ic_warning, Tone.WARN, a.getString(name), state,
                 trailing = text(a, a.getString(R.string.fix), 14f, R.color.hub_accent, medium = true), onClick = fix)
         })
     }

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Point
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import org.json.JSONArray
@@ -12,11 +13,16 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.BindException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.cert.X509Certificate
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -32,8 +38,7 @@ class Server private constructor(private val ctx: Context) {
     @Volatile private var stopped = false
     @Volatile var error: String? = null
         private set
-    /** Connections still in the handshake: strangers on the network can't tie up every thread. */
-    private val handshakes = AtomicInteger(0)
+    private val handshakes = Handshakes()
 
     fun start() {
         Thread({ run() }, "tether-screen-server").start()
@@ -41,32 +46,36 @@ class Server private constructor(private val ctx: Context) {
 
     fun stop() {
         stopped = true
-        val ss = socket
-        Thread {
-            try { ss?.close() } catch (_: IOException) {}
-        }.start()
+        // Closed right here, so a server started next (screen control off, codes still on) finds the port free.
+        try { socket?.close() } catch (_: IOException) {}
         Hub.sessions.forEach { it.close() }
     }
 
     private fun run() {
         // The port can be busy for a moment (the previous process's socket after Android restarted
-        // the app) or for good (another app): keep trying rather than stay off until a restart.
+        // the app) or for good (another app): keep trying rather than stay off until a restart, and
+        // only say so once it has lasted.
+        var failures = 0
         while (!stopped) {
+            val phoneFp: String
             val ss = try {
+                phoneFp = Protocol.fingerprint(Tls.certificate().encoded)
                 (Tls.context().serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(Protocol.PORT))
                     needClientAuth = true
+                    bind(InetSocketAddress(Protocol.PORT))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "can't listen on ${Protocol.PORT}", e)
-                if (error == null) {
-                    error = ctx.getString(R.string.port_busy)
+                failures++
+                if (failures == QUICK_RETRIES) {
+                    error = ctx.getString(if (e is BindException) R.string.port_busy else R.string.key_broken)
                     Hub.changed()
                 }
-                try { Thread.sleep(5_000) } catch (_: InterruptedException) { return }
+                Thread.sleep(if (failures < QUICK_RETRIES) 500 else 5_000)
                 continue
             }
+            failures = 0
             socket = ss
             if (stopped) {
                 try { ss.close() } catch (_: IOException) {}
@@ -76,22 +85,21 @@ class Server private constructor(private val ctx: Context) {
                 error = null
                 Hub.changed()
             }
-            val phoneFp = Protocol.fingerprint(Tls.certificate().encoded)
             while (!ss.isClosed) {
                 val s = try { ss.accept() as SSLSocket } catch (e: IOException) { break }
-                if (handshakes.incrementAndGet() > MAX_HANDSHAKES) {
-                    handshakes.decrementAndGet()
+                val handshake = handshakes.begin(s)
+                if (handshake == null) {
                     try { s.close() } catch (_: IOException) {}
                     continue
                 }
-                Thread({ Session.serve(ctx, s, phoneFp) { handshakes.decrementAndGet() } }, "tether-screen-session").start()
+                Thread({ Session.serve(ctx, s, phoneFp, handshake) }, "tether-screen-session").start()
             }
             try { ss.close() } catch (_: IOException) {}
         }
     }
 
     companion object {
-        private const val MAX_HANDSHAKES = 4
+        private const val QUICK_RETRIES = 6
         private val owners = HashSet<String>()
         // Holds the application context only, which lives as long as the process anyway.
         @SuppressLint("StaticFieldLeak")
@@ -118,6 +126,52 @@ class Server private constructor(private val ctx: Context) {
     }
 }
 
+/**
+ * Connections that haven't proved who they are yet. Each has [DEADLINE_MS] in all, however slowly it
+ * talks, and each address only a few at once, so a stranger on the network can't keep a paired
+ * computer out by holding connections open.
+ */
+class Handshakes {
+    private val open = HashMap<InetAddress, Int>()
+    private val timer = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "tether-screen-deadline").apply { isDaemon = true } }
+        .apply { removeOnCancelPolicy = true }
+
+    /** Null when there are too many already; otherwise call [Handshake.end] when it is over. */
+    @Synchronized
+    fun begin(socket: Socket): Handshake? {
+        val from = socket.inetAddress
+        val same = open[from] ?: 0
+        if (same >= MAX_PER_ADDRESS || open.values.sum() >= MAX_TOTAL) return null
+        open[from] = same + 1
+        val deadline = timer.schedule({ try { socket.close() } catch (_: IOException) {} }, DEADLINE_MS, TimeUnit.MILLISECONDS)
+        return Handshake(from, deadline)
+    }
+
+    @Synchronized
+    private fun release(from: InetAddress) {
+        val left = (open[from] ?: return) - 1
+        if (left == 0) open.remove(from) else open[from] = left
+    }
+
+    inner class Handshake(private val from: InetAddress, private val deadline: ScheduledFuture<*>) {
+        private var over = false
+
+        /** Safe to call twice. */
+        fun end() {
+            if (over) return
+            over = true
+            deadline.cancel(false)
+            release(from)
+        }
+    }
+
+    companion object {
+        const val MAX_PER_ADDRESS = 3
+        const val MAX_TOTAL = 24
+        private const val DEADLINE_MS = 10_000L
+    }
+}
+
 /** One computer's connection: the handshake, then its requests, and frames while it watches. */
 class Session private constructor(
     private val ctx: Context,
@@ -129,6 +183,9 @@ class Session private constructor(
     private val out = LinkedBlockingQueue<Pair<Int, ByteArray>>()
     /** Only the newest frame waits: a slow network drops frames instead of building a delay. */
     private val nextFrame = AtomicReference<ByteArray?>(null)
+    /** When the computer last sent anything. Picture frames reset a socket timeout, so this is what
+     *  decides that it has gone. */
+    @Volatile private var heard = SystemClock.elapsedRealtime()
     private val wake = Object()
     @Volatile private var open = true
 
@@ -156,6 +213,7 @@ class Session private constructor(
     private fun writeLoop() {
         try {
             val stream = BufferedOutputStream(socket.outputStream, 64 * 1024)
+            var lastCheck = SystemClock.elapsedRealtime()
             while (open) {
                 val msg = out.poll()
                 if (msg != null) {
@@ -170,6 +228,11 @@ class Session private constructor(
                 synchronized(wake) {
                     if (out.isEmpty() && nextFrame.get() == null && open) wake.wait(1000)
                 }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastCheck > 5_000) {
+                    lastCheck = now
+                    if (now - heard > GONE_MS) break
+                }
             }
         } catch (e: Exception) {
             Log.d(TAG, "write ended: $e")
@@ -179,6 +242,7 @@ class Session private constructor(
 
     private fun readLoop(input: DataInputStream) {
         while (open) {
+            heard = SystemClock.elapsedRealtime()
             val msg = Protocol.readJson(input)
             val id = msg.opt("id")
             fun reply(o: JSONObject) = sendJson(o.put("type", "result").put("id", id))
@@ -226,21 +290,18 @@ class Session private constructor(
     }
 
     companion object {
-        fun serve(service: Context, socket: SSLSocket, phoneFp: String, handshakeDone: () -> Unit) {
-            var counted = true
-            fun endHandshake() {
-                if (counted) handshakeDone()
-                counted = false
-            }
+        /** 45 s without a message from the computer. */
+        private const val GONE_MS = 45_000L
+
+        fun serve(service: Context, socket: SSLSocket, phoneFp: String, handshake: Handshakes.Handshake) {
             try {
                 socket.tcpNoDelay = true
-                socket.soTimeout = 10_000
                 socket.startHandshake()
                 val cert = socket.session.peerCertificates.firstOrNull() as? X509Certificate
                     ?: throw IOException("no client certificate")
                 val desktopFp = Protocol.fingerprint(cert.encoded)
                 val input = DataInputStream(socket.inputStream.buffered())
-                val hello = Protocol.readJson(input)
+                val hello = Protocol.readJson(input, Protocol.MAX_HELLO)
                 val desktop = Store.byFingerprint(service, desktopFp)
                 val expected = desktop?.let { Protocol.proof(it.secret, "desktop", phoneFp, desktopFp) }
                 if (desktop == null || expected == null || !Protocol.proofMatches(hello.optString("proof", ""), expected)) {
@@ -251,7 +312,9 @@ class Session private constructor(
                 }
                 val size = ScreenService.instance?.displaySize()
                     ?: service.resources.displayMetrics.let { Point(it.widthPixels, it.heightPixels) }
-                // What this side offers: screen sharing needs the accessibility service to be on.
+                // What this app can do. Codes are listed even while switched off here: the computer takes
+                // their absence for an old app, and Codes answers with the real reason. Screen control
+                // depends on the accessibility service; Hub.screenChanged() has the computer ask again.
                 val features = JSONArray().put("codes").put("debugging")
                 if (ScreenService.instance != null) features.put("screen")
                 val reply = JSONObject()
@@ -265,9 +328,9 @@ class Session private constructor(
                     .put("proof", Protocol.proof(desktop.secret, "phone", phoneFp, desktopFp))
                     .put("features", features)
                 Protocol.writeFrame(socket.outputStream, Protocol.KIND_JSON, reply.toString().toByteArray())
-                endHandshake()
-                // The computer pings every 5 s (15 s in older versions); 45 s of silence means it's gone.
-                socket.soTimeout = 45_000
+                handshake.end()
+                // The computer pings every 5 s (15 s in older versions); silence past this means it's gone.
+                socket.soTimeout = 0
                 val session = Session(service, socket, desktop)
                 // The same computer again (after a network change or sleep): its old connection is
                 // dead but may not know yet, and would keep counting as a window watching.
@@ -291,7 +354,7 @@ class Session private constructor(
             } catch (e: Exception) {
                 Log.d(TAG, "connection ended: $e")
             } finally {
-                endHandshake()
+                handshake.end()
                 try { socket.close() } catch (_: IOException) {}
             }
         }

@@ -6,7 +6,7 @@
 .agent-cmd { margin: 0; font: 12px/1.45 ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--border);
   border-radius: var(--radius-sm); background: var(--bg-raised); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .settings-card > .agent-activity { list-style: none; margin: 0; padding: 4px 14px; display: grid; }
-.agent-activity li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 12px; align-items: center; padding: 6px 0; }
+.agent-activity li { display: grid; grid-template-columns: 10.5em 1fr auto; gap: 12px; align-items: center; padding: 6px 0; }
 .agent-activity li + li { border-top: 1px solid var(--border); }
 .agent-activity .when { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .agent-activity .what { min-width: 0; }

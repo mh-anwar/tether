@@ -8,6 +8,13 @@ import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+// optInt/optLong silently round, wrap or substitute a default for a damaged value.
+internal fun JSONObject.number(key: String, default: Int): Int = if (isNull(key)) default else
+    get(key).toString().trim().toIntOrNull() ?: throw ImportException("Invalid $key in the export.")
+
+internal fun JSONObject.counter(): Long = if (isNull("counter")) 0L else
+    get("counter").toString().trim().toLongOrNull() ?: throw ImportException("Invalid counter in the export.")
+
 /**
  * One two-factor account. The secret is base32 (upper case, no padding) and never leaves the phone:
  * the computer gets the issuer, the name and codes. docs/authenticator.md has the design.
@@ -25,7 +32,7 @@ data class Account(
     val period: Int = 30,
     val counter: Long = 0,
 ) {
-    fun key(): ByteArray = Otp.base32Decode(secret) ?: ByteArray(0)
+    private fun key(): ByteArray = checkNotNull(Otp.base32Decode(secret))
 
     /** The code now and the seconds it stays valid; HOTP codes use the stored counter (0 seconds). */
     fun code(unixSeconds: Long): Pair<String, Int> =
@@ -35,14 +42,11 @@ data class Account(
     fun title(): String = issuer.ifEmpty { name }
 
     /** "GitHub (me@example.com)", or whichever of the two there is. */
-    fun label(): String = when {
-        issuer.isEmpty() -> name
-        name.isEmpty() -> issuer
-        else -> "$issuer ($name)"
-    }
+    fun label(): String = Otp.display(issuer, name)
 
     /** The same key and kind already stored means the same account, whatever it is called. */
-    fun sameAs(o: Account): Boolean = kind == o.kind && key().contentEquals(o.key())
+    // make() canonicalises base32 once; no need to decode both keys for every comparison.
+    fun identity() = kind to secret
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("type", kind).put("issuer", issuer).put("name", name).put("secret", secret)
@@ -60,7 +64,7 @@ data class Account(
         fun fromJson(o: JSONObject) = Otp.make(
             o.optString("type", "totp"), o.optString("issuer"), o.optString("name"),
             Otp.base32Decode(o.getString("secret")) ?: throw IllegalArgumentException("bad key"),
-            o.optString("algo", "SHA1"), o.optInt("digits", 6), o.optInt("period", 30), o.optLong("counter", 0),
+            o.optString("algo", "SHA1"), o.number("digits", 6), o.number("period", 30), o.counter(),
             o.optString("id").ifEmpty { UUID.randomUUID().toString() },
         )
     }
@@ -117,14 +121,17 @@ object Otp {
         val out = java.io.ByteArrayOutputStream(s.length * 5 / 8)
         var acc = 0L
         var bits = 0
-        for (ch in s) {
-            val c = ch.uppercaseChar()
+        var padded = false
+        for (c in s) {
             val v = when (c) {
+                ' ', '-', '\t', '\n', '\r' -> continue
+                '=' -> { padded = true; continue }
                 in 'A'..'Z' -> c - 'A'
+                in 'a'..'z' -> c - 'a'
                 in '2'..'7' -> c - '2' + 26
-                ' ', '-', '=', '\t', '\n', '\r' -> continue
                 else -> return null
             }
+            if (padded) return null
             acc = (acc shl 5) or v.toLong()
             bits += 5
             if (bits >= 8) {
@@ -133,6 +140,8 @@ object Otp {
                 acc = acc and ((1L shl bits) - 1)
             }
         }
+        // At most four padding bits. Five or more would discard a whole typed character.
+        if (bits >= 5) return null
         return out.toByteArray()
     }
 
@@ -174,25 +183,31 @@ object Otp {
         if (key.isEmpty() || key.size > MAX_SECRET) throw ImportException("The key is empty or far too long.")
         if (digits !in MIN_DIGITS..MAX_DIGITS) throw ImportException("Codes of $digits digits aren't supported (6 to 8 are).")
         if (k == "totp" && period !in MIN_PERIOD..MAX_PERIOD) throw ImportException("A new code every $period seconds isn't supported.")
+        if (k == "hotp" && counter < 0) throw ImportException("A counter cannot be negative.")
         val i = clean(issuer)
         val n = clean(name)
         if (i.isEmpty() && n.isEmpty()) throw ImportException("The account has no name.")
-        return Account(id, k, i, n, base32Encode(key), a, digits, if (k == "totp") period else 30, counter.coerceAtLeast(0))
+        return Account(id, k, i, n, base32Encode(key), a, digits, if (k == "totp") period else 30, if (k == "hotp") counter else 0)
     }
 
-    /** Percent-decoding; `+` is a space in labels and data in base64 values. */
+    /** Percent-decoding; `+` is literal in a path or base64 payload, a space in a form query. */
     private fun decode(s: String, plusSpace: Boolean): String =
         URLDecoder.decode(if (plusSpace) s else s.replace("+", "%2B"), "UTF-8")
 
+    private val PARAMETERS = setOf("data", "secret", "issuer", "algorithm", "digits", "period", "counter")
+
     private fun query(q: String, plusSpace: Boolean): Map<String, String> {
         val out = LinkedHashMap<String, String>()
-        for (part in q.split('&')) {
+        for (part in q.splitToSequence('&')) {
             if (part.isEmpty()) continue
             val eq = part.indexOf('=')
             val k = (if (eq < 0) part else part.substring(0, eq)).lowercase()
             val v = if (eq < 0) "" else part.substring(eq + 1)
-            val d = try { decode(v, plusSpace) } catch (e: IllegalArgumentException) { continue }
-            out.putIfAbsent(k, d)
+            if (k !in PARAMETERS) continue
+            val d = try { decode(v, plusSpace) } catch (_: IllegalArgumentException) {
+                throw ImportException("The link has a damaged $k value.")
+            }
+            if (out.put(k, d)?.let { it != d } == true) throw ImportException("The link has conflicting $k values.")
         }
         return out
     }
@@ -213,7 +228,7 @@ object Otp {
         val tail = if (slash < 0) "" else rest.substring(slash + 1)
         val q = tail.indexOf('?')
         val rawLabel = if (q < 0) tail else tail.substring(0, q)
-        val label = try { decode(rawLabel, true) } catch (e: IllegalArgumentException) { rawLabel }
+        val label = try { decode(rawLabel, false) } catch (e: IllegalArgumentException) { rawLabel }
         var issuer = ""
         var name = label.trim()
         val colon = label.indexOf(':')
@@ -226,11 +241,14 @@ object Otp {
         val secret = params["secret"]?.takeIf { it.isNotBlank() } ?: throw ImportException("The link has no key in it.")
         val key = base32Decode(secret) ?: throw ImportException("The key in this link isn't valid.")
         val algo = params["algorithm"] ?: "SHA1"
-        fun num(k: String, d: Long): Long = params[k]?.let {
-            it.trim().toLongOrNull() ?: throw ImportException("The link's $k isn't a number.")
-        } ?: d
-        if (kind == "hotp" && params["counter"] == null) throw ImportException("This counter-based link has no counter.")
-        return make(kind, issuer, name, key, algo, num("digits", 6).toInt(), num("period", 30).toInt(), num("counter", 0))
+        fun number(k: String, default: Int) = params[k]?.let {
+            it.trim().toIntOrNull() ?: throw ImportException("The link's $k isn't a valid number.")
+        } ?: default
+        val counter = if (kind == "hotp") {
+            val value = params["counter"] ?: throw ImportException("This counter-based link has no counter.")
+            value.trim().toLongOrNull() ?: throw ImportException("The link's counter isn't a valid number.")
+        } else 0L
+        return make(kind, issuer, name, key, algo, number("digits", 6), number("period", 30), counter)
     }
 
     fun toOtpauth(a: Account): String {
@@ -279,6 +297,11 @@ object Otp {
             }
             if (i != end) throw ImportException(BAD_MIGRATION)
         }
+    }
+
+    private fun batchNumber(n: Long): Int {
+        if (n !in 0L..Int.MAX_VALUE.toLong()) throw ImportException(BAD_MIGRATION)
+        return n.toInt()
     }
 
     private const val BAD_MIGRATION = "This Google Authenticator export link is damaged."
@@ -341,19 +364,20 @@ object Otp {
                     }
                     val algoName = when (algo) { 0L, 1L -> "SHA1"; 2L -> "SHA256"; 3L -> "SHA512"; else -> null }
                     val kind = when (type) { 1L -> "hotp"; 0L, 2L -> "totp"; else -> null }
-                    val a = if (algoName == null || kind == null) null else try {
+                    val a = if (algoName == null || kind == null || digits !in 0L..2L) null else try {
                         make(kind, issuer, name, secret, algoName, if (digits == 2L) 8 else 6, 30, counter)
                     } catch (e: ImportException) {
                         null
                     }
                     if (a != null) accounts.add(a) else skipped.add(display(issuer, name))
                 }
-                field == 3 && bytes == null -> batchSize = n.toInt().coerceAtLeast(1)
-                field == 4 && bytes == null -> batchIndex = n.toInt()
+                field == 3 && bytes == null -> batchSize = batchNumber(n).coerceAtLeast(1)
+                field == 4 && bytes == null -> batchIndex = batchNumber(n)
                 field == 5 && bytes == null -> batchId = n
             }
         }
         if (accounts.isEmpty() && skipped.isEmpty()) throw ImportException("This Google Authenticator export has no accounts in it.")
+        if (batchIndex >= batchSize) throw ImportException(BAD_MIGRATION)
         return Migration(accounts, skipped, batchId, batchIndex, batchSize)
     }
 }

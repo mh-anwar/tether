@@ -19,7 +19,10 @@ object Protocol {
     const val VERSION = 1
     const val KIND_JSON = 1
     const val KIND_FRAME = 2
-    const val MAX_LEN = 16 shl 20
+    /** The longest message a paired computer sends: an authenticator export of 8 MB, in base64. */
+    private const val MAX_JSON = 16 shl 20
+    /** Before the computer has proved who it is, only its hello is read, and that is a few hundred bytes. */
+    const val MAX_HELLO = 4 * 1024
     private const val LABEL = "tether-screen-v1"
 
     fun fingerprint(der: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(der))
@@ -60,21 +63,15 @@ object Protocol {
         out.flush()
     }
 
-    /** One frame; a length over [MAX_LEN] is an error, never an allocation. */
-    fun readFrame(input: DataInputStream): Pair<Int, ByteArray> {
+    /** The computer's next message. A length over [max] is an error, never an allocation. */
+    fun readJson(input: DataInputStream, max: Int = MAX_JSON): JSONObject {
         val kind = input.readUnsignedByte()
         val len = input.readInt()
-        if (len < 0 || len > MAX_LEN) throw IOException("frame of $len bytes")
-        val buf = ByteArray(len)
-        input.readFully(buf)
-        return kind to buf
-    }
-
-    fun readJson(input: DataInputStream): JSONObject {
-        while (true) {
-            val (kind, body) = readFrame(input)
-            if (kind == KIND_JSON) return JSONObject(String(body, Charsets.UTF_8))
-        }
+        if (kind != KIND_JSON) throw IOException("unexpected frame kind $kind")
+        if (len < 0 || len > max) throw IOException("message of $len bytes")
+        val body = ByteArray(len)
+        input.readFully(body)
+        return JSONObject(String(body, Charsets.UTF_8))
     }
 }
 
@@ -85,6 +82,7 @@ data class Desktop(val id: String, val name: String, val fp: String, val secret:
     companion object {
         fun fromJson(o: JSONObject) = Desktop(o.getString("id"), o.getString("name"), o.getString("fp"), o.getString("secret"))
 
+        private val HIDDEN = Regex("\\p{C}")
         private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
 
         /** tetherscreen://pair?v=1&id=..&name=..&fp=..&s=.. or null when anything is off. */
@@ -92,7 +90,8 @@ data class Desktop(val id: String, val name: String, val fp: String, val secret:
             if (uri.scheme != "tetherscreen" || uri.host != "pair") return null
             if (uri.getQueryParameter("v") != Protocol.VERSION.toString()) return null
             val id = uri.getQueryParameter("id")?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return null
-            val name = uri.getQueryParameter("name")?.trim()?.take(64)?.ifEmpty { null } ?: id
+            // Shown in the pairing question, so no line breaks or direction marks that could reword it.
+            val name = uri.getQueryParameter("name")?.replace(HIDDEN, "")?.trim()?.take(64)?.ifEmpty { null } ?: id
             val fp = uri.getQueryParameter("fp")?.takeIf { HEX64.matches(it) } ?: return null
             val secret = uri.getQueryParameter("s")?.takeIf { HEX64.matches(it) } ?: return null
             return Desktop(id, name, fp.lowercase(), secret.lowercase())

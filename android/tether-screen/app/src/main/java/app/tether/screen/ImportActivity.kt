@@ -2,17 +2,18 @@
 package app.tether.screen
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.util.Log
 import android.widget.EditText
-import android.widget.TextView
 import android.widget.Toast
 
 /**
@@ -35,12 +36,18 @@ class ImportActivity : Activity() {
             return
         }
         val uri = when (intent.action) {
-            Intent.ACTION_SEND -> @Suppress("DEPRECATION") (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
-            else -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri
+            }
+            Intent.ACTION_VIEW, null -> intent.data
+            else -> null
         }
         val text = if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
         when {
-            uri != null -> load(uri)
+            uri?.scheme == ContentResolver.SCHEME_CONTENT -> load(uri)
             text != null -> {
                 bytes = text.toByteArray()
                 read(null)
@@ -123,6 +130,7 @@ class ImportActivity : Activity() {
         val body = page()
         body.addView(Ui.text(this, getString(R.string.codes_import_password, r.format)))
         val field = EditText(this).apply {
+            isSaveEnabled = false
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             // Password fields default to monospace, which makes the hint look like code.
             typeface = Typeface.DEFAULT
@@ -139,15 +147,20 @@ class ImportActivity : Activity() {
     }
 
     private fun show(r: Importer.Result.Accounts) {
+        bytes = null
+        Vault.run(this, { Vault.identities(this) }) { result ->
+            result.fold({ preview(r, it) }, { problem(getString(R.string.codes_vault_broken)) })
+        }
+    }
+
+    private fun preview(r: Importer.Result.Accounts, saved: Set<Pair<String, String>>) {
         val body = page()
-        val fresh = r.accounts.filterNot { Vault.isDuplicate(this, it) }
+        val fresh = r.accounts.filterNot { it.identity() in saved }
         body.addView(Ui.text(this, getString(R.string.codes_import_from, r.format)))
         for (a in r.accounts) {
-            val dup = Vault.isDuplicate(this, a)
-            body.addView(TextView(this).apply {
-                text = if (dup) getString(R.string.codes_import_dup, a.label()) else a.label()
-                textSize = 16f
-                alpha = if (dup) 0.6f else 1f
+            val dup = a.identity() in saved
+            val label = if (dup) getString(R.string.codes_import_dup, a.label()) else a.label()
+            body.addView(Ui.text(this, label).apply {
                 setPadding(0, Ui.dp(this@ImportActivity, 6), 0, Ui.dp(this@ImportActivity, 6))
             })
         }
@@ -156,7 +169,7 @@ class ImportActivity : Activity() {
             body.addView(Ui.text(this, getString(R.string.codes_import_skipped, r.skipped.joinToString(", "))))
         }
         if (fresh.isEmpty()) {
-            body.addView(Ui.text(this, getString(R.string.codes_import_nothing_new)))
+            if (r.accounts.isNotEmpty()) body.addView(Ui.text(this, getString(R.string.codes_import_nothing_new)))
             body.addView(Ui.primary(this, getString(android.R.string.ok)) { finish() })
             return
         }
@@ -164,12 +177,18 @@ class ImportActivity : Activity() {
         body.addView(Ui.row(
             this,
             Ui.primary(this, label) {
-                val n = Vault.addAll(this, fresh)
-                Toast.makeText(this, resources.getQuantityString(R.plurals.codes_import_added, n, n), Toast.LENGTH_SHORT).show()
-                LinkService.sync(this)
-                startActivity(Intent(this, CodesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                finish()
-            },
+                busy(getString(R.string.codes_import_saving))
+                Vault.run(this, { Vault.addAll(this, fresh) }) { result ->
+                    val n = result.getOrElse {
+                        problem(getString(R.string.codes_save_failed))
+                        return@run
+                    }
+                    Toast.makeText(this, resources.getQuantityString(R.plurals.codes_import_added, n, n), Toast.LENGTH_SHORT).show()
+                    LinkService.sync(this)
+                    startActivity(Intent(this, CodesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    finish()
+                }
+            }.apply { filterTouchesWhenObscured = true },
             Ui.secondary(this, getString(android.R.string.cancel)) { finish() },
         ))
     }

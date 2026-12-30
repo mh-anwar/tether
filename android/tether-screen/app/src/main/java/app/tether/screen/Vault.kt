@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package app.tether.screen
 
+import android.app.Activity
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -9,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -31,14 +33,18 @@ object Vault {
 
     @Volatile private var cache: List<Account>? = null
 
+    /** An already-open snapshot never makes the UI wait on a disk write. */
+    val snapshot: List<Account>? get() = cache
+
     /** Changes for open screens. */
     @Volatile var onChange: (() -> Unit)? = null
 
     private fun file(ctx: Context) = File(ctx.noBackupFilesDir, FILE)
 
-    private fun key(): SecretKey {
+    private fun key(create: Boolean): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        check(create) { "Missing vault key" }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -58,43 +64,70 @@ object Vault {
             val b = f.readBytes()
             if (b.size < 1 + 12 + 16 || b[0] != VERSION) throw IllegalStateException("unknown vault version")
             val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 1, 12))
+            c.init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, b, 1, 12))
             val plain = c.doFinal(b, 13, b.size - 13)
             val arr = JSONObject(String(plain, Charsets.UTF_8)).getJSONArray("accounts")
-            (0 until arr.length()).mapNotNull { runCatching { Account.fromJson(arr.getJSONObject(it)) }.getOrNull() }
+            // An incomplete list must never become the source of a later rewrite.
+            (0 until arr.length()).map { Account.fromJson(arr.getJSONObject(it)) }
         } catch (e: Exception) {
             // Never the contents; the type is enough to tell a lost key from a broken file. The
             // broken file stays as it is, so nothing is overwritten until the person decides.
             Log.w(TAG, "can't open the codes vault: ${e.javaClass.simpleName}")
-            throw IllegalStateException("The saved codes can't be opened on this phone.")
+            throw IllegalStateException(ctx.getString(R.string.codes_vault_broken))
         }
         cache = list
         return list
     }
 
-    @Synchronized
-    private fun save(ctx: Context, list: List<Account>) {
-        val arr = JSONArray()
-        list.forEach { arr.put(it.toJson()) }
-        val plain = JSONObject().put("accounts", arr).toString().toByteArray(Charsets.UTF_8)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key())
-        val iv = c.iv
-        val sealed = c.doFinal(plain)
+    private val io = Executors.newSingleThreadExecutor()
+
+    /** Serialize the phone's disk operations off the UI thread. Only update live screens. */
+    fun <T> run(activity: Activity, work: () -> T, done: (Result<T>) -> Unit) {
+        io.execute {
+            val result = try {
+                Result.success(work())
+            } catch (e: IllegalStateException) {
+                Result.failure(e)
+            }
+            activity.runOnUiThread {
+                if (!activity.isDestroyed && !activity.isFinishing) done(result)
+            }
+        }
+    }
+
+    // Called only by synchronized mutations. Publish a new snapshot only after the write and
+    // replacement succeed. A failed write leaves the original ciphertext and cache alone.
+    private fun save(ctx: Context, list: List<Account>, notify: Boolean = true) {
         val f = file(ctx)
         val tmp = File(f.parentFile, "$FILE.tmp")
-        tmp.writeBytes(byteArrayOf(VERSION) + iv + sealed)
-        if (!tmp.renameTo(f)) throw IllegalStateException("Couldn't save the codes.")
+        try {
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            val plain = JSONObject().put("accounts", arr).toString().toByteArray(Charsets.UTF_8)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, key(create = !f.exists()))
+            val sealed = c.doFinal(plain)
+            tmp.outputStream().use {
+                it.write(VERSION.toInt())
+                it.write(c.iv)
+                it.write(sealed)
+                it.fd.sync()
+            }
+            check(tmp.renameTo(f))
+        } catch (e: Exception) {
+            Log.w(TAG, "can't save the codes vault: ${e.javaClass.simpleName}")
+            throw IllegalStateException(ctx.getString(R.string.codes_save_failed))
+        }
         cache = list
-        onChange?.invoke()
+        if (notify) onChange?.invoke()
     }
 
     /** Adds the accounts that aren't stored yet; returns how many were added. */
     @Synchronized
     fun addAll(ctx: Context, new: List<Account>): Int {
         val now = accounts(ctx)
-        val fresh = ArrayList<Account>()
-        for (a in new) if (now.none { it.sameAs(a) } && fresh.none { it.sameAs(a) }) fresh.add(a)
+        val seen = now.mapTo(HashSet()) { it.identity() }
+        val fresh = new.filter { seen.add(it.identity()) }
         if (fresh.isNotEmpty()) save(ctx, now + fresh)
         return fresh.size
     }
@@ -110,12 +143,15 @@ object Vault {
     @Synchronized
     fun nextHotp(ctx: Context, id: String): String? {
         val a = accounts(ctx).firstOrNull { it.id == id && it.kind == "hotp" } ?: return null
+        check(a.counter < Long.MAX_VALUE) { ctx.getString(R.string.codes_counter_full) }
         val code = a.code(0).first
-        save(ctx, accounts(ctx).map { if (it.id == id) it.copy(counter = it.counter + 1) else it })
+        // A counter update doesn't change the list. Rebuilding it would erase the displayed code.
+        val advanced = a.copy(counter = a.counter + 1)
+        save(ctx, accounts(ctx).map { if (it.id == id) advanced else it }, notify = false)
         return code
     }
 
-    fun isDuplicate(ctx: Context, a: Account): Boolean = accounts(ctx).any { it.sameAs(a) }
+    fun identities(ctx: Context) = accounts(ctx).mapTo(HashSet()) { it.identity() }
 
     // ---------- settings (not secret) ----------
 

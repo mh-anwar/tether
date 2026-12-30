@@ -131,9 +131,10 @@ object Codes {
                 )
                 is Importer.Result.Accounts -> {
                     val list = JSONArray()
+                    val saved = Vault.identities(ctx)
                     var fresh = 0
                     for (a in r.accounts) {
-                        val dup = Vault.isDuplicate(ctx, a)
+                        val dup = a.identity() in saved
                         if (!dup) fresh++
                         list.put(JSONObject().put("issuer", a.issuer).put("name", a.name).put("type", a.kind).put("duplicate", dup))
                     }

@@ -49,8 +49,17 @@ const startWord = (s) => (!s.android || s.android >= 35 ? 'Share screen' : s.and
 // land blind, and a click on the status card's button would be taken for a tap.
 const live = () => last.connected && last.sharing === 'on' && hasPicture;
 
+/** The window follows the phone's shape: portrait stays tall, landscape goes wide. */
+function fitWindow(s) {
+  if (!s.width || !s.height || !window.__TAURI__) return;
+  const scale = Math.min(1, 820 / Math.max(s.width, s.height));
+  window.__TAURI__.webviewWindow.getCurrent().setSize(new window.__TAURI__.dpi.LogicalSize(
+    Math.round(s.width * scale), Math.round(s.height * scale) + 52)).catch(() => {});
+}
+
 function render() {
   const s = last;
+  fitWindow(s);
   img.classList.toggle('stale', !live());
   if (!s.connected) {
     setStatus(s.error || 'Connecting to your phone', { busy: !s.error });

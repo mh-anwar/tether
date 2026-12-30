@@ -87,7 +87,8 @@ function agentActivity() {
   const when = (ms) => {
     const d = new Date(ms);
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return sameDay(d, new Date()) ? time : `${shortTime(ms)} ${time}`;
+    const day = sameDay(d, new Date()) ? '' : `${shortTime(ms)} `;
+    return `${day}${time}`;
   };
   const body = !st ? (agents.error ? agentsRetry() : agentsLoading())
     : list.length ? h('ul', { class: 'agent-activity', 'aria-label': 'Recent agent activity' }, list.map((e) =>

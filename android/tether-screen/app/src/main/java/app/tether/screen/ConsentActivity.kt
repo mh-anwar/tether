@@ -67,6 +67,8 @@ class ConsentActivity : Activity() {
         private const val NOTIFICATION = 2
         private const val CHANNEL = "requests"
         private const val DIALOG = "dialog"
+        /** How long the notification waits for a tap. */
+        const val NOTIFICATION_MS = 120_000L
 
         /**
          * Opens the dialog. The accessibility service lets us start it from the background; the
@@ -95,7 +97,7 @@ class ConsentActivity : Activity() {
                 .setContentText(ctx.getString(R.string.notif_request_text))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
-                .setTimeoutAfter(120_000)
+                .setTimeoutAfter(NOTIFICATION_MS)
                 .build()
             try {
                 nm.notify(NOTIFICATION, n)
