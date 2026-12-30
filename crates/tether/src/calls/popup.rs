@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use zbus::{Connection, Variant};
 
 use super::Call;
+use crate::bus::{app_id, escape, plain, NOTIFICATIONS, NOTIFICATIONS_PATH};
 
-pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const PATH: &str = "/org/freedesktop/Notifications";
+/// A caller's name is a line, not a page.
+const MAX_WHO: usize = 100;
 
 pub fn ringing(c: &Call) -> bool {
     c.incoming && matches!(c.state.as_str(), "incoming" | "waiting")
@@ -62,6 +63,11 @@ impl Popups {
             .find(|(_, n)| **n == notification && notification != 0)
             .map(|(c, _)| c.clone())
     }
+
+    /// The server's ids of the pop-ups on screen.
+    pub fn on_screen(&self) -> Vec<u32> {
+        self.shown.values().copied().filter(|n| *n != 0).collect()
+    }
 }
 
 /// Shows the pop-up and returns the server's id for it.
@@ -108,12 +114,11 @@ pub async fn show(conn: &Connection, c: &Call) -> Option<u32> {
     let mut hints: HashMap<&str, Variant> = HashMap::new();
     hints.insert("urgency", Variant::U8(2));
     hints.insert("category", Variant::from("call.incoming"));
-    let app = std::env::var("FLATPAK_ID").unwrap_or_else(|_| "tether".into());
-    hints.insert("desktop-entry", Variant::from(app.clone()));
+    hints.insert("desktop-entry", Variant::from(app_id()));
     let reply = conn
         .call_method(
             Some(NOTIFICATIONS),
-            PATH,
+            NOTIFICATIONS_PATH,
             Some(NOTIFICATIONS),
             "Notify",
             // Never expires on its own: it closes when the call stops ringing.
@@ -122,7 +127,7 @@ pub async fn show(conn: &Connection, c: &Call) -> Option<u32> {
                 0u32,
                 "call-start",
                 summary,
-                escape(&body),
+                escape(&plain(&body, MAX_WHO)),
                 actions,
                 hints,
                 0i32,
@@ -132,25 +137,6 @@ pub async fn show(conn: &Connection, c: &Call) -> Option<u32> {
         .map_err(|e| tracing::debug!("call pop-up failed: {e}"))
         .ok()?;
     reply.body().deserialize::<u32>().ok()
-}
-
-pub async fn close(conn: &Connection, id: u32) {
-    let _ = conn
-        .call_method(
-            Some(NOTIFICATIONS),
-            PATH,
-            Some(NOTIFICATIONS),
-            "CloseNotification",
-            &(id,),
-        )
-        .await;
-}
-
-/// Many notification servers render a subset of HTML in the body.
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 #[cfg(test)]

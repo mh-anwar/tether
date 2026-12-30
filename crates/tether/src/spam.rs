@@ -470,6 +470,27 @@ mod tests {
     }
 
     #[test]
+    fn strangers_with_something_real_to_say_stay_in_view() {
+        for (from, body) in [
+            // The line browsers read codes from ("@site #code") is no link.
+            (
+                "+14165550123",
+                "123456 is your bank code. Use it to verify your identity.\n@bank.com #123456",
+            ),
+            ("+14165550123", "Your package is at the front desk, please pick it up immediately"),
+            ("+14165550123", "Hi, Dan from the flat. The e-transfer didn't arrive, can you resend within 24 hours?"),
+            ("+14165550123", "Sign the trip form: https://st-marys-school.ca/form"),
+            ("+14165550123", "Take 25\u{3bc}g of vitamin D a day"),
+            ("+14165550123", "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}! \u{41a}\u{443}\u{43f}\u{438} \u{447}\u{435}\u{445}\u{43e}\u{43b} \u{434}\u{43b}\u{44f} iPhone'\u{430} \u{438} USB-\u{43a}\u{430}\u{431}\u{435}\u{43b}\u{44c}"),
+            ("+14165550123", "See you there\u{200b} at six"),
+        ] {
+            assert!(!spam(from, body), "wrongly caught: {body} ({})", score(&[from.into()], body));
+        }
+        // A known site's name before the @ is not where the link goes.
+        assert!(spam("+14165550123", "Your parcel: https://ups.com:x@evil.top/pay"));
+    }
+
+    #[test]
     fn a_sender_is_the_same_however_the_number_is_written() {
         assert_eq!(sender_key("+1 (416) 555-0123"), sender_key("4165550123"));
         assert_eq!(sender_key("AMAZON"), "amazon");

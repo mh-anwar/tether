@@ -1155,6 +1155,52 @@ mod tests {
         assert_eq!(r.body.len(), 1000);
     }
 
+    /// curl reads {a,b} and [1-9] in a link as a list of links, which would fetch names nobody
+    /// checked and let one text make thousands of requests.
+    #[tokio::test]
+    async fn a_link_is_one_request_whatever_brackets_it_has() {
+        if !have_curl() {
+            return;
+        }
+        let page = || {
+            reply(
+                "200 OK",
+                "Content-Type: text/html\r\n",
+                b"<title>One</title>",
+            )
+        };
+        let (port, hits) = serve((0..5).map(|_| page()).collect());
+        let link = format!("http://127.0.0.1:{port}/?q={{a,b}}&r=[1-2]");
+        let p = build(&link, guard_for_tests(), &tempdir("glob")).await.unwrap();
+        assert_eq!(p.unwrap().title, "One");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn early_hints_are_not_the_answer() {
+        if !have_curl() {
+            return;
+        }
+        let mut answer = b"HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n".to_vec();
+        answer.extend(reply(
+            "200 OK",
+            "Content-Type: text/html\r\n",
+            b"<title>Shop</title>",
+        ));
+        let (port, _) = serve(vec![answer]);
+        let link = format!("http://127.0.0.1:{port}/");
+        let p = build(&link, guard_for_tests(), &tempdir("hints")).await.unwrap();
+        assert_eq!(p.unwrap().title, "Shop");
+    }
+
+    #[test]
+    fn a_page_full_of_ampersands_is_read_quickly() {
+        let started = std::time::Instant::now();
+        let page = format!("<title>{}</title>", "&".repeat(HTML_CAP));
+        assert!(parse_head(&page).title.starts_with('&'));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     #[test]
     fn cache_keeps_answers_and_stays_bounded() {
         let dir = tempdir("cache");

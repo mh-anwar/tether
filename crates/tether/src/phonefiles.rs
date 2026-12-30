@@ -501,6 +501,7 @@ async fn run_sftp(login: &Login, key: &Path, commands: &str) -> Result<String> {
     Ok(stdout)
 }
 
+const LOCALE: &str = "C";
 const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 fn is_image(name: &str) -> bool {
@@ -660,5 +661,66 @@ mod tests {
         assert!(!is_screenshot("WhatsApp", "Leo", "see you"));
         assert!(quote("a\"b").is_err());
         assert_eq!(extension("x.JPG"), "jpg");
+    }
+
+    /// Against OpenSSH's own file server: a name with [ ] * ? is that one file, not a pattern.
+    #[tokio::test]
+    async fn odd_names_reach_sftp_as_they_are() -> Result<()> {
+        let Some(server) = sftp_server() else {
+            eprintln!("no sftp-server; skipping");
+            return Ok(());
+        };
+        let dir = std::env::temp_dir().join(format!("tether-sftp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("got"))?;
+        for name in ["a[1].txt", "a1.txt", "note*.txt", "notes.txt", "\u{c9}t\u{e9} \u{5f20}.txt"] {
+            std::fs::write(dir.join(name), name)?;
+        }
+        let at = |name: &str| quote(&format!("{}/{name}", dir.display()));
+        let script = format!(
+            "get {} {}\nrm {}\nls -lan {}\nmkdir {}\nbye\n",
+            at("a[1].txt")?,
+            at("got/x[2].txt")?,
+            at("note*.txt")?,
+            at("")?,
+            at("new[3]")?,
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", "exec sftp -q -D \"$0\"", &server])
+            .env("LC_ALL", LOCALE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(script.as_bytes())?;
+                c.wait_with_output()
+            })?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        assert_eq!(std::fs::read(dir.join("got/x[2].txt"))?, b"a[1].txt");
+        assert!(dir.join("notes.txt").is_file(), "rm took more than its file");
+        assert!(!dir.join("note*.txt").exists());
+        assert!(dir.join("new[3]").is_dir());
+        let names: Vec<_> = text
+            .lines()
+            .filter_map(|l| parse_entry(l, "/s"))
+            .map(|e| e["name"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert!(names.contains(&"\u{c9}t\u{e9} \u{5f20}.txt".to_string()), "{names:?}");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// It isn't on PATH: distributions keep it in a libexec folder, next to `sftp` on NixOS.
+    fn sftp_server() -> Option<String> {
+        let own = std::fs::canonicalize(crate::exec::which("sftp")?).ok()?;
+        let near = own.parent()?.parent()?.join("libexec/sftp-server");
+        ["/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sftp-server"]
+            .iter()
+            .map(PathBuf::from)
+            .chain([near])
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
     }
 }

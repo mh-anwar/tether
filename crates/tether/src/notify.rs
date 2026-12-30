@@ -437,7 +437,9 @@ pub async fn mirror(service: Service) {
                     .unwrap_or_else(|| "Unknown number".into());
                 // With the phone connected for calls over Bluetooth, the calls module shows the
                 // ringing call itself, with Answer and Decline.
-                if matches!(c.state, CallState::Ringing) && crate::calls::rings_here() {
+                if matches!(c.state, CallState::Ringing)
+                    && crate::calls::rings_here(c.number.as_deref()).await
+                {
                     continue;
                 }
                 let title = match c.state {
@@ -453,7 +455,7 @@ pub async fn mirror(service: Service) {
                 match (&c.state, c.number.clone().filter(|n| !n.trim().is_empty())) {
                     (CallState::Missed, Some(number)) => {
                         // Call back only where calls go through this computer; a text works always.
-                        if crate::calls::rings_here() {
+                        if crate::calls::ready() {
                             desk.action("callback", "Call back");
                         }
                         desk.action("text", "Send a text");
@@ -915,5 +917,56 @@ mod tests {
             ["Maps"],
             "quiet mode turned off"
         );
+    }
+
+    /// A server that says yes to every pop-up.
+    struct Server;
+
+    #[zbus::interface(name = "org.freedesktop.Notifications")]
+    impl Server {
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &self,
+            _app: String,
+            _replaces: u32,
+            _icon: String,
+            _summary: String,
+            _body: String,
+            _actions: Vec<String>,
+            _hints: HashMap<String, zbus::OwnedVariant>,
+            _timeout: i32,
+        ) -> u32 {
+            7
+        }
+    }
+
+    /// D-Bus strings can't hold a NUL: the bus hangs up on whoever sends one, and every later
+    /// pop-up went over that same connection.
+    #[tokio::test]
+    async fn a_nul_in_a_notification_does_not_end_the_pop_ups() {
+        let Some(bus) = crate::bus::testing::Bus::start() else {
+            return;
+        };
+        let server = bus.conn().await;
+        server.object_server().at(PATH, Server).await.unwrap();
+        server.request_name(NOTIFICATIONS).await.unwrap();
+        let desk = Desk {
+            conn: bus.conn().await,
+            caps: vec!["actions".into()],
+        };
+        let mut p = popup(false, &["Ok\0ay"]);
+        p.device = "d".into();
+        let bad = Notification {
+            app: "A\0".into(),
+            title: "Hi\0".into(),
+            text: "one\0two".into(),
+            ..Default::default()
+        };
+        assert_eq!(desk.show(&bad, &p, 0).await, Some(7));
+        let good = Notification {
+            title: "Hi".into(),
+            ..Default::default()
+        };
+        assert_eq!(desk.show(&good, &popup(false, &[]), 0).await, Some(7));
     }
 }

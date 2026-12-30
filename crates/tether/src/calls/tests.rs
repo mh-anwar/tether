@@ -1,6 +1,6 @@
 use super::*;
-use std::io::{BufRead, BufReader};
-use zbus::{interface, Variant};
+use crate::bus::testing::Bus;
+use zbus::{interface, OwnedVariant, Variant};
 
 fn phone(name: &str, address: &str, connected: bool) -> BtDevice {
     BtDevice {
@@ -196,6 +196,7 @@ async fn mute_from_before_a_restart_is_given_back() {
             Box::new(Vec::<String>::new),
             mic::Mic::Wpctl(wpctl.clone()),
             Some(marker.clone()),
+            None,
         )
     };
     // No marker: a microphone muted by someone else stays muted.
@@ -231,6 +232,7 @@ async fn stale_or_failed_reads_never_win() {
         Box::new(|_| None),
         Box::new(Vec::<String>::new),
         mic::Mic::None,
+        None,
         None,
     ));
     fake.lock().unwrap().calls.push((
@@ -274,37 +276,6 @@ async fn stale_or_failed_reads_never_win() {
 }
 
 // ---------- fake PipeWire telephony and BlueZ on a private bus ----------
-
-struct Bus(std::process::Child, String);
-
-impl Bus {
-    fn start() -> Option<Bus> {
-        let mut child = std::process::Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .ok()?;
-        let mut line = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut line)
-            .ok()?;
-        Some(Bus(child, line.trim().to_string()))
-    }
-    async fn conn(&self) -> Connection {
-        zbus::conn::Builder::address(self.1.as_str())
-            .method_timeout(Duration::from_secs(5))
-            .build()
-            .await
-            .unwrap()
-    }
-}
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 type Tree = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, Variant<'static>>>>;
 
@@ -761,6 +732,7 @@ async fn drives_a_fake_phone_over_dbus() {
         names,
         mic::Mic::Wpctl(wpctl.clone()),
         None,
+        None,
     ));
     let mut rx = w.subscribe();
     let bg = w.clone();
@@ -980,22 +952,22 @@ fn live(id: &str, number: &str, state: &str, incoming: bool, since: Option<i64>)
 #[test]
 fn ended_calls_become_history() {
     let mut h = History::default();
-    let none = HashSet::new();
+    let mut none = HashSet::new();
     assert!(h
         .ended(
             &[live("/c1", "5550001", "incoming", true, None)],
-            &none,
+            &mut none,
             1_000
         )
         .is_empty());
     assert!(h
         .ended(
             &[live("/c1", "5550001", "active", true, Some(3_000))],
-            &none,
+            &mut none,
             3_000
         )
         .is_empty());
-    let done = h.ended(&[], &none, 63_000);
+    let done = h.ended(&[], &mut none, 63_000);
     assert_eq!(done.len(), 1);
     assert_eq!(
         (done[0].kind, done[0].at, done[0].duration),
@@ -1004,22 +976,61 @@ fn ended_calls_become_history() {
     // Rang and stopped: missed, unless it was turned down from here.
     h.ended(
         &[live("/c2", "5550002", "incoming", true, None)],
-        &none,
+        &mut none,
         70_000,
     );
-    assert_eq!(h.ended(&[], &none, 80_000)[0].kind, CallKind::Missed);
+    assert_eq!(h.ended(&[], &mut none, 80_000)[0].kind, CallKind::Missed);
     h.ended(
         &[live("/c3", "5550003", "incoming", true, None)],
-        &none,
+        &mut none,
         90_000,
     );
-    let declined = HashSet::from(["/c3".to_string()]);
-    assert_eq!(h.ended(&[], &declined, 95_000)[0].kind, CallKind::Declined);
+    let mut declined = HashSet::from(["/c3".to_string()]);
+    assert_eq!(h.ended(&[], &mut declined, 95_000)[0].kind, CallKind::Declined);
     // Dialed from here and never answered is still an outgoing call.
-    h.ended(&[live("/c4", "", "dialing", false, None)], &none, 100_000);
-    let done = h.ended(&[], &none, 110_000);
+    h.ended(&[live("/c4", "", "dialing", false, None)], &mut none, 100_000);
+    let done = h.ended(&[], &mut none, 110_000);
     assert_eq!(
         (done[0].kind, done[0].number.clone(), done[0].duration),
         (CallKind::Outgoing, None, 0)
     );
+}
+
+/// A Bluetooth scan makes BlueZ send signals by the hundred. zbus stops reading a connection while
+/// one of its streams is full, replies included, so they have to be read while a round waits.
+#[tokio::test]
+async fn a_burst_of_signals_does_not_stall_the_calls() {
+    let Some(bus) = Bus::start() else {
+        eprintln!("dbus-daemon not installed; skipping");
+        return;
+    };
+    let fake: Shared = Arc::new(Mutex::new(Fake {
+        gateway: true,
+        transport: "idle".into(),
+        ..Default::default()
+    }));
+    let tel = serve(&bus, &fake).await;
+    let w = Arc::new(Watcher::new(
+        Some(bus.conn().await),
+        None,
+        Box::new(|_| None),
+        Box::new(Vec::<String>::new),
+        mic::Mic::None,
+        None,
+        None,
+    ));
+    let mut rx = w.subscribe();
+    let bg = w.clone();
+    let task = tokio::spawn(async move { bg.watch().await });
+    until(&mut rx, "ready", |s| s.blocker.is_none()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fake.lock().unwrap().slow_next_read = true;
+    changed(&tel, AG1).await;
+    eventually("a slow read", || !fake.lock().unwrap().slow_next_read).await;
+    for _ in 0..600 {
+        changed(&tel, AG1).await;
+    }
+    add_call(&tel, &fake, "+15550001", "incoming").await;
+    until(&mut rx, "the call after the burst", |s| s.calls.len() == 1).await;
+    task.abort();
 }

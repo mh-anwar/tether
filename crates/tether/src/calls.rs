@@ -10,21 +10,24 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tether_core::{
+    packet::now_millis,
     plugins::telephony::{CallKind, CallRecord, Via},
     PairState, Service,
 };
 use tokio::sync::Notify;
 use tracing::{debug, info};
-use zbus::{Connection, OwnedObjectPath, OwnedVariant};
+use zbus::{Connection, OwnedObjectPath};
+
+use crate::bus::{self, flag, text, Props, Signals};
 
 const TELEPHONY: &str = "org.pipewire.Telephony";
 const ROOT: &str = "/org/pipewire/Telephony";
@@ -41,8 +44,9 @@ const HFP_AG_UUID: &str = "0000111f-0000-1000-8000-00805f9b34fb";
 const MAX_NUMBER: usize = 80;
 /// Keypad presses arrive one or a few at a time; a pasted PIN or extension is the longest real use.
 const MAX_TONES: usize = 32;
+/// How long a ringing call KDE Connect reported may take to show up over Bluetooth as well.
+const RINGS_HERE_WITHIN: Duration = Duration::from_secs(2);
 
-type Props = HashMap<String, OwnedVariant>;
 type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 /// What the window shows. `blocker` is None when calls work; otherwise a code the window turns into
@@ -107,26 +111,6 @@ struct BtDevice {
     paired: bool,
     connected: bool,
     hfp: bool,
-}
-
-fn text(p: &Props, k: &str) -> String {
-    p.get(k)
-        .and_then(|v| <&str>::try_from(v).ok())
-        .unwrap_or_default()
-        .to_owned()
-}
-
-fn flag(p: &Props, k: &str) -> bool {
-    p.get(k)
-        .and_then(|v| bool::try_from(v).ok())
-        .unwrap_or(false)
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// Same-name matching between the KDE Connect name and the Bluetooth name: Samsung and most phones
@@ -213,6 +197,29 @@ fn all_calls(gateways: &[Gateway], chosen: Option<&Gateway>) -> Vec<RawCall> {
         .collect()
 }
 
+/// The call people mean when they say "the call": the one being talked on, else the first.
+fn current_call(calls: &[RawCall]) -> Option<&RawCall> {
+    let live = || calls.iter().filter(|c| c.state != "disconnected");
+    live().find(|c| c.state == "active").or_else(|| live().next())
+}
+
+/// Whether the current call's sound runs through this computer. With calls on two phones, one
+/// phone's sound being here says nothing about the other's.
+fn sound_here(gateways: &[Gateway], calls: &[RawCall]) -> bool {
+    let on = |g: &Gateway| g.transport == "active";
+    match current_call(calls).and_then(|c| ag_of(&c.path).ok()) {
+        Some(ag) => gateways.iter().any(|g| g.path == ag && on(g)),
+        None => gateways.iter().any(on),
+    }
+}
+
+/// Whether two ways of writing a number (with and without the country code) are one caller.
+fn same_number(a: &str, b: &str) -> bool {
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let (a, b) = (digits(a), digits(b));
+    a == b || (a.len().min(b.len()) >= 7 && (a.ends_with(&b) || b.ends_with(&a)))
+}
+
 /// The gateway a call belongs to: PipeWire puts calls at `<gateway>/callN` (telephony.c).
 fn ag_of(call: &str) -> Result<OwnedObjectPath> {
     call.rsplit_once('/')
@@ -269,7 +276,13 @@ struct History {
 
 impl History {
     /// The calls that ended since the last status, as history records.
-    fn ended(&mut self, calls: &[Call], declined: &HashSet<String>, now: i64) -> Vec<CallRecord> {
+    /// A call's mark in `declined` goes with it: PipeWire gives its path to the next call.
+    fn ended(
+        &mut self,
+        calls: &[Call],
+        declined: &mut HashSet<String>,
+        now: i64,
+    ) -> Vec<CallRecord> {
         for c in calls {
             self.live
                 .entry(c.id.clone())
@@ -285,10 +298,11 @@ impl History {
         gone.into_iter()
             .filter_map(|id| self.live.remove(&id))
             .map(|(c, at)| {
+                let turned_down = declined.remove(&c.id);
                 let kind = match (c.since, c.incoming) {
                     (Some(_), true) => CallKind::Incoming,
                     (_, false) => CallKind::Outgoing,
-                    (None, true) if declined.contains(&c.id) => CallKind::Declined,
+                    (None, true) if turned_down => CallKind::Declined,
                     (None, true) => CallKind::Missed,
                 };
                 CallRecord {
@@ -379,24 +393,19 @@ pub struct Watcher {
     /// Exists while Tether has the microphone muted for a call, so a Tether that crashed or restarted
     /// mid-call still gives it back afterwards. In the state folder, not the runtime one: WirePlumber
     /// keeps the mute across reboots, so the marker has to as well.
-    mute_marker: Option<std::path::PathBuf>,
+    mute_marker: Option<PathBuf>,
+    /// The pop-ups on screen, for the next Tether to close: their buttons only work for the one that
+    /// showed them. In the runtime folder: the ids mean nothing after a new login.
+    popup_marker: Option<PathBuf>,
     /// Ringing calls turned down from here, so the history says "Declined" rather than "Missed".
     declined: Mutex<HashSet<String>>,
 }
 
 static WATCHER: OnceLock<Arc<Watcher>> = OnceLock::new();
 
-async fn connect(builder: zbus::conn::Builder<'static>) -> Option<Connection> {
-    builder
-        .method_timeout(Duration::from_secs(5))
-        .build()
-        .await
-        .ok()
-}
-
 pub async fn run(svc: Service) {
-    let session = connect(zbus::conn::Builder::session()).await;
-    let system = connect(zbus::conn::Builder::system()).await;
+    let session = bus::session().await.ok();
+    let system = bus::system().await.ok();
     let (a, b, history_svc) = (svc.clone(), svc.clone(), svc);
     let lookup: Lookup = Box::new(move |number| {
         a.devices()
@@ -418,6 +427,9 @@ pub async fn run(svc: Service) {
         names,
         mic::Mic::detect(),
         mute_marker(),
+        crate::socket_path()
+            .parent()
+            .map(|d| d.join("call-popups.json")),
     ));
     let _ = WATCHER.set(w.clone());
     let mut changes = w.subscribe();
@@ -426,14 +438,12 @@ pub async fn run(svc: Service) {
         let mut history = History::default();
         while changes.changed().await.is_ok() {
             let status = changes.borrow_and_update().clone();
-            let declined = hw.declined.lock().map(|d| d.clone()).unwrap_or_default();
-            for rec in history.ended(&status.calls, &declined, now_ms()) {
+            let ended = match hw.declined.lock() {
+                Ok(mut declined) => history.ended(&status.calls, &mut declined, now_millis()),
+                Err(_) => vec![],
+            };
+            for rec in ended {
                 history_svc.record_call(rec);
-            }
-            if status.calls.is_empty() {
-                if let Ok(mut d) = hw.declined.lock() {
-                    d.clear();
-                }
             }
             let mut v = serde_json::to_value(&status).unwrap_or(Value::Null);
             v["event"] = json!("calls");
@@ -443,7 +453,7 @@ pub async fn run(svc: Service) {
     w.watch().await;
 }
 
-fn mute_marker() -> Option<std::path::PathBuf> {
+fn mute_marker() -> Option<PathBuf> {
     dirs::state_dir()
         .or_else(dirs::data_dir)
         .map(|d| d.join("tether").join("mic-muted-for-call"))
@@ -453,10 +463,19 @@ fn watcher() -> Result<&'static Arc<Watcher>> {
     WATCHER.get().context("Calls aren't ready yet")
 }
 
-/// True when calls go through this computer: the ringing call's pop-up comes from here, with Answer
-/// and Decline, rather than KDE Connect's plain one.
-pub fn rings_here() -> bool {
+/// True when calls can be made through this computer.
+pub fn ready() -> bool {
     WATCHER.get().is_some_and(|w| w.status().blocker.is_none())
+}
+
+/// Whether the ringing call KDE Connect just reported rings over Bluetooth too, where it gets a
+/// pop-up with Answer and Decline from here. Asked per call: with two phones, only one of them may
+/// be connected for calls. The two reports race, so this waits a moment for the other one.
+pub async fn rings_here(number: Option<&str>) -> bool {
+    match WATCHER.get() {
+        Some(w) => w.rings_here(number).await,
+        None => false,
+    }
 }
 
 /// The calls as the tray shows them; None until the watcher runs.
@@ -515,7 +534,8 @@ impl Watcher {
         lookup: Lookup,
         names: Names,
         mic: mic::Mic,
-        mute_marker: Option<std::path::PathBuf>,
+        mute_marker: Option<PathBuf>,
+        popup_marker: Option<PathBuf>,
     ) -> Self {
         let muted_by_us = mute_marker.as_ref().is_some_and(|m| m.exists());
         if muted_by_us {
@@ -541,6 +561,7 @@ impl Watcher {
             changed: tokio::sync::watch::channel(Status::default()).0,
             round: tokio::sync::Mutex::new(()),
             mute_marker,
+            popup_marker,
             declined: Mutex::default(),
         }
     }
@@ -556,38 +577,95 @@ impl Watcher {
             .unwrap_or_default()
     }
 
+    async fn rings_here(&self, number: Option<&str>) -> bool {
+        if self.status().blocker.is_some() {
+            return false;
+        }
+        let want = number.map(str::to_owned);
+        let mut calls = self.subscribe();
+        let rings = calls.wait_for(move |s| {
+            s.calls.iter().any(|c| {
+                popup::ringing(c)
+                    && match want.as_deref() {
+                        Some(n) if !c.number.is_empty() => same_number(n, &c.number),
+                        _ => true,
+                    }
+            })
+        });
+        let found = tokio::time::timeout(RINGS_HERE_WITHIN, rings).await;
+        matches!(found, Ok(Ok(_)))
+    }
+
     /// Re-reads everything on any signal from PipeWire's telephony service or BlueZ, and when
     /// either appears or goes (PipeWire restarts, Bluetooth turned on). A minute's tick is the
     /// fallback: a full re-read can't drift the way applying single signals can.
     async fn watch(&self) {
-        let mut tel = signal_stream(self.session.as_ref(), TELEPHONY).await;
-        let mut bt = signal_stream(self.system.as_ref(), BLUEZ).await;
-        let mut tel_owner = owner_stream(self.session.as_ref(), TELEPHONY).await;
-        let mut bt_owner = owner_stream(self.system.as_ref(), BLUEZ).await;
-        let mut clicks = action_stream(self.session.as_ref()).await;
+        self.close_old_popups().await;
+        let rules = |name| [bus::from_sender(name), bus::owner_changes(name)];
+        let follow = |rules: [_; 2]| rules.into_iter().flatten().collect();
+        let mut tel = Signals::watch(self.session.as_ref(), follow(rules(TELEPHONY))).await;
+        let mut bt = Signals::watch(self.system.as_ref(), follow(rules(BLUEZ))).await;
+        let clicked = bus::from_sender(bus::NOTIFICATIONS).into_iter().collect();
+        let mut clicks = Signals::watch(self.session.as_ref(), clicked).await;
         let mut tick = tokio::time::interval(Duration::from_secs(60));
+        let mut reread = true;
         loop {
-            self.refresh().await;
-            tokio::select! {
-                Some(_) = next(&mut tel) => {}
-                Some(_) = next(&mut bt) => {}
-                Some(_) = next(&mut tel_owner) => {}
-                Some(_) = next(&mut bt_owner) => {}
-                Some(m) = next_message(&mut clicks) => self.clicked(m).await,
-                _ = tick.tick() => {}
-                _ = self.poke.notified() => {}
+            if reread {
+                tel.drain();
+                bt.drain();
+                self.refresh().await;
             }
+            reread = tokio::select! {
+                _ = tel.next() => true,
+                _ = bt.next() => true,
+                m = clicks.next() => self.clicked(m).await,
+                _ = tick.tick() => true,
+                _ = self.poke.notified() => true,
+            };
+        }
+    }
+
+    /// Ringing pop-ups from before a restart: this Tether never gets their clicks, and it shows one
+    /// of its own for a call that still rings.
+    async fn close_old_popups(&self) {
+        let (Some(conn), Some(path)) = (&self.session, &self.popup_marker) else {
+            return;
+        };
+        let ids = std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<u32>>(&b).ok());
+        for id in ids.into_iter().flatten() {
+            bus::close_notification(conn, id).await;
+        }
+        self.note_popups();
+    }
+
+    fn note_popups(&self) {
+        let Some(path) = &self.popup_marker else {
+            return;
+        };
+        let ids = self.popups.lock().map(|p| p.on_screen()).unwrap_or_default();
+        let done = if ids.is_empty() {
+            remove_if_there(path).map_err(Into::into)
+        } else {
+            crate::config::write_atomic(path, json!(ids).to_string().as_bytes())
+        };
+        if let Err(e) = done {
+            tracing::warn!("calls: couldn't note the pop-ups on screen: {e}");
         }
     }
 
     /// A button on a call pop-up. The server tells every client about every click, so only ids of
-    /// our own pop-ups count.
-    async fn clicked(&self, m: zbus::Message) {
+    /// our own pop-ups count. True when it was one of those.
+    async fn clicked(&self, m: zbus::Message) -> bool {
+        if m.header().member().map(|m| m.as_str()) != Some("ActionInvoked") {
+            return false;
+        }
         let Ok((id, action)) = m.body().deserialize::<(u32, String)>() else {
-            return;
+            return false;
         };
         let Some(call) = self.popups.lock().ok().and_then(|p| p.call_for(id)) else {
-            return;
+            return false;
         };
         let done = match action.as_str() {
             "answer" => self.answer(Some(&call)).await,
@@ -610,6 +688,7 @@ impl Watcher {
         if let Err(e) = done {
             tracing::warn!("calls: {action} from the pop-up failed: {e}");
         }
+        true
     }
 
     async fn update_popups(&self, calls: &[Call]) {
@@ -617,16 +696,20 @@ impl Watcher {
         let Ok((show, close)) = self.popups.lock().map(|mut p| p.diff(calls)) else {
             return;
         };
+        if show.is_empty() && close.is_empty() {
+            return;
+        }
         for id in close {
-            popup::close(conn, id).await;
+            bus::close_notification(conn, id).await;
         }
         for c in show {
             if let Some(n) = popup::show(conn, &c).await {
                 if !self.popups.lock().is_ok_and(|mut p| p.shown(&c.id, n)) {
-                    popup::close(conn, n).await;
+                    bus::close_notification(conn, n).await;
                 }
             }
         }
+        self.note_popups();
     }
 
     async fn refresh(&self) {
@@ -653,7 +736,7 @@ impl Watcher {
         let raw = all_calls(gateways.as_deref().unwrap_or(&[]), gw);
         let live = raw.iter().any(|c| c.state != "disconnected");
         let muted = self.settle_mic(live).await;
-        let now = now_ms();
+        let now = now_millis();
         let changed = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
@@ -662,7 +745,7 @@ impl Watcher {
             let status = Status {
                 blocker,
                 phone,
-                audio_here: gateways.iter().flatten().any(|g| g.transport == "active"),
+                audio_here: sound_here(gateways.as_deref().unwrap_or(&[]), &raw),
                 can_mute: self.mic.available(),
                 muted,
                 calls,
@@ -747,10 +830,12 @@ impl Watcher {
             if ags.is_empty() {
                 bail!("There's no call to hang up");
             }
+            // Every phone is asked, also when one of them refuses.
+            let mut done = Ok(());
             for gw in ags {
-                self.call_method(gw.as_str(), AG, "HangupAll").await?;
+                done = done.and(self.call_method(gw.as_str(), AG, "HangupAll").await);
             }
-            return Ok(());
+            return done;
         }
         let call = self.find(id, |_| true)?;
         // Noted before asking: the call can be gone from the next status before Hangup replies.
@@ -793,19 +878,20 @@ impl Watcher {
         if live {
             return self.mic.muted().await.unwrap_or(false);
         }
-        // Taken, not read: two rounds running at once must not both unmute, or the second could undo
-        // a mute made in between.
-        let ours = self
-            .inner
-            .lock()
-            .map(|mut i| std::mem::take(&mut i.muted_by_us))
-            .unwrap_or(false);
-        if ours {
-            match self.mic.set(false).await {
-                Ok(()) => info!("calls: microphone unmuted after the call"),
-                Err(e) => tracing::warn!("calls: couldn't unmute the microphone: {e}"),
+        if !self.inner.lock().is_ok_and(|i| i.muted_by_us) {
+            return false;
+        }
+        match self.mic.set(false).await {
+            Ok(()) => {
+                info!("calls: microphone unmuted after the call");
+                if let Ok(mut i) = self.inner.lock() {
+                    i.muted_by_us = false;
+                }
+                self.mark_muted(false);
             }
-            self.mark_muted(false);
+            // PipeWire restarting ends the calls and this too: still ours to give back, on a later
+            // round or by the next Tether.
+            Err(e) => tracing::warn!("calls: couldn't unmute the microphone yet: {e}"),
         }
         false
     }
@@ -817,10 +903,7 @@ impl Watcher {
                 .map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|()| std::fs::write(m, b""))
         } else {
-            match std::fs::remove_file(m) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                r => r,
-            }
+            remove_if_there(m)
         };
         if let Err(e) = done {
             tracing::warn!("calls: couldn't note the microphone mute: {e}");
@@ -831,12 +914,20 @@ impl Watcher {
         if self.status().calls.is_empty() {
             bail!("There's no call to mute");
         }
+        // One round at a time: a call ending meanwhile must see this mute whole, not half done.
+        let round = self.round.lock().await;
+        let ours = self.inner.lock().is_ok_and(|i| i.muted_by_us);
+        if muted && !ours && self.mic.muted().await == Some(true) {
+            // Muted from the desktop already: not Tether's to turn on again after the call.
+            return Ok(());
+        }
         self.mic.set(muted).await?;
         if let Ok(mut i) = self.inner.lock() {
             // Unmuting by hand hands the microphone back too: nothing to restore after the call.
             i.muted_by_us = muted;
         }
         self.mark_muted(muted);
+        drop(round);
         // Re-read now rather than on the next round, so whoever asked sees the new state at once.
         self.refresh().await;
         Ok(())
@@ -889,7 +980,9 @@ impl Watcher {
     /// Moves the call's sound from the phone to this computer (PipeWire sends AT+BCC).
     pub async fn audio_here(&self) -> Result<()> {
         // The phone with the call, which may not be the one calls are dialled from.
-        let gw = match self.status().calls.first() {
+        let calls = self.status().calls;
+        let current = calls.iter().find(|c| c.state == "active").or(calls.first());
+        let gw = match current {
             Some(c) => ag_of(&c.id)?,
             None => self.gateway()?,
         };
@@ -934,56 +1027,10 @@ fn friendly(e: zbus::Error) -> anyhow::Error {
     }
 }
 
-async fn signal_stream(conn: Option<&Connection>, sender: &str) -> Option<zbus::MessageStream> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender(sender)
-        .build()
-        .ok()?;
-    zbus::MessageStream::for_match_rule(rule, conn?, std::num::NonZeroUsize::new(64))
-        .await
-        .ok()
-}
-
-/// The bus's note that a service appeared or went away.
-async fn owner_stream(conn: Option<&Connection>, name: &str) -> Option<zbus::MessageStream> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg(0, name)
-        .build()
-        .ok()?;
-    zbus::MessageStream::for_match_rule(rule, conn?, std::num::NonZeroUsize::new(8))
-        .await
-        .ok()
-}
-
-async fn action_stream(conn: Option<&Connection>) -> Option<zbus::MessageStream> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender(popup::NOTIFICATIONS)
-        .interface(popup::NOTIFICATIONS)
-        .member("ActionInvoked")
-        .build()
-        .ok()?;
-    zbus::MessageStream::for_match_rule(rule, conn?, std::num::NonZeroUsize::new(16))
-        .await
-        .ok()
-}
-
-async fn next_message(s: &mut Option<zbus::MessageStream>) -> Option<zbus::Message> {
-    match s {
-        Some(s) => s.next().await.and_then(|m| m.ok()),
-        None => std::future::pending().await,
-    }
-}
-
-async fn next(s: &mut Option<zbus::MessageStream>) -> Option<()> {
-    match s {
-        Some(s) => s.next().await.map(|_| ()),
-        // Never fires, so select! waits on the others.
-        None => std::future::pending().await,
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
     }
 }
 

@@ -591,4 +591,22 @@ mod tests {
         assert_eq!(v[1]["waiting"], json!(false));
         assert_eq!(view(&list, 50, |_| true)[0]["waiting"], json!(false));
     }
+
+    /// A change that couldn't be saved was reported as failed but kept in memory: a text "not
+    /// scheduled" went out later, once more if the person had added it again.
+    #[test]
+    fn a_change_that_cannot_be_saved_does_not_happen() {
+        let store = Store {
+            path: "/proc/tether/scheduled.json".into(),
+            list: vec![item("a", "p", 10)],
+        };
+        assert!(STORE.set(Mutex::new(store)).is_ok());
+        assert!(cancel(&json!({"id": "a"})).is_err());
+        assert!(edit(&json!({"id": "a", "body": "other"})).is_err());
+        with_store(|s| {
+            assert_eq!(s.list, [item("a", "p", 10)]);
+            Ok(())
+        })
+        .unwrap();
+    }
 }

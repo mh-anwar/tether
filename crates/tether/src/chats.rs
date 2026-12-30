@@ -554,4 +554,25 @@ mod tests {
         );
         assert_eq!(all.len(), 1);
     }
+
+    #[test]
+    fn a_phone_with_its_clock_ahead_does_not_wipe_the_chats() {
+        let mut all = BTreeMap::new();
+        take(&mut all, &note("Leo", false, 1_000, &[("Leo", "hi")]));
+        take(&mut all, &note("Ana", false, 1_000 + 2 * KEEP_MS, &[("Ana", "yo")]));
+        assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn two_people_with_one_name_keep_their_own_reply() {
+        let mut all = BTreeMap::new();
+        take(&mut all, &note("Alex", false, 1, &[("Alex", "from work")]));
+        let first = all.keys().next().unwrap().clone();
+        let mut other = note("Alex", false, 2, &[("Alex", "from school")]);
+        other.id = "0|com.whatsapp|1|y|10".into();
+        other.reply_id = Some("r2".into());
+        take(&mut all, &other);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[&first].reply_id.as_deref(), Some("r"));
+    }
 }
