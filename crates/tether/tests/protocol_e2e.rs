@@ -24,7 +24,7 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
     assert!(api.device_call(&sim, "device_data", json!({})).await?["battery"].is_null());
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "reject", json!({})).await?;
     sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
         .await?;
@@ -34,7 +34,7 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
         .await?;
     sim.reject().await?;
     api.pair_state(&sim, "unpaired").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "pair", json!({})).await?;
     sim.wait_for("kdeconnect.pair", json!({"pair":true}), mark, WAIT)
         .await?;
@@ -60,7 +60,7 @@ async fn pairing_trust_and_reconnect() -> Result<()> {
         v[0]["connected"] == true && v[0]["pair"] == "paired"
     })
     .await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "unpair", json!({})).await?;
     sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
         .await?;
@@ -233,7 +233,7 @@ async fn plugins_and_payloads() -> Result<()> {
             json!({"SetPosition":1000}),
         ),
     ] {
-        let after = sim.received().len();
+        let after = sim.mark();
         api.device_call(&sim, method, params).await?;
         sim.wait_for(kind, body, after, WAIT).await?;
     }

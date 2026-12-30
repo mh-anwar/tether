@@ -54,7 +54,7 @@ async fn paired_link(api: &Daemon) -> Result<Simulator> {
 
 /// A ping from the daemon reaches this simulator: its link is the live one.
 async fn ping_reaches(api: &Daemon, sim: &Simulator) -> Result<()> {
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(sim, "ping", json!({})).await?;
     sim.wait_for("kdeconnect.ping", serde_json::Value::Null, mark, WAIT)
         .await?;
@@ -83,7 +83,7 @@ async fn pair_while_phone_asked_accepts() -> Result<()> {
     let sim = api.sim().await?;
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "pair", json!({})).await?;
     api.pair_state(&sim, "paired").await?;
     let reply = sim
@@ -106,7 +106,7 @@ async fn packet_from_unpaired_phone_cancels_its_request() -> Result<()> {
     let sim = api.sim().await?;
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     sim.send(battery(12)).await?;
     sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
         .await?;
@@ -157,7 +157,7 @@ async fn stale_or_missing_pair_timestamp_is_refused() -> Result<()> {
     let api = start_daemon().await?;
     let sim = api.sim().await?;
     for ts in [Some(now_secs() - 3600), Some(now_secs() + 3600), None] {
-        let mark = sim.received().len();
+        let mark = sim.mark();
         sim.pair_at(ts).await?;
         sim.wait_for("kdeconnect.pair", json!({"pair":false}), mark, WAIT)
             .await?;
@@ -195,7 +195,7 @@ async fn phone_cancels_mid_request_then_pairs() -> Result<()> {
     api.pair_state(&sim, "unpaired").await?;
     sim.pair().await?;
     api.pair_state(&sim, "requested_by_peer").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "accept", json!({})).await?;
     api.pair_state(&sim, "paired").await?;
     api.greeted_and_answered(&sim, mark).await?;
@@ -304,7 +304,7 @@ async fn restart_gets_battery_and_signal_again() -> Result<()> {
 async fn announcement_from_a_connected_phone_redials() -> Result<()> {
     let api = start_daemon().await?;
     let sim = paired_link(&api).await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     sim.announce_again(([127, 0, 0, 1], api.port).into())
         .await?;
     // Both peers send their identity before reading the other's. The simulator finishing
@@ -444,7 +444,7 @@ async fn empty_file_is_sent_without_a_payload_connection() -> Result<()> {
     let sim = api.paired().await?;
     let source = api.dir.join("nothing.txt");
     std::fs::write(&source, b"")?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     api.device_call(&sim, "share_file", json!({"path":source}))
         .await?;
     let got = sim
@@ -525,7 +525,7 @@ async fn packets_the_phone_does_not_take_are_refused() -> Result<()> {
     api.pair_state(&sim, "requested_by_peer").await?;
     api.device_call(&sim, "accept", json!({})).await?;
     api.pair_state(&sim, "paired").await?;
-    let mark = sim.received().len();
+    let mark = sim.mark();
     let err = api.device_call(&sim, "ring", json!({})).await;
     assert!(
         err.as_ref()

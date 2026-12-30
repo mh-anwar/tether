@@ -79,9 +79,15 @@ struct Inner {
     state: Mutex<State>,
     changed: Notify,
 }
+impl Inner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 impl Drop for Inner {
     fn drop(&mut self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.lock();
         for task in [state.task.take(), state.announcements.take()]
             .into_iter()
             .flatten()
@@ -151,22 +157,12 @@ impl Simulator {
         &self.0.identity
     }
     pub fn connected(&self) -> bool {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tx
-            .as_ref()
-            .is_some_and(|tx| !tx.is_closed())
+        self.0.lock().tx.as_ref().is_some_and(|tx| !tx.is_closed())
     }
     pub async fn connect(&self, addr: SocketAddr) -> Result<()> {
         self.disconnect();
         let link = link::connect(addr, &self.0.identity, &self.0.tls).await?;
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .address = Some(addr);
+        self.0.lock().address = Some(addr);
         self.attach(link);
         Ok(())
     }
@@ -230,26 +226,24 @@ impl Simulator {
         Ok(())
     }
     fn attach(&self, l: link::Link) {
-        let (reused, gen) = {
-            let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-            let reused = match state.phone_link {
-                PhoneLink::Gone => false,
-                PhoneLink::Held => true,
-                PhoneLink::Ending(at) => at.elapsed() < REPLACE_WINDOW,
-            };
-            state.phone_link = PhoneLink::Held;
-            state.link_gen += 1;
-            state.peer_cert = l.peer_cert.clone();
-            if let Some(port) = l.peer.tcp_port {
-                state.address = Some(SocketAddr::new(l.addr.ip(), port));
-            }
-            state.received.push(Received {
-                packet: l.peer.to_packet(),
-                payload: vec![],
-                payload_error: None,
-            });
-            (reused, state.link_gen)
+        let mut state = self.0.lock();
+        let reused = match state.phone_link {
+            PhoneLink::Gone => false,
+            PhoneLink::Held => true,
+            PhoneLink::Ending(at) => at.elapsed() < REPLACE_WINDOW,
         };
+        state.phone_link = PhoneLink::Held;
+        state.link_gen += 1;
+        state.peer_cert = l.peer_cert.clone();
+        if let Some(port) = l.peer.tcp_port {
+            state.address = Some(SocketAddr::new(l.addr.ip(), port));
+        }
+        state.received.push(Received {
+            packet: l.peer.to_packet(),
+            payload: vec![],
+            payload_error: None,
+        });
+        let gen = state.link_gen;
         self.0.changed.notify_waiters();
         let (rd, mut wr) = tokio::io::split(l.stream);
         let mut lines = BufReader::new(rd).lines();
@@ -304,7 +298,7 @@ impl Simulator {
                                 if let Err(e) = payload::fetch(SocketAddr::new(l.addr.ip(), port), &inner.tls, &l.peer_cert, size, &mut received.payload).await { received.payload_error = Some(e.to_string()); }
                             }
                         }
-                        inner.state.lock().unwrap_or_else(|e| e.into_inner()).received.push(received);
+                        inner.lock().received.push(received);
                         inner.changed.notify_waiters();
                         if p.kind == PAIR {
                             if let Err(e) = pairing.receive(&p) {
@@ -322,7 +316,7 @@ impl Simulator {
             }
             // The computer ended the connection (our own `disconnect` aborts this task instead).
             if let Some(inner) = weak.upgrade() {
-                let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = inner.lock();
                 if state.link_gen == gen {
                     if state.miss_close {
                         state.miss_close = false;
@@ -332,7 +326,6 @@ impl Simulator {
                 }
             }
         });
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         state.tx = Some(tx);
         state.raw = Some(raw_tx);
         if let Some(old) = state.task.replace(task) {
@@ -341,10 +334,11 @@ impl Simulator {
     }
     /// The phone drops the link itself (Wi-Fi off, app closed) and lets the computer go.
     pub fn disconnect(&self) {
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.lock();
         if let Some(task) = state.task.take() {
             task.abort();
         }
+        state.link_gen += 1;
         state.tx = None;
         state.raw = None;
         state.phone_link = PhoneLink::Gone;
@@ -353,11 +347,7 @@ impl Simulator {
     /// lost power, or one in Wi-Fi power save that hears the end late: it holds on to the dead
     /// link and takes the next connection as its replacement, without sending its battery again.
     pub fn miss_next_close(&self) {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .miss_close = true;
+        self.0.lock().miss_close = true;
     }
     /// Dial the daemon whenever it announces itself to `udp`, as the phone does
     /// (kdeconnect-android `LanLinkProvider.kt` `udpPacketReceived`), keeping the current link
@@ -382,43 +372,23 @@ impl Simulator {
                 }
             }
         });
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.lock();
         if let Some(old) = state.announcements.replace(task) {
             old.abort();
         }
     }
     pub async fn reconnect(&self) -> Result<()> {
-        let addr = self
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .address
-            .ok_or("no previous dial address")?;
+        let addr = self.0.lock().address.ok_or("no previous dial address")?;
         self.connect(addr).await
     }
     pub async fn send(&self, packet: Packet) -> Result<()> {
-        let tx = self
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tx
-            .clone()
-            .ok_or("disconnected")?;
+        let tx = self.0.lock().tx.clone().ok_or("disconnected")?;
         tx.send(packet).await?;
         Ok(())
     }
     /// Writes bytes to the link unframed: half a packet, two at once, garbage, an endless line.
     pub async fn send_raw(&self, bytes: Vec<u8>) -> Result<()> {
-        let raw = self
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .raw
-            .clone()
-            .ok_or("disconnected")?;
+        let raw = self.0.lock().raw.clone().ok_or("disconnected")?;
         raw.send(bytes).await?;
         Ok(())
     }
@@ -445,20 +415,20 @@ impl Simulator {
     pub async fn reject(&self) -> Result<()> {
         self.unpair().await
     }
+    /// Save the start of a new exchange for `wait_for` without copying earlier payloads.
+    pub fn mark(&self) -> usize {
+        self.0.lock().received.len()
+    }
+
     pub fn received(&self) -> Vec<Received> {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .received
-            .clone()
+        self.0.lock().received.clone()
     }
     /// Search history starting at `after`. `body` is a shallow subset match; null matches any body.
     pub async fn wait_for(
         &self,
         kind: &str,
         body: Value,
-        after: usize,
+        mut after: usize,
         timeout: Duration,
     ) -> Result<Received> {
         Ok(tokio::time::timeout(timeout, async {
@@ -466,13 +436,17 @@ impl Simulator {
                 let notified = self.0.changed.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if let Some(p) = self.received().into_iter().skip(after).find(|r| {
-                    r.packet.kind == kind
-                        && body
-                            .as_object()
-                            .is_none_or(|m| m.iter().all(|(k, v)| r.packet.body.get(k) == Some(v)))
-                }) {
-                    return p;
+                {
+                    let state = self.0.lock();
+                    if let Some(p) = state.received.iter().skip(after).find(|r| {
+                        r.packet.kind == kind
+                            && body.as_object().is_none_or(|m| {
+                                m.iter().all(|(k, v)| r.packet.body.get(k) == Some(v))
+                            })
+                    }) {
+                        return p.clone();
+                    }
+                    after = after.max(state.received.len());
                 }
                 notified.await;
             }
@@ -494,25 +468,18 @@ impl Simulator {
     ) -> Result<()> {
         // The daemon's certificate is pinned by the main TLS handshake. A new short handshake
         // isn't needed: retain it in the connection state for payload authentication.
-        let peer = self.wait_peer_cert()?;
+        let peer = self.0.lock().peer_cert.clone();
         let (listener, port) = payload::bind_payload_listener().await?;
         packet.payload_size = Some(size);
         packet.payload_transfer_info = Some(serde_json::from_value(json!({"port":port}))?);
         self.send(packet).await?;
         let tls = self.0.tls.clone();
         tokio::spawn(async move {
-            let _ = payload::serve(listener, &tls, &peer, &bytes[..]).await;
+            if let Err(e) = payload::serve(listener, &tls, &peer, &bytes[..]).await {
+                tracing::warn!("simulated payload transfer failed: {e}");
+            }
         });
         Ok(())
-    }
-    fn wait_peer_cert(&self) -> Result<Vec<u8>> {
-        Ok(self
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .peer_cert
-            .clone())
     }
     pub async fn control_socket(&self, path: impl AsRef<Path>) -> Result<()> {
         let listener = UnixListener::bind(path)?;
