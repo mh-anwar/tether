@@ -157,6 +157,8 @@ send messages without the messaging tools’ confirmation. [Permission details](
 When upgrading from 1.5.0, review **Settings → Agents**. Ring, media and app access now
 need separate permission even for existing agents. Update the Android app by installing
 the new direct APK over the old one. Uninstalling first can lose pairing and codes.
+Open Tether on the phone after updating. To keep using phone control, review the new
+question and tap **Agree** even if Accessibility is already on. **Not now** keeps codes available.
 
 - Flatpak: `flatpak update --user -y io.github.mh_anwar.Tether`.
 - Package or `install.sh`: `tether update`. It installs the new version and restarts the service; if
