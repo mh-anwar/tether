@@ -3,9 +3,11 @@ package app.tether.screen
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -15,6 +17,26 @@ import java.net.InetAddress
 import java.net.Socket
 
 class ServerTest {
+    @Test
+    fun onlyAConnectedViewerMayControlAnActiveShare() {
+        val share = Any()
+        assertTrue(allowsInput(true, true, "on", share, share))
+        assertFalse(allowsInput(false, true, "on", share, share))
+        assertFalse(allowsInput(true, false, "on", share, share))
+        for (state in listOf("off", "asking", "denied", "stopped")) {
+            assertFalse(allowsInput(true, true, state, share, share))
+        }
+    }
+
+    @Test
+    fun waitingInputIsDroppedWhenSharingStopsOrRestarts() {
+        val old = Any()
+        val next = Any()
+        assertFalse(allowsInput(true, true, "on", old, null))
+        assertFalse(allowsInput(true, true, "on", old, next))
+        assertTrue(allowsInput(true, true, "on", next, next))
+    }
+
     private class From(private val address: String) : Socket() {
         override fun getInetAddress(): InetAddress = InetAddress.getByName(address)
     }

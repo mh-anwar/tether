@@ -67,12 +67,11 @@
             </intent-filter>
         </activity>
 
-        <!-- Shows Android's "Start now" dialog and hands the answer to CaptureService. -->
+        <!-- Keep this activity alive for the projection result. noHistory can discard the answer. -->
         <activity
             android:name=".ConsentActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.TetherScreen.Invisible" />
 

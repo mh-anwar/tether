@@ -44,7 +44,8 @@ class CaptureService : Service() {
     private var bitmap: Bitmap? = null
     /** Nobody watches: the projection is kept but draws nowhere, which costs nothing. */
     private var paused = false
-    @Volatile private var destroyed = false
+    // stopSelf() is asynchronous. Revoke input as soon as sharing is stopped.
+    @Volatile private var stopping = false
     /** What the computer hears when this ends while sharing: "off" when nobody watched any more. */
     @Volatile private var endState = "stopped"
 
@@ -53,6 +54,7 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             // "Stop sharing" in the notification: the computer then offers to share again.
+            stopping = true
             endState = "stopped"
             stopSelf()
             return START_NOT_STICKY
@@ -89,8 +91,9 @@ class CaptureService : Service() {
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 // Stopped from the status bar, by locking on some versions, or by us.
+                stopping = true
                 handler.post { release() }
-                if (Hub.sharing == "on") Hub.setSharing("stopped")
+                if (current === this@CaptureService && Hub.sharing == "on") Hub.setSharing("stopped")
                 stopSelf()
             }
 
@@ -101,8 +104,10 @@ class CaptureService : Service() {
         getSystemService(DisplayManager::class.java).registerDisplayListener(rotation, handler)
         handler.post {
             starting = false
-            if (destroyed) return@post
-            if (setUp()) {
+            if (stopping) return@post
+            val ready = setUp()
+            if (stopping) return@post
+            if (ready) {
                 current = this
                 Hub.setSharing("on")
             } else {
@@ -230,8 +235,11 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        destroyed = true
-        if (current === this) current = null
+        stopping = true
+        if (current === this) {
+            current = null
+            ScreenService.instance?.clearTyping()
+        }
         starting = false
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(rotation)
         handler.post {
@@ -279,6 +287,9 @@ class CaptureService : Service() {
 
         val running: Boolean get() = current != null
 
+        /** A new projection gets a new service instance, even if the same computer reconnects. */
+        val inputToken: CaptureService? get() = current?.takeUnless { it.stopping }
+
         /** "Start" was tapped and sharing is starting: don't ask again meanwhile. */
         @Volatile var starting = false
             private set
@@ -299,6 +310,7 @@ class CaptureService : Service() {
          *  the computer stopped watching and nothing needs saying. */
         fun stop(byPerson: Boolean = false) {
             current?.let {
+                it.stopping = true
                 it.endState = if (byPerson) "stopped" else "off"
                 it.stopSelf()
             }

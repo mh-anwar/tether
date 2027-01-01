@@ -19,11 +19,16 @@ import android.util.Log
  */
 class ConsentActivity : Activity() {
     private var answered = false
-    private var dialog = 0
+    private var dialog: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dialog = savedInstanceState?.getInt(DIALOG) ?: Hub.dialogOpened()
+        dialog = intent.getStringExtra(DIALOG)
+        // A notification or restored task may outlive the original request.
+        if (!Hub.isCurrentDialog(dialog)) {
+            finish()
+            return
+        }
         // Turning the phone recreates this while Android's dialog stays up: don't ask twice.
         if (savedInstanceState != null) return
         val mpm = getSystemService(MediaProjectionManager::class.java)
@@ -41,8 +46,12 @@ class ConsentActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
         answered = true
+        if (!Hub.isCurrentDialog(dialog)) {
+            finish()
+            return
+        }
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
         if (requestCode == REQUEST && resultCode == RESULT_OK && data != null) {
             CaptureService.start(this, resultCode, data)
         } else {
@@ -51,13 +60,8 @@ class ConsentActivity : Activity() {
         finish()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putInt(DIALOG, dialog)
-    }
-
     override fun onDestroy() {
-        // noHistory: another app on top finishes this before the dialog is answered.
+        // A replacement request has its own ID, so closing an old task cannot decline it.
         if (!answered && !isChangingConfigurations) Hub.declined(dialog)
         super.onDestroy()
     }
@@ -74,8 +78,9 @@ class ConsentActivity : Activity() {
          * Opens the dialog. The accessibility service lets us start it from the background; the
          * notification is the fallback for phones that still block that.
          */
-        fun ask(ctx: Context) {
+        fun ask(ctx: Context, dialog: String) {
             val intent = Intent(ctx, ConsentActivity::class.java)
+                .putExtra(DIALOG, dialog)
                 // A fresh dialog each time, replacing any older one still in its task.
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or

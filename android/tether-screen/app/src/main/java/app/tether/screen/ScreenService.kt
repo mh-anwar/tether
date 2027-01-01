@@ -56,13 +56,13 @@ class ScreenService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        clearTyping()
         if (bound === this) bound = null
         if (instance === this) {
             instance = null
             Server.release("screen")
             LinkService.sync(this)
         }
+        clearTyping()
         Hub.screenChanged()
         super.onDestroy()
     }
@@ -88,9 +88,10 @@ class ScreenService : AccessibilityService() {
         }
     }
 
-    /** One input message from the computer (already checked there; checked again here). */
+    /** The session or projection may have ended while this input waited for the service lock. */
     @Synchronized
-    fun input(msg: JSONObject) {
+    fun input(msg: JSONObject, session: Session, share: CaptureService) {
+        if (instance !== this || !session.mayControl(share)) return
         val size = displaySize()
         fun px(k: String, max: Int): Float? {
             val v = msg.optDouble(k, -1.0)

@@ -4,6 +4,7 @@ package app.tether.screen
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -91,35 +92,32 @@ object Hub {
             s.sendState("asking")
             return
         }
+        currentDialog = null
         setSharing("asking")
         main.post { ask(ctx.applicationContext) }
     }
 
     private fun ask(ctx: Context) {
-        currentDialog = 0
-        ConsentActivity.ask(ctx)
-        main.removeCallbacks(unseen)
-        main.postDelayed(unseen, ConsentActivity.NOTIFICATION_MS)
+        if (sharing != "asking" || CaptureService.starting || watchers() == 0) return
+        val dialog = UUID.randomUUID().toString()
+        currentDialog = dialog
+        ConsentActivity.ask(ctx, dialog)
+        main.removeCallbacks(expireDialog)
+        main.postDelayed(expireDialog, ConsentActivity.NOTIFICATION_MS)
     }
 
-    /** Android never opened the dialog and nobody tapped the notification: that is a no, not a wait. */
-    private val unseen = Runnable {
-        if (sharing == "asking" && currentDialog == 0 && !CaptureService.starting) setSharing("denied")
-    }
+    // Android can keep a covered dialog alive indefinitely. Give it the notification's deadline.
+    private val expireDialog = Runnable { declined(currentDialog) }
 
-    /** Numbers the dialogs; only the newest one's answer counts. */
-    private var lastDialog = 0
-    @Volatile private var currentDialog = 0
+    // A restored task must not match a new request after the app process restarts.
+    @Volatile private var currentDialog: String? = null
 
-    /** A dialog opened; returns its number for [declined]. */
-    fun dialogOpened(): Int {
-        currentDialog = ++lastDialog
-        return currentDialog
-    }
+    fun isCurrentDialog(dialog: String?): Boolean =
+        dialog != null && dialog == currentDialog && sharing == "asking" &&
+            !CaptureService.starting && watchers() > 0
 
-    /** The dialog closed without "Start now": Cancel, Back, Home, or another app on top of it. */
-    fun declined(dialog: Int) {
-        if (dialog == currentDialog && sharing == "asking") setSharing("denied")
+    fun declined(dialog: String?) {
+        if (isCurrentDialog(dialog)) setSharing("denied")
     }
 
     /**
@@ -128,7 +126,7 @@ object Hub {
      */
     fun launched(ctx: Context) {
         if (sharing != "asking") return
-        currentDialog = 0 // the covered dialog closing is not a "no"
+        currentDialog = null // the covered dialog closing is not a "no"
         main.postDelayed({
             if (sharing == "asking" && !CaptureService.running && !CaptureService.starting && watchers() > 0) {
                 ask(ctx.applicationContext)
@@ -140,6 +138,10 @@ object Hub {
     fun unwatch(s: Session? = null) {
         s?.let { refused.remove(it.desktop.fp) }
         if (watchers() == 0) {
+            if (sharing == "asking" && !CaptureService.starting) {
+                currentDialog = null
+                setSharing("off")
+            }
             ScreenService.instance?.clearTyping()
             main.removeCallbacks(stopLater)
             main.postDelayed(stopLater, LINGER_MS)

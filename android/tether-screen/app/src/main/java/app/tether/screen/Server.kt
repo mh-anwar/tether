@@ -172,6 +172,15 @@ class Handshakes {
     }
 }
 
+/** A projection may linger after the last viewer leaves. Only its current viewers can send input. */
+internal fun allowsInput(
+    connected: Boolean,
+    watching: Boolean,
+    sharing: String,
+    requestedShare: Any,
+    activeShare: Any?,
+): Boolean = connected && watching && sharing == "on" && requestedShare === activeShare
+
 /** One computer's connection: the handshake, then its requests, and frames while it watches. */
 class Session private constructor(
     private val ctx: Context,
@@ -240,10 +249,15 @@ class Session private constructor(
         close()
     }
 
+    fun mayControl(share: CaptureService): Boolean = allowsInput(
+        open && this in Hub.sessions, watching, Hub.sharing, share, CaptureService.inputToken,
+    )
+
     private fun readLoop(input: DataInputStream) {
         while (open) {
             heard = SystemClock.elapsedRealtime()
             val msg = Protocol.readJson(input)
+            if (!open) return // the computer may have been forgotten or replaced while reading
             val id = msg.opt("id")
             fun reply(o: JSONObject) = sendJson(o.put("type", "result").put("id", id))
             fun fail(text: String) = reply(JSONObject().put("ok", false).put("error", text))
@@ -283,7 +297,10 @@ class Session private constructor(
                         Hub.watch(service, this, again = true)
                     }
                 }
-                "tap", "longpress", "swipe", "key", "text" -> ScreenService.instance?.input(msg)
+                "tap", "longpress", "swipe", "key", "text" -> {
+                    val share = CaptureService.inputToken ?: continue
+                    if (mayControl(share)) ScreenService.instance?.input(msg, this, share)
+                }
                 else -> sendJson(JSONObject().put("type", "error").put("code", "unknown").put("message", "unknown message"))
             }
         }
