@@ -18,7 +18,7 @@ left = max(0, int(sys.argv[5])) if len(sys.argv) > 5 else 0
 right = min(im.width, int(sys.argv[6])) if len(sys.argv) > 6 else im.width
 w = right - left
 px = im.load()
-min_run = max(60, w // 6)
+min_run = max(48, w // 7)  # the label's own pixels don't count: leave room for a long one
 bands, start, xs = [], None, []
 for y in range(top, min(bottom, im.height)):
     row = [x for x in range(left, right, 2) if (lambda c: colorsys.rgb_to_hsv(*(v / 255 for v in c))[1] > 0.35
