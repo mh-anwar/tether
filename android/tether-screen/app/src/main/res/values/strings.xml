@@ -15,9 +15,9 @@
     <!-- Step: accessibility. First the agreement Google Play requires before the switch: what the
          service does, what it reads and where that goes. Keep it true when the service changes. -->
     <string name="agree_title">Let your computer control this phone?</string>
-    <string name="agree_what">Tether uses Android\'s AccessibilityService API so that a computer you paired with can tap, swipe, type and press Back, Home and Recents on this phone. It only does what you do on that computer.</string>
+    <string name="agree_what">Tether uses Android\'s AccessibilityService API so that a computer you paired with can tap, swipe, type and press Back, Home and Recents on this phone. If you allow an AI agent to control the shared screen, it can also act for you, including sending messages or making purchases.</string>
     <string name="agree_reads">When you type from the computer, Tether reads the text field you are typing in, to put your text in the right place. It reads nothing else on the screen this way.</string>
-    <string name="agree_where">This stays between your phone and your computer, over an encrypted connection. Nothing goes to Tether\'s makers or anyone else.</string>
+    <string name="agree_where">Tether encrypts the connection to your paired computer. If you allow an agent to view your screen, its provider may receive screenshots. Review these permissions in Settings > Agents on the computer.</string>
     <string name="agree_without">You can turn it off in Accessibility at any time. Without it you can\'t use phone apps from the computer; two-factor codes still work.</string>
     <string name="agree">Agree</string>
     <string name="agree_no">Not now</string>
