@@ -133,6 +133,12 @@ async fn handle_conn(service: Service, stream: UnixStream) {
             } else {
                 call(&service, &method, &params).await
             };
+            let mut result = result;
+            if method == "settings_get" {
+                if let Ok(settings) = &mut result {
+                    settings["yggdrasil_available"] = json!(window && !crate::flatpak::active());
+                }
+            }
             let reply = match result {
                 Ok(result) => json!({"id": id, "result": result}),
                 Err(e) => json!({"id": id, "error": human_error(&e)}),

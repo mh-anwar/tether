@@ -65,14 +65,13 @@ function agentsPanel(s) {
       permission('agents_codes', 'Two-factor codes', featureOn('codes')
         ? 'Sign-in codes from the authenticator in the Tether app on your phone.'
         : 'Two-factor codes are turned off in Features.', featureOn('codes')),
-      permission('agents_yggdrasil', 'Approve codes for Yggdrasil',
-        'Ask here every time. Texts also need Read messages and notifications. That switch lets other connected agents read your messages.', s.agents_codes && featureOn('codes')),
       dependentSwitch('agents_codes_confirm', 'Ask on my phone before an agent gets a code',
         'Your phone shows which account and waits for your yes. No answer within a minute counts as no.', !on || !s.agents_codes || !featureOn('codes')),
       permission('agents_debug', 'Debug my phone', featureOn('apps')
         ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page. While this is on, Tether turns it back on when Android switches it off.'
         : 'Phone apps are turned off in Features.', featureOn('apps')),
       on && s.agents_debug && featureOn('apps') && agents.status?.debug.available ? debugServer(s) : null),
+    yggdrasilPanel(s),
     agentSetup(),
     agentActivity()];
 }
@@ -187,4 +186,14 @@ async function reviewSignIn() {
     }
   } catch { /* Older service or the connection closed. */ }
   finally { popup.remove(); reviewingSignIn = false; }
+}
+
+function yggdrasilPanel(s) {
+  const hint = !s.yggdrasil_available
+    ? 'Unavailable. Use a native installation with the matching Tether window and service together.'
+    : !featureOn('codes') ? 'Turn on Two-factor codes in Features first.'
+    : 'Tether asks you every time. Texts also need Messages in Features.';
+  return group('Yggdrasil', 'This gives agents no access to your phone. Agent permissions can stay off.',
+    dependentSwitch('agents_yggdrasil', 'Approve codes for Yggdrasil', hint,
+      !s.agents_yggdrasil && (!s.yggdrasil_available || !featureOn('codes'))));
 }

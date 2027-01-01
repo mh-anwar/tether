@@ -56,10 +56,19 @@ pub fn is_window(stream: &UnixStream) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    let Ok(window) = exe.with_file_name("tether-app").canonicalize() else {
+    let Ok(actual) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
         return false;
     };
-    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|p| p == window)
+    // Compare the actual executable, never a caller-supplied name. Nix wrappers
+    // exec the hidden sibling from the same immutable package.
+    ["tether-app", ".tether-app-wrapped"].iter().any(|name| {
+        if name.starts_with('.') && !exe.starts_with("/nix/store") {
+            return false;
+        }
+        exe.with_file_name(name)
+            .canonicalize()
+            .is_ok_and(|path| path == actual)
+    })
 }
 
 pub fn dialog(p: &Value) -> Value {
@@ -140,18 +149,21 @@ async fn handle(mut stream: UnixStream, svc: &Service) -> Option<()> {
 
 fn permission(sms: bool) -> Result<()> {
     let c = Config::load().map_err(|_| "disabled")?;
-    let running = config::running_features();
-    if !(c.agents_enabled
-        && c.agents_codes
-        && c.agents_yggdrasil
-        && running.codes
-        && c.features.codes)
-        || sms && !(c.agents_read && running.messages && c.features.messages)
-    {
-        return Err("disabled");
+    if allowed(&c, sms) {
+        Ok(())
+    } else {
+        Err("disabled")
     }
-    Ok(())
 }
+
+pub(crate) fn allowed(c: &Config, sms: bool) -> bool {
+    let running = config::running_features();
+    c.agents_yggdrasil
+        && running.codes
+        && c.features.codes
+        && (!sms || (running.messages && c.features.messages))
+}
+
 fn phase(what: &str, choices: Value) -> Result<()> {
     let mut open = OPEN.lock().unwrap();
     let q = open.as_mut().ok_or("cancelled")?;
@@ -356,7 +368,7 @@ fn phone(svc: &Service) -> Result<String> {
 fn candidate<'a>(m: &'a Message, r: &Request, now: i64) -> Option<&'a str> {
     if m.kind != 1
         || m.date <= r.after
-        || m.date > now
+        || m.date > now + 5_000
         || m.date >= r.after + WINDOW
         || m.addresses.len() != 1
     {
@@ -414,7 +426,28 @@ async fn texts(svc: &Service, r: &Request) -> Result<Vec<Choice>> {
         if !choices.is_empty() {
             return Ok(choices);
         }
-        events.recv().await.map_err(|_| "unavailable")?;
+        // Re-read the snapshot after lag, clock skew or a quiet second.
+        use tether_core::{plugins::Update, Event};
+        use tokio::sync::broadcast::error::RecvError;
+        let next = async {
+            loop {
+                match events.recv().await {
+                    Ok(
+                        Event::Update {
+                            update: Update::Messages { .. },
+                            ..
+                        }
+                        | Event::Device(_),
+                    )
+                    | Err(RecvError::Lagged(_)) => return Ok(()),
+                    Err(RecvError::Closed) => return Err("offline"),
+                    _ => {}
+                }
+            }
+        };
+        if let Ok(result) = timeout(Duration::from_secs(1), next).await {
+            result?
+        }
     }
 }
 
@@ -434,7 +467,8 @@ mod tests {
         for (date, kind, text, ok) in [
             (11, 1, "Example code 123456", true),
             (10, 1, "Example code 123456", false),
-            (13, 1, "Example code 123456", false),
+            (2012, 1, "Example code 123456", true),
+            (5013, 1, "Example code 123456", false),
             (11, 2, "Example code 123456", false),
             (11, 1, "NotExample code 123456", false),
             (11, 1, "Example order 123456", false),

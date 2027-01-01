@@ -175,10 +175,14 @@ testing/ui/test_agents.py`.
 
 ## Approve a Yggdrasil sign-in
 
-In Settings → Agents, turn on **Let agents use my phone**, **Two-factor codes** and
-**Approve codes for Yggdrasil**. The last switch starts off. Connect Tether in Yggdrasil too.
+In Settings → Agents → Yggdrasil, turn on **Approve codes for Yggdrasil**.
+Leave agent access off. The separate Yggdrasil switch starts off and grants no agent access.
+Enable Two-factor codes in Features and, for texts, Messages. Connect Tether in Yggdrasil too.
 This needs native Linux installs in the same desktop session, with the Tether service and
-window installed together. The sandboxed Flatpak cannot use this connection.
+window installed together. The switch reports when Tether cannot verify the window, such
+as a different AppImage mount or an unsupported wrapper. Flatpak is unavailable.
+
+![Separate permission with agent access off](yggdrasil-settings.png)
 
 When Tether asks, check the site and agent. The requesting program supplied both names.
 Refuse anything you did not just start. Choose Authenticator or Text message and click
@@ -189,8 +193,7 @@ request needs a new click, even with a remembered account. Phone confirmation st
 
 The first authenticator request asks you to choose an account. Tether remembers the exact
 account and paired phone IDs for that login. A missing match stops the request.
-Texts require one paired phone, Messages, and **Read messages and notifications**.
-Turning that permission on lets other connected agents read messages too. Prefer the
+Texts require one paired phone. Leave **Read messages and notifications** off to keep texts private from agents. Prefer the
 authenticator. Texts are easier to intercept and a sender name can be imitated. Approving
 a fill gives the browser the last check you would otherwise make yourself.
 
