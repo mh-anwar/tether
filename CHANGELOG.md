@@ -18,7 +18,7 @@ for sending texts covers the messaging tools only.
   apps now have separate switches. Turn them back on individually if you used them before.
   Existing choices for messages, files and two-factor codes carry over. Turning off agent access
   cancels pending requests. It cannot undo an action already sent to the phone.
-- **Messages.** You can get back to pending texts more easily. If Tether cannot save a new
+- **Messages.** You can edit or cancel a scheduled text even if the recipient has no conversation yet. If Tether cannot save a new
   scheduled text, it no longer leaves a copy queued to send later.
 - **Phone apps.** The desktop window follows phone rotation. Android explains phone control
   during setup and lets you skip it if you only want codes.
@@ -31,4 +31,4 @@ Update in place through your usual Linux installation method. For the Android ap
 the new direct APK over the previous direct APK. Keep the app installed to preserve pairing
 and codes. Make an encrypted backup of your codes before switching installation sources.
 
-[Installation and updates](INSTALL.md) · [Three-step agent setup](README.md#use-claude-code-or-codex)
+[Installation and updates](https://github.com/mh-anwar/tether/blob/main/INSTALL.md) · [Three-step agent setup](https://github.com/mh-anwar/tether/tree/main#use-claude-code-or-codex)

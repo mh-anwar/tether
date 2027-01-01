@@ -58,15 +58,16 @@ The repository is built and signed by the release workflow ([details](docs/flatp
 Or download a package from the [Releases page](../../releases/latest) (x86_64):
 
 - Ubuntu, Debian, Mint, Pop!_OS: `sudo apt install ./Tether_*.deb`
-- Fedora, openSUSE: `sudo dnf install ./Tether-*.rpm`
+- Fedora: `sudo dnf install ./Tether-*.rpm`
+- openSUSE: `sudo zypper install ./Tether-*.rpm`
 - Other distributions: `chmod +x Tether_*.AppImage` and run it.
 - Flatpak file: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime; it
   doesn't update by itself, so the repository above is the better choice).
-- Without admin rights: unpack the `.tar.gz` and run `./install.sh` (installs into `~/.local`;
+- Without admin rights: unpack the `.tar.gz`, enter `tether-linux-x86_64` and run `./install.sh` (installs into `~/.local`;
   `./install.sh --remove` uninstalls). This needs WebKitGTK 4.1 from your distribution.
 
 Open Tether from the app menu. It starts at login from then on; you can turn that off in Settings.
-Tether checks for updates once a day. The AppImage and the `.tar.gz` install update themselves; for
+Tether checks for updates once a day. You can install updates from the window for the AppImage and tarball. For
 `.deb` and `.rpm` the window offers to download the new package. The Flatpak from the repository
 updates through your software store or `flatpak update`.
 
@@ -74,7 +75,7 @@ updates through your software store or `flatpak update`.
 
 1. Install KDE Connect on the phone and open it. The phone and computer must be on the same network.
 2. Open Tether and click Pair next to your phone.
-3. Accept on the phone. Both screens show the same code.
+3. Compare the codes on the phone and computer. Accept on the phone only if they match.
 
 Then open Settings > Devices in Tether. It lists each feature and what to enable for it in the KDE Connect
 app (for example notification access, SMS and contacts permissions, or "Filesystem expose" for the Files
@@ -122,7 +123,7 @@ page).
    set up the Android Tether app from **Apps** and leave **Phone apps** enabled in Features.
 2. Open **Settings → Agents → Connect an agent**. Copy the command for **Claude Code** or
    **Codex** and run it once on this computer. Start a new session in that client.
-3. Review the selected permissions first. **Two-factor codes** starts selected. Clear it if
+3. Review the selected permissions first. **Two-factor codes** is selected by default. Clear it if
    you only want status, then turn on **Let agents use my phone**. Ask “How much battery does
    my phone have?” You can check the result in the activity list.
 
