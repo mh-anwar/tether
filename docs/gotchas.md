@@ -344,6 +344,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   once no call is live. Delete the marker to make Tether forget.
 
 ## Tether Screen (the phone app)
+
+- **The first screenshot can take longer than later ones.** Android can keep a projection
+  ready across a brief disconnect. Check that a window is watching and that a frame arrived since
+  it opened. Within that session a still screen may send no new frames, so reuse the latest one.
 - **The accessibility service stops while testing on the emulator**: `adb shell uiautomator dump` (and any
   UiAutomation) turns every other accessibility service off while it runs, so Tether Screen's server goes
   away and connections drop. Take screenshots with `adb exec-out screencap -p` and tap known coordinates

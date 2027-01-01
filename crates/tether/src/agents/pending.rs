@@ -46,7 +46,7 @@ pub(crate) fn save_permissions(changes: &Value, save: impl FnOnce() -> Result<()
         cfg.as_ref()
             .is_some_and(|c| c.agents_enabled && perm.allowed(c))
             && changes.get("features").is_none()
-            && !matches!(perm, Perm::Apps if changes.get("screen_companion").is_some())
+            && !matches!(perm, Perm::Apps | Perm::Screen | Perm::Input if changes.get("screen_companion").is_some())
             && !matches!(perm, Perm::Send if changes["agents_confirm_send"] == true)
             && !matches!(perm, Perm::Codes if changes["agents_codes_confirm"] == true)
     });

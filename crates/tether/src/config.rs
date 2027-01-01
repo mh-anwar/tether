@@ -54,6 +54,8 @@ pub struct Config {
     pub agents_ring: bool,
     pub agents_media: bool,
     pub agents_apps: bool,
+    pub agents_screen: bool,
+    pub agents_input: bool,
     pub agents_read: bool,
     pub agents_send: bool,
     pub agents_files: bool,
@@ -190,6 +192,8 @@ impl Default for Config {
             agents_ring: false,
             agents_media: false,
             agents_apps: false,
+            agents_screen: false,
+            agents_input: false,
             agents_read: false,
             agents_send: false,
             agents_files: false,
@@ -388,6 +392,8 @@ pub fn settings() -> Result<Value> {
         ("agents_ring", cfg.agents_ring),
         ("agents_media", cfg.agents_media),
         ("agents_apps", cfg.agents_apps),
+        ("agents_screen", cfg.agents_screen),
+        ("agents_input", cfg.agents_input),
         ("agents_read", cfg.agents_read),
         ("agents_send", cfg.agents_send),
         ("agents_files", cfg.agents_files),
@@ -522,6 +528,8 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_ring"
             | "agents_media"
             | "agents_apps"
+            | "agents_screen"
+            | "agents_input"
             | "agents_read"
             | "agents_send"
             | "agents_files"
@@ -679,6 +687,7 @@ mod tests {
         );
         assert!(problems.is_empty() && !cfg.agents_enabled);
         assert!(cfg.agents_ring && cfg.agents_media && cfg.agents_apps);
+        assert!(!cfg.agents_screen && !cfg.agents_input);
     }
 
     #[test]

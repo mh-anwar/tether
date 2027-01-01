@@ -21,7 +21,7 @@ CFG = Path(os.environ["XDG_CONFIG_HOME"]) / "tether/config.json"
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "tether"
 SHOTS = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
 TETHER = Path(os.environ["TETHER_APP"]).parent / "tether"
-CONTROLS = ["agents_ring", "agents_media", "agents_apps"]
+CONTROLS = ["agents_ring", "agents_media", "agents_apps", "agents_screen", "agents_input"]
 KEYS = ["agents_enabled", *CONTROLS, "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "debug_server", "agents_confirm_send"]
 
 # Every run starts from the defaults: agents off, nothing in the activity list.
@@ -158,7 +158,7 @@ try:
     if os.environ.get("WD_SHOTS", "1") != "0":
         SHOTS.mkdir(parents=True, exist_ok=True)
         d.execute_script("document.querySelectorAll('#toasts > *').forEach((t) => t.remove())")
-        d.execute_script("document.querySelector('.settings-body').scrollTop = 0")
+        d.execute_script("document.querySelector('.settings-body').scrollIntoView({block:'start',behavior:'instant'})")
         d.save_screenshot(str(SHOTS / "agents.png"))
         d.execute_script("document.querySelector('.agent-activity').scrollIntoView({block:'end'})")
         d.save_screenshot(str(SHOTS / "agents-activity.png"))

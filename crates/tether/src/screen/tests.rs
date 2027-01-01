@@ -58,3 +58,42 @@ fn errors_say_what_to_do() {
     }
     assert!(plain_error(&ConnectError::NotPaired, false).contains("notification"));
 }
+
+#[tokio::test]
+async fn cancelled_input_and_old_frames_do_not_cross_window_sessions() -> Result<()> {
+    let (desktop, mut phone) = tokio::io::duplex(4096);
+    let link = start_link(desktop, serde_json::from_value(json!({}))?, "phone".into());
+    link.watch();
+    let mut frames = link.frames();
+    screen::write_json(&mut phone, &json!({"type":"state","state":"on"})).await?;
+    screen::write_frame(&mut phone, KIND_FRAME, b"picture").await?;
+    tokio::time::timeout(Duration::from_secs(2), frames.changed()).await??;
+    assert!(link.shared_frame().is_some());
+
+    // Cancel after submitting input but before the writer gets its turn. The next
+    // window command must still get through without a late key press ahead of it.
+    let key = json!({"type":"key","key":"home"});
+    tokio::select! {
+        biased;
+        _ = link.agent_input(&key) => panic!("input completed before the writer ran"),
+        _ = std::future::ready(()) => {}
+    }
+    link.unwatch();
+    link.watch();
+    assert!(link.shared_frame().is_none());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        for on in [true, false, true] {
+            loop {
+                let message = screen::read_json(&mut phone).await?;
+                if message["type"] == "ping" {
+                    continue;
+                }
+                assert_eq!(message["type"], "stream");
+                assert_eq!(message["on"], on);
+                break;
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?
+}

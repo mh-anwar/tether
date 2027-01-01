@@ -96,6 +96,9 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   to read a conversation and send a text, try Allow and Deny on the pop-up (docs/agents.md).
   Check the separate ring, media and app switches, open an app through the paired companion,
   and turn agent access off during an approval. A late Allow must leave the text unsent.
+  With the paired companion, check View phone screen and Control phone screen separately.
+  Confirm the agent waits for Android sharing, then try a screenshot, tap, swipe, typing, Back
+  and Home. Stop sharing and verify that no further image or input goes through.
 - [ ] Q52 **Messages links on the real phone**: a link from a contact shows a preview, a sign-in code's
   desktop pop-up offers Copy, texts read on the phone lose the unread dot when the window comes forward.
 - [ ] Q53 **Calls page and call window for real**: call history from the phone's call events, contact

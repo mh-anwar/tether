@@ -51,6 +51,12 @@ function agentsPanel(s) {
       permission('agents_apps', 'List and open phone apps', featureOn('apps')
         ? 'See available apps and open them in windows on this computer. Set this up on the Apps page.'
         : 'Phone apps are turned off in Features.', featureOn('apps')),
+      permission('agents_screen', 'View phone screen', featureOn('apps')
+        ? 'Take screenshots while Android shares the screen. This can reveal private messages and codes.'
+        : 'Phone apps are turned off in Features.', featureOn('apps')),
+      permission('agents_input', 'Control phone screen', featureOn('apps')
+        ? 'Tap, swipe, type and navigate while sharing. Agents can send messages or make purchases without asking again.'
+        : 'Phone apps are turned off in Features.', featureOn('apps')),
       permission('agents_read', 'Read messages and notifications', 'Texts, notifications, contacts, and WhatsApp, Signal and Telegram chats.'),
       permission('agents_send', 'Send texts', 'From your phone, to any number. Also replies in WhatsApp, Signal and Telegram chats.'),
       dependentSwitch('agents_confirm_send', 'Ask me before an agent sends a text',
