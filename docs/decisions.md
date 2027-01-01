@@ -293,3 +293,13 @@ Kept here because `calls.rs` and the fakes (`testing/ui/fake_telephony.py`, the 
 - **Only while "Debug my phone" is on**, and only when the computer asks: an app that keeps debugging on for
   itself would be a trap for someone who set it up once and forgot. Developer options off is respected.
 - **Not chosen**: `adb tcpip 5555`, which survives a Wi-Fi change but leaves a fixed port open on every network.
+
+## Yggdrasil sign-in approval
+
+The service that can release the code must ask each time. A second prompt in the
+password manager would ask the same question twice. The agent API can return whole
+messages and accepts partial authenticator labels. Instead a private socket checks
+the running password manager's process against its desktop socket. The installed
+Tether window alone reviews the request and chooses among matches. The service uses
+Android's incoming message timestamp, so downloading an old conversation does not
+make it new. The two devices need synchronized clocks. See [setup](agents.md#approve-a-yggdrasil-sign-in).

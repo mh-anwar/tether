@@ -172,3 +172,30 @@ reaching the phone). Separate checks cover permission changes during approval, c
 disconnects, shutdown, media packets, and the companion refusing screen sharing. The debug link is checked there with `testing/apps/ssh`, a
 stand-in that runs the server's side on this computer. `testing/ui/test_agents.py` checks the tab in the real window: `testing/ui/wd.sh
 testing/ui/test_agents.py`.
+
+## Approve a Yggdrasil sign-in
+
+In Settings → Agents, turn on **Let agents use my phone**, **Two-factor codes** and
+**Approve codes for Yggdrasil**. The last switch starts off. Connect Tether in Yggdrasil too.
+This needs native Linux installs in the same desktop session, with the Tether service and
+window installed together. The sandboxed Flatpak cannot use this connection.
+
+When Tether asks, check the site and agent. The requesting program supplied both names.
+Refuse anything you did not just start. Choose Authenticator or Text message and click
+**Use code**. No answer within 90 seconds of the password step means no. Every new
+request needs a new click, even with a remembered account. Phone confirmation still applies.
+
+![Sign-in approval with sample data](yggdrasil-approval.png)
+
+The first authenticator request asks you to choose an account. Tether remembers the exact
+account and paired phone IDs for that login. A missing match stops the request.
+Texts require one paired phone, Messages, and **Read messages and notifications**.
+Turning that permission on lets other connected agents read messages too. Prefer the
+authenticator. Texts are easier to intercept and a sender name can be imitated. Approving
+a fill gives the browser the last check you would otherwise make yourself.
+
+Only incoming texts received by Android after the password step count. Tether looks for
+a matching service word or sender, a code label and one number. It excludes spam and
+asks you to pick by sender and time if several fit. If nothing clearly fits, finish by hand.
+The desktop dialog and the requesting daemon exchange the selection privately. No new
+MCP tool is available. As elsewhere in Tether, trust programs running as your desktop user.

@@ -41,6 +41,7 @@ pub(crate) fn save_permissions(changes: &Value, save: impl FnOnce() -> Result<()
     }
     let mut calls = CALLS.write().unwrap_or_else(|e| e.into_inner());
     save()?;
+    crate::yggdrasil::cancel();
     let cfg = Config::load().ok();
     calls.running.retain(|_, (perm, _)| {
         cfg.as_ref()

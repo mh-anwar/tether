@@ -364,6 +364,7 @@ async function loadAllOnce() {
   loadScheduled();
   render();
   // A window started from the tray menu ("Send files...") picks up what it was opened for.
+  reviewSignIn();
   api('ui_pending').then((ev) => { if (ev) onEvent(ev); }).catch(() => {});
 }
 
@@ -2624,6 +2625,7 @@ setInterval(() => { if (state.deviceId && $('.rail')) { renderList(); renderFeed
 
 let daemonLostTimer = 0;
 async function start() {
+  await T.event.listen('check-sign-in', reviewSignIn);
   await T.event.listen('tether', (e) => onEvent(e.payload));
   await T.event.listen('daemon', (e) => {
     const was = state.daemon;
