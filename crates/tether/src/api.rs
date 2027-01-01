@@ -30,6 +30,7 @@ pub async fn serve(service: Service, path: &Path) -> Result<()> {
     // The folder is already private; this keeps the socket private too if it is ever moved or
     // the folder is shared (the Flatpak app folder).
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    crate::yggdrasil::listen(service.clone(), path);
     loop {
         // An error here (out of file descriptors, a client that hung up mid-accept) is about one
         // connection; returning would stop the whole service.
@@ -72,6 +73,7 @@ async fn forward_broadcast<T: Clone>(
 }
 
 async fn handle_conn(service: Service, stream: UnixStream) {
+    let window = crate::yggdrasil::is_window(&stream);
     let (rd, mut wr) = stream.into_split();
     let (tx, mut rx) = mpsc::channel::<Value>(512);
     let forward = tokio::spawn(forward_broadcast(service.subscribe(), tx.clone(), |e| {
@@ -126,7 +128,18 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         let (service, tx) = (service.clone(), tx.clone());
         // Each request runs on its own so a slow file transfer doesn't block the rest.
         let request = async move {
-            let reply = match call(&service, &method, &params).await {
+            let result = if window && !agent && method == "yggdrasil_dialog" {
+                Ok(crate::yggdrasil::dialog(&params))
+            } else {
+                call(&service, &method, &params).await
+            };
+            let mut result = result;
+            if method == "settings_get" {
+                if let Ok(settings) = &mut result {
+                    settings["yggdrasil_available"] = json!(window && !crate::flatpak::active());
+                }
+            }
+            let reply = match result {
                 Ok(result) => json!({"id": id, "result": result}),
                 Err(e) => json!({"id": id, "error": human_error(&e)}),
             };
@@ -143,6 +156,9 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         }
     }
     agent_calls.shutdown().await;
+    if window {
+        crate::yggdrasil::cancel();
+    }
     forward.abort();
     forward_ui.abort();
     drop(tx);

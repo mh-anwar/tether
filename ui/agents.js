@@ -71,6 +71,7 @@ function agentsPanel(s) {
         ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page. While this is on, Tether turns it back on when Android switches it off.'
         : 'Phone apps are turned off in Features.', featureOn('apps')),
       on && s.agents_debug && featureOn('apps') && agents.status?.debug.available ? debugServer(s) : null),
+    yggdrasilPanel(s),
     agentSetup(),
     agentActivity()];
 }
@@ -129,4 +130,70 @@ function agentActivity() {
         h('span', { class: `outcome ${e.outcome}` }, icon(e.outcome === 'allowed' ? 'check' : 'alert', 'sm'), OUTCOMES[e.outcome] || e.outcome))))
       : h('p', { class: 'sub', text: 'Nothing yet. When an agent uses Tether, it shows here.' });
   return group('Recent activity', "What agents asked for, newest first. What they read or sent isn't kept.", body);
+}
+
+// The only window that can inspect or answer this request is the installed
+// Tether desktop. The daemon never broadcasts the request or its choices.
+let reviewingSignIn = false;
+async function reviewSignIn() {
+  if (reviewingSignIn) return;
+  reviewingSignIn = true;
+  const popup = h('dialog', { class: 'file-dialog', 'aria-label': 'Approve a sign-in code' });
+  const plain = value => String(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
+  let revision, request, pending = false;
+  async function answer(value) {
+    if (pending) return;
+    pending = true;
+    try { await api('yggdrasil_dialog', { id: request, answer: value }); }
+    catch { popup.close(); }
+    finally { pending = false; }
+  }
+  popup.oncancel = e => { e.preventDefault(); answer('refuse'); };
+  try {
+    for (;;) {
+      const q = await api('yggdrasil_dialog');
+      if (!q) break;
+      if (revision !== q.id + q.phase) {
+        revision = q.id + q.phase;
+        request = q.id;
+        const waiting = q.phase === 'waiting';
+        const refuse = h('button', { type: 'button', class: 'btn', onclick: () => answer('refuse') }, waiting ? 'Cancel' : 'Refuse');
+        const buttons = h('div', { class: 'row' }, refuse);
+        const form = h('form', { onsubmit: e => e.preventDefault() },
+          h('h2', { text: waiting ? 'Waiting for the code' : 'Use the code from your phone?' }),
+          h('p', {}, 'Yggdrasil wants a sign-in code for ', h('strong', { text: q.site }), ' for ', h('bdi', { text: plain(q.agent) }), '.'),
+          h('p', { class: 'sub', text: 'The requesting program supplied the site and agent. Only approve a sign-in you just started.' }));
+        if (!waiting) {
+          const choices = q.choices ? q.choices.map((label, i) => [String(i), plain(label)])
+            : [['app', 'Authenticator'], ...(q.sms ? [['sms', 'Text message']] : [])];
+          const select = h('select', { 'aria-label': 'Code source' },
+            q.choices ? h('option', { value: '', text: 'Choose one' }) : null,
+            choices.map(([value, text]) => h('option', { value, text })));
+          const use = h('button', { type: 'button', class: 'btn primary', disabled: true,
+            onclick: () => { if (document.hasFocus() && select.value) answer(select.value); } }, 'Use code');
+          form.append(select);
+          if (q.choices && q.remember) form.append(h('p', { text: 'Use this account for this login next time. You will still be asked.' }));
+          buttons.append(use);
+          setTimeout(() => { use.disabled = false; }, 1000);
+        }
+        form.append(buttons);
+        popup.replaceChildren(form);
+        if (!popup.open) { document.body.append(popup); popup.showModal(); }
+        refuse.focus();
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+      if (!popup.open) break;
+    }
+  } catch { /* Older service or the connection closed. */ }
+  finally { popup.remove(); reviewingSignIn = false; }
+}
+
+function yggdrasilPanel(s) {
+  const hint = !s.yggdrasil_available
+    ? 'Unavailable. Use a native installation with the matching Tether window and service together.'
+    : !featureOn('codes') ? 'Turn on Two-factor codes in Features first.'
+    : 'Tether asks you every time. Texts also need Messages in Features.';
+  return group('Yggdrasil', 'This gives agents no access to your phone. Agent permissions can stay off.',
+    dependentSwitch('agents_yggdrasil', 'Approve codes for Yggdrasil', hint,
+      !s.agents_yggdrasil && (!s.yggdrasil_available || !featureOn('codes'))));
 }

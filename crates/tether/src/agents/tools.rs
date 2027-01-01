@@ -481,5 +481,15 @@ mod tests {
         cfg.agents_apps = true;
         assert!(allowed(&cfg, "list_phone_apps") && allowed(&cfg, "open_phone_app"));
         assert!(!allowed(&cfg, "debug_phone"));
+        cfg.agents_enabled = false;
+        cfg.agents_codes = false;
+        cfg.agents_yggdrasil = true;
+        assert!(crate::yggdrasil::allowed(&cfg, true) && crate::yggdrasil::allowed(&cfg, false));
+        cfg.agents_enabled = true;
+        assert!(!allowed(&cfg, "get_two_factor_code") && !allowed(&cfg, "read_conversation"));
+        cfg.features.messages = false;
+        assert!(!crate::yggdrasil::allowed(&cfg, true));
+        cfg.features.codes = false;
+        assert!(!crate::yggdrasil::allowed(&cfg, false));
     }
 }

@@ -100,6 +100,7 @@ async fn connection_loop(app: tauri::AppHandle) {
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
+                let _ = app.emit("check-sign-in", ());
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = call(app.state::<Daemon>(), "window_shown".into(), json!({})).await;

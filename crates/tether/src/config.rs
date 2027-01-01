@@ -62,6 +62,7 @@ pub struct Config {
     /// Two-factor codes from the phone (docs/authenticator.md). On by default (owner's decision,
     /// 2026-12-12); agents still need `agents_enabled`.
     pub agents_codes: bool,
+    pub agents_yggdrasil: bool,
     /// Code requests from agents carry `confirm`, so the phone asks before each one.
     pub agents_codes_confirm: bool,
     /// The phone's debugging connection (adb): full control of the phone.
@@ -198,6 +199,7 @@ impl Default for Config {
             agents_send: false,
             agents_files: false,
             agents_codes: true,
+            agents_yggdrasil: false,
             agents_codes_confirm: false,
             agents_debug: false,
             debug_server: String::new(),
@@ -398,6 +400,7 @@ pub fn settings() -> Result<Value> {
         ("agents_send", cfg.agents_send),
         ("agents_files", cfg.agents_files),
         ("agents_codes", cfg.agents_codes),
+        ("agents_yggdrasil", cfg.agents_yggdrasil),
         ("agents_codes_confirm", cfg.agents_codes_confirm),
         ("agents_debug", cfg.agents_debug),
         ("agents_confirm_send", cfg.agents_confirm_send),
@@ -534,6 +537,7 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "agents_send"
             | "agents_files"
             | "agents_codes"
+            | "agents_yggdrasil"
             | "agents_codes_confirm"
             | "agents_debug"
             | "agents_confirm_send"
@@ -662,7 +666,7 @@ mod tests {
         let path = std::path::Path::new("/x/config.json");
         let (cfg, _) = parse(b"{}", path);
         assert!(cfg.link_previews && cfg.allow_unlock && cfg.agents_codes);
-        assert!(!cfg.agents_codes_confirm && !cfg.agents_enabled);
+        assert!(!cfg.agents_codes_confirm && !cfg.agents_enabled && !cfg.agents_yggdrasil);
         assert!(!cfg.agents_debug && cfg.debug_server.is_empty());
         for (old, on) in [("contacts", true), ("all", true), ("off", false)] {
             let (cfg, problems) = parse(format!(r#"{{"link_previews":"{old}"}}"#).as_bytes(), path);

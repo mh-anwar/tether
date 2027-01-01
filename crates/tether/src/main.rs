@@ -32,6 +32,7 @@ mod sendnotifications;
 mod spam;
 mod tray;
 mod update;
+mod yggdrasil;
 
 use std::path::PathBuf;
 
