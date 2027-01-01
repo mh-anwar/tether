@@ -249,19 +249,39 @@ adb only, as before.
 - KDE Connect shows the link, secret included, as the notification's title. The secret is only good
   together with the computer's private key (the phone pins the computer's certificate), so a person
   reading it off the lock screen can't pair.
-- Input works without screen sharing (the accessibility service taps on its own), so pairing is the
-  real permission; that is why the pairing question names the computer and asks for a link just sent.
+- Only a connected computer watching the active share can send gestures, keys or text. The phone
+  checks again when an input gets its turn, including whether it still belongs to the same projection.
+  Closing the window stops input even while Android keeps the projection ready for a reconnect.
+  App launch can precede the sharing prompt. Two-factor requests have their own controls.
 
 ## Internal testing on Google Play
 
-1. Use the signed `.aab` from the Android workflow artifact. The APK is for direct installation.
-   Verify the package `app.tether.screen` and a version code higher than the previous upload.
-2. Check [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756)
-   before rollout. For an in-place update from the direct APK, use the existing app signing key.
-   A generated, unrelated signing key prevents that upgrade. Keep key material out of build artifacts.
-3. Create an [internal test](https://support.google.com/googleplay/android-developer/answer/9845334),
+The direct APK is signed with an EC key. [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756)
+requires RSA keys of at least 2048 bits for uploads and for custom app signing keys. An AAB signed
+with the direct APK key does not meet those requirements. Google signs the APKs it distributes with
+the **app signing key**. Signing an upload with an RSA key does not change the signature of an
+installed app.
+
+Before the first upload, decide how existing users will move to Play. A different signing certificate
+normally prevents an in-place update of `app.tether.screen`. Test migration on a spare device with
+synthetic data. Uninstalling to change stores risks losing local codes and pairings. This build keeps
+the package name and the direct APK signing key unchanged.
+
+1. Configure the Android workflow's **separate upload key**. Store the base64-encoded JKS as the
+   `TETHER_PLAY_KEYSTORE_B64` secret and its credentials as `TETHER_PLAY_KEYSTORE_PASSWORD`,
+   `TETHER_PLAY_KEY_ALIAS` and `TETHER_PLAY_KEY_PASSWORD` secrets. Set the repository variable
+   `TETHER_PLAY_CERT_SHA256` to the public upload certificate's SHA-256 fingerprint, with or without
+   colons. Verify that fingerprint against Play Console when enrolling or replacing the upload key.
+2. Run the Android workflow manually with **Build a separately signed Play bundle** selected.
+   The Play job runs after the APK checks. Only a verified AAB goes into the separate
+   `tether-play-<version>` artifact. The APK job keeps using its existing `TETHER_SCREEN_*` credentials.
+   For a local build, run `bash play-bundle.sh` in `android/tether-screen` with the same credential and
+   fingerprint variables and `TETHER_PLAY_KEYSTORE` pointing to a keystore outside the checkout.
+   The script verifies `app/build/outputs/bundle/release/app-release.aab` before reporting success.
+3. Check that the package is correct and the version code is higher than any previous upload.
+   Create an [internal test](https://support.google.com/googleplay/android-developer/answer/9845334),
    upload the bundle, select testers, then share the opt-in link with them. The build never publishes
-   to Play automatically. Check both a fresh install and an upgrade with an existing pairing.
+   to Play automatically. Check both a fresh install and a Play-to-Play upgrade with an existing pairing.
 4. Try skipping control, granting it later, rotating the phone, locking it mid-session and reconnecting.
    With a test account, decline and approve a code request, then disable requests during a live session.
    Verify that texts to new recipients can be found and cancelled before delivery on the desktop.
@@ -277,23 +297,14 @@ adb only, as before.
 - android.yml signs the release APK with the project key (secrets `TETHER_SCREEN_*`), checks it with
   `apksigner`, and attaches it to the tag's release as `tether-android.apk`, so
   `/releases/latest/download/tether-android.apk` is always the newest. Only that last job may write.
-- Reproducible: no dependency block or VCS info in the APK, a pinned Gradle with checksum, no
-  libraries beyond the Kotlin standard library. Two clean release builds here gave byte-identical
-  unsigned APKs.
+- Gradle is pinned with a checksum. The release omits VCS and dependency metadata. The app uses
+  Kotlin and ZXing Android Embedded (including ZXing Core) for QR scanning. Each release still needs
+  a clean F-Droid rebuild checked against the signed APK.
 - `versionCode` is written out in `app/build.gradle.kts` because F-Droid's update check reads files and
   never runs Gradle. Raise it with Cargo.toml's version at each release; a build where they differ stops.
-- F-Droid metadata (title, descriptions, changelog per versionCode, icon, screenshots) is in
-  `android/tether-screen/fastlane/metadata/android/en-US/`; F-Droid takes it from the released tag.
-- The recipe is [fdroid/app.tether.screen.yml](fdroid/app.tether.screen.yml). To submit, set its version,
-  code and full commit hash to the newest release (only one build in it), then open a merge request to
-  fdroiddata with it as `metadata/app.tether.screen.yml`. Check it first with `fdroid lint`,
-  `fdroid checkupdates` and `fdroid build` in the image `registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`.
-- **Not before 2027-05-11**: since December 2026 F-Droid asks for six months of public development
-  (this repository is public since 2026-11-11), or proof that the app has users. It closes younger apps'
-  requests even when the build is fine.
-
-  With `AllowedAPKSigningKeys` and a reproducible build, F-Droid ships the APK signed with the project's
-  own key, so people can switch between F-Droid and the release page without reinstalling.
+- The listing is in [fastlane/metadata/android/en-US/](../fastlane/metadata/android/en-US/).
+  Follow the [F-Droid submission checklist](fdroid/README.md) for eligibility, release pinning,
+  signature verification and review. The direct APK and Play bundle use separate signing paths.
 
 ## Audio
 

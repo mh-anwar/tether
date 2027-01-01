@@ -14,6 +14,11 @@ on:
   pull_request:
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
+    inputs:
+      play:
+        description: Build a separately signed Play bundle (no publication)
+        type: boolean
+        default: false
 
 concurrency:
   group: android-${{ github.ref }}
@@ -63,7 +68,7 @@ jobs:
           fi
       - name: Build, unit tests and lint
         # PRs build the installable debug APK + unit tests + lint (skipping R8 release and duplicate
-        # lintRelease). Pushes to main, tags and manual runs build the release APK and bundle + tests +
+        # lintRelease). Pushes to main, tags and manual runs build the release APK + tests +
         # lintRelease (skipping debug APK and duplicate lintDebug / lintVitalAnalyzeRelease).
         env:
           TETHER_SCREEN_KEYSTORE_PASSWORD: ${{ secrets.TETHER_SCREEN_KEYSTORE_PASSWORD }}
@@ -73,10 +78,11 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
           else
-            ./gradlew --no-daemon assembleRelease bundleRelease testDebugUnitTest lintRelease -x lintVitalAnalyzeRelease
+            ./gradlew --no-daemon assembleRelease testDebugUnitTest lintRelease -x lintVitalAnalyzeRelease
           fi
       - name: Collect
         id: collect
+        shell: bash
         run: |
           rm -f "$RUNNER_TEMP/release.jks"
           out="$RUNNER_TEMP/out"
@@ -90,13 +96,15 @@ jobs:
             version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
             apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             if [ -f "$apk/app-release.apk" ]; then
-              "$apksigner" verify --print-certs "$apk/app-release.apk" | grep -v -i "^warning"
+              # An unexpected signing key would prevent upgrades from the last direct install.
+              expected=$(sed -n 's/^AllowedAPKSigningKeys: //p' ../../docs/fdroid/app.tether.screen.yml)
+              actual=$("$apksigner" verify --print-certs "$apk/app-release.apk" |
+                sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+              if [[ ! "$expected" =~ ^[a-f0-9]{64}$ || "$actual" != "$expected" ]]; then
+                echo "::error::APK signing certificate differs from the F-Droid pin"
+                exit 1
+              fi
               cp "$apk/app-release.apk" "$out/tether-android.apk"
-              # Keep the Play bundle in the build artifact. Only the APK goes on the release page.
-              bundle=app/build/outputs/bundle/release/app-release.aab
-              # jarsigner also exits successfully for an unsigned archive.
-              jarsigner -J-Duser.language=en -verify "$bundle" | grep -F 'jar verified.'
-              cp "$bundle" "$out/tether-android-$version.aab"
             else
               cp "$apk/app-release-unsigned.apk" "$out/tether-android-$version-unsigned.apk"
             fi
@@ -107,6 +115,39 @@ jobs:
         with:
           name: tether-android-apk
           path: ${{ runner.temp }}/out/*
+
+  play:
+    if: github.event_name == 'workflow_dispatch' && inputs.play
+    needs: apk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and verify the Play bundle
+        working-directory: android/tether-screen
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.TETHER_PLAY_KEYSTORE_B64 }}
+          TETHER_PLAY_KEYSTORE_PASSWORD: ${{ secrets.TETHER_PLAY_KEYSTORE_PASSWORD }}
+          TETHER_PLAY_KEY_ALIAS: ${{ secrets.TETHER_PLAY_KEY_ALIAS }}
+          TETHER_PLAY_KEY_PASSWORD: ${{ secrets.TETHER_PLAY_KEY_PASSWORD }}
+          TETHER_PLAY_CERT_SHA256: ${{ vars.TETHER_PLAY_CERT_SHA256 }}
+        run: |
+          umask 077
+          export TETHER_PLAY_KEYSTORE="$RUNNER_TEMP/play.jks"
+          trap 'rm -f "$TETHER_PLAY_KEYSTORE"' EXIT
+          printf '%s' "${KEYSTORE_B64:?Missing Play upload keystore}" | base64 -d > "$TETHER_PLAY_KEYSTORE"
+          unset KEYSTORE_B64
+          bash play-bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tether-play-${{ needs.apk.outputs.version }}
+          path: android/tether-screen/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
 
   attach:
     # Only this job may write to the repository: it adds the signed APK to the release.

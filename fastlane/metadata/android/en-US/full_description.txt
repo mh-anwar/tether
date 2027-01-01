@@ -1,0 +1,21 @@
+Use your Android phone from your Linux computer, or keep your two-factor codes on the phone alone. To connect a computer, install <a href="https://github.com/mh-anwar/tether">Tether</a> on Linux and KDE Connect on the phone. KDE Connect delivers the pairing link and handles texts, notifications, files and the clipboard.
+
+<b>Phone apps on the computer</b>
+Pick an app in Tether on the computer and your phone's screen opens in a window there. You use it with the mouse and keyboard. There is no cable, and you don't need Developer options. The phone asks before it shares its screen.
+
+<b>Two-factor codes</b>
+Keep your authenticator accounts on the phone and copy a code from the computer when you sign in. The paired computer can see account labels and request codes. The secret keys stay on the phone. You can require approval on the phone for each code or turn off requests from the computer entirely.
+
+You can import from Aegis, 2FAS, andOTP, FreeOTP+, Google Authenticator, Ente Auth, Proton Authenticator and Bitwarden. Backups are encrypted Aegis files, so you can move back to Aegis at any time. Steam Guard codes aren't supported. The codes also work on the phone alone, without a computer.
+
+<b>Why it asks for the accessibility service</b>
+When you agree to phone control and enable Tether in Android's Accessibility settings, your paired computer can open apps. While you share your screen, it can tap, swipe, type and press navigation buttons. To insert text, the service reads the field you are typing in. Android asks separately before sharing your screen. You can turn off control in Accessibility or skip it entirely if you only want codes.
+
+<b>Good to know</b>
+<ul>
+<li>The phone and the computer have to reach each other over the network, usually the same Wi-Fi. The connection is encrypted and goes only to computers you have paired.</li>
+<li>Sound stays on the phone.</li>
+<li>The optional "Debug my phone" feature needs a separate permission granted through adb so the paired computer can turn Wireless debugging back on.</li>
+<li>On Android 13 and later, the accessibility switch may be greyed out at first. The app shows how to allow it.</li>
+<li>There are no accounts, ads or tracking.</li>
+</ul>

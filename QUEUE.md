@@ -32,20 +32,24 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   owner's laptop with 1.3.3: 6 restarts, each connected with battery, signal and notifications in 1-2.6 s
   (before: 2 of 6 took 17 s, one 37 s). Left: the same with the phone's screen locked (needs wireless
   debugging on for adb). Done when: 2 locked-screen restarts also come back within ~5 s.
-- [~] Q61 **Google Play**. The 1.5.1 APK and Play bundle are signed. The full app asks for consent
-  before screen control and opens Android battery settings. Next, confirm access to a Play developer
-  account, check signing continuity and start an internal track (docs/companion-app.md). Before wider
-  release, complete the privacy, data safety, Accessibility and foreground service declarations and any
-  closed test required for production access.
+- [~] Q61 **Google Play**. The 1.5.1 direct APK and original bundle use an EC certificate. Play
+  requires RSA upload and app signing keys of at least 2048 bits. The Android workflow now has a
+  separate manual Play build with upload certificate checks (docs/companion-app.md). No Play upload
+  yet. Confirm developer access, decide how direct installs will migrate without losing codes or
+  pairings, configure the RSA upload credentials and test the new bundle internally. Check screen
+  sharing consent and expiry on a phone. Complete privacy, data safety, Accessibility and foreground
+  service declarations and any closed test required for production access.
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
   path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
   owner: install the signed test APK, follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid: see Q69.
-- Q69 **F-Droid** (2026-12-24): recipe, store text and screenshots are ready (docs/fdroid/, docs/companion-app.md
-  "Release and F-Droid"). 1.5.0 carries the new store text. Waits for
-  2027-05-11 (F-Droid's six months in public) or proof of users; the owner approves the text before it goes in.
+- [~] Q69 **F-Droid**: root Fastlane listing and 10501 notes prepared. The recipe tracks published
+  1.5.0. After 1.5.1 or a newer release, pin its tag's commit and verify the F-Droid rebuild against
+  the signed direct APK (docs/fdroid/README.md). The Android app entered main on 2026-12-07 UTC.
+  Plan for 2027-06-07 UTC after six months' active public development or document an exception.
+  Get owner approval of the listing and submission. No submission yet.
 - Q40 **Logo**: the owner keeps "Links" (2026-12-12) and may switch to "Orbit" later; both are in
   docs/logo/ (sheet.png, gen.py regenerates).
 
@@ -90,6 +94,8 @@ check on a real Android phone with the stock KDE Connect app (the owner's Samsun
   lock, camera scanning, "Scan a QR code on this screen" on GNOME Wayland (portal). docs/authenticator.md.
 - [ ] Q51 **Agents on a real desktop**: add Tether to Claude Code and Codex from Settings > Agents, ask one
   to read a conversation and send a text, try Allow and Deny on the pop-up (docs/agents.md).
+  Check the separate ring, media and app switches, open an app through the paired companion,
+  and turn agent access off during an approval. A late Allow must leave the text unsent.
 - [ ] Q52 **Messages links on the real phone**: a link from a contact shows a preview, a sign-in code's
   desktop pop-up offers Copy, texts read on the phone lose the unread dot when the window comes forward.
 - [ ] Q53 **Calls page and call window for real**: call history from the phone's call events, contact
