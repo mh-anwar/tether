@@ -134,21 +134,29 @@ install, open Tether, and follow its setup. The window's Apps and Codes pages sa
 
 ## 6. Let yourself use the phone (optional)
 
-Tether has an MCP server for agents. Register it with your own agent:
+Ask which agent your user wants to connect. In **Settings → Agents → Connect an agent**,
+copy the Claude Code or Codex command for this installation. It handles Flatpak too. Run
+only the selected command, then start a new client session. For a native install on PATH:
 
 ```sh
 claude mcp add tether -- "$(command -v tether)" mcp      # Claude Code
 codex mcp add tether -- "$(command -v tether)" mcp       # Codex
 ```
 
-Other apps take `{ "mcpServers": { "tether": { "command": "/path/to/tether", "args": ["mcp"] } } }`.
+Leave the switches to your user. Before enabling **Let agents use my phone**, have them
+review the saved permissions. **Two-factor codes** is selected by default. For a first
+check, ask for the battery level. That needs only the main switch.
 
-Access is off until your user turns on "Let agents use my phone" in the window under Settings > Agents.
-Below it: reading messages and notifications, sending texts (with a pop-up for each text), files and
-clipboard (these three start off), and two-factor codes from the Tether app (starts on). Don't change these settings for your user; tell them which switch a
-task needs. A refused call says which one. Details: [docs/agents.md](docs/agents.md).
+Screen viewing and control each start off and need the paired Android Tether app, Phone
+apps enabled in Features and an active sharing session. Approve sharing on Android when
+asked. Screenshots may expose codes to the agent. Screen input can make purchases or
+send messages without the messaging tools’ confirmation. [Permission details](docs/agents.md)
 
 ## Updating and removing
+
+When upgrading from 1.5.0, review **Settings → Agents**. Ring, media and app access now
+need separate permission even for existing agents. Update the Android app by installing
+the new direct APK over the old one. Uninstalling first can lose pairing and codes.
 
 - Flatpak: `flatpak update --user -y io.github.mh_anwar.Tether`.
 - Package or `install.sh`: `tether update`. It installs the new version and restarts the service; if

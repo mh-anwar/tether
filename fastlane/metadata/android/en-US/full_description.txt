@@ -3,6 +3,9 @@ Use your Android phone from your Linux computer, or keep your two-factor codes o
 <b>Phone apps on the computer</b>
 Pick an app in Tether on the computer and your phone's screen opens in a window there. You use it with the mouse and keyboard. There is no cable, and you don't need Developer options. The phone asks before it shares its screen.
 
+<b>Optional AI agents</b>
+In Settings → Agents on Linux, you can separately let an agent view or control a shared screen. Both permissions start off. Screenshots may reveal messages or sign-in codes to the agent and its provider. An agent with control can send messages or make purchases without asking again. Stop sharing on Android to end screen access.
+
 <b>Two-factor codes</b>
 Keep your authenticator accounts on the phone and copy a code from the computer when you sign in. The paired computer can see account labels and request codes. The secret keys stay on the phone. You can require approval on the phone for each code or turn off requests from the computer entirely.
 

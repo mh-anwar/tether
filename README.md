@@ -20,10 +20,12 @@ and your AI agent can use it too. Works with the KDE Connect app on the phone, o
 
 Click a picture to see it full size.
 
+[What changed in 1.6.0](CHANGELOG.md)
+
 ## Highlights
 
 - **Your AI agent can use your phone.** Claude Code, Codex, Cursor and other agents can read your texts,
-  send one (you approve each), find a contact, send a file or fetch a sign-in code, only as far as you
+  send one (with confirmation by default), find a contact, send a file or fetch a sign-in code, only as far as you
   allow in Settings.
 - **Texts on the computer**, with photos, link previews, search, a spam filter and names from your contacts.
 - **WhatsApp, Signal and Telegram chats** in the same list, as they arrive on your phone, with replies.
@@ -113,6 +115,23 @@ page).
 - AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
   as far as you allow in Settings > Agents. With "Debug my phone" on, they can also test Android apps on it
   over adb, even from a server. See [docs/agents.md](docs/agents.md).
+
+## Use Claude Code or Codex
+
+1. [Install Tether and pair your phone](INSTALL.md). For screenshots or touch controls, also
+   set up the Android Tether app from **Apps** and leave **Phone apps** enabled in Features.
+2. Open **Settings → Agents → Connect an agent**. Copy the command for **Claude Code** or
+   **Codex** and run it once on this computer. Start a new session in that client.
+3. Review the selected permissions first. **Two-factor codes** starts selected. Clear it if
+   you only want status, then turn on **Let agents use my phone**. Ask “How much battery does
+   my phone have?” You can check the result in the activity list.
+
+![Tether with a simulated phone showing separate permissions for apps, screenshots and touch input](docs/screenshots/agent-screen.png)
+
+For “What’s on my screen?”, turn on **View phone screen** and approve sharing on Android.
+Screenshots may reveal messages and codes to the agent and its provider. **Control phone
+screen** separately allows taps, swipes and typing, including purchases or messages without
+another prompt. Both switches start off. [All tools and permissions](docs/agents.md)
 
 ## Command line (for agents and scripts)
 

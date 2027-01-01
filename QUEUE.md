@@ -46,8 +46,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   owner: install the signed test APK, follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid: see Q69.
-- [~] Q69 **F-Droid**: root Fastlane listing and 10501 notes prepared. The recipe tracks published
-  1.5.0. After 1.5.1 or a newer release, pin its tag's commit and verify the F-Droid rebuild against
+- [~] Q69 **F-Droid**: root Fastlane listing and 10600 notes prepared. The recipe tracks published
+  1.5.0. After 1.6.0 or a newer release, pin its tag's commit and verify the F-Droid rebuild against
   the signed direct APK (docs/fdroid/README.md). The Android app entered main on 2026-12-07 UTC.
   Plan for 2027-06-07 UTC after six months' active public development or document an exception.
   Get owner approval of the listing and submission. No submission yet.

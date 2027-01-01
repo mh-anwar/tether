@@ -17,7 +17,8 @@
     <p>On the phone you use the free KDE Connect app. Tether is the computer side.</p>
     <ul>
       <li>Messages: your conversations with names from your contacts, picture messages, and a copy button for one-time codes</li>
-      <li>Phone apps in their own windows, set up by scanning one QR code</li>
+      <li>Phone apps in their own windows with the Android Tether app</li>
+      <li>Optional AI agent access with separate permissions to view and control the shared phone screen</li>
       <li>Notifications from the phone, with replies and actions</li>
       <li>Clipboard shared both ways, files and links sent by dropping them on the window</li>
       <li>What plays on the phone, on your keyboard's media keys</li>
@@ -65,6 +66,11 @@
     <color type="primary" scheme_preference="dark">#1f2a40</color>
   </branding>
   <releases>
+    <release version="1.6.0" date="2027-01-01">
+      <description>
+        <p>Choose whether an agent may view or control your shared phone screen. Both permissions start off. Check Settings → Agents to allow ringing, media or opening apps after an update. Phone windows follow rotation, and scheduled texts are easier to find.</p>
+      </description>
+    </release>
     <release version="1.5.0" date="2026-12-24">
       <description>
         <p>WhatsApp, Signal and Telegram messages that arrive on your phone now show in Messages, and you can reply there. Texts from strangers that look like spam now go to a Spam list instead of your conversations. You can move a conversation in or out yourself, nothing is deleted from your phone, and Settings has a switch for it. Spam no longer counts as unread, and its links are never opened for a preview. With Debug my phone on, Tether turns Wireless debugging back on when Android switches it off.</p>
