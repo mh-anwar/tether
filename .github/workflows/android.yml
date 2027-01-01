@@ -94,13 +94,21 @@ jobs:
           else
             apk=app/build/outputs/apk/release
             version=$(sed -n 's/.*"versionName" *: *"\([^"]*\)".*/\1/p' "$apk/output-metadata.json" | head -1)
-            apksigner=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
             if [ -f "$apk/app-release.apk" ]; then
-              # An unexpected signing key would prevent upgrades from the last direct install.
+              # Keep the signer check independent of the SDK's human-readable digest label.
+              apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
               expected=$(sed -n 's/^AllowedAPKSigningKeys: //p' ../../docs/fdroid/app.tether.screen.yml)
-              actual=$("$apksigner" verify --print-certs "$apk/app-release.apk" |
-                sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
-              if [[ ! "$expected" =~ ^[a-f0-9]{64}$ || "$actual" != "$expected" ]]; then
+              if [[ ! "$expected" =~ ^[a-f0-9]{64}$ ]]; then
+                echo "::error::Expected a single F-Droid signing certificate pin"
+                exit 1
+              fi
+              certificates=$("$apksigner" verify --print-certs-pem "$apk/app-release.apk")
+              if [[ $(grep -c '^-----BEGIN CERTIFICATE-----' <<<"$certificates") != 1 ]]; then
+                echo "::error::Expected exactly one verified signing certificate"
+                exit 1
+              fi
+              actual=$(openssl x509 -outform DER <<<"$certificates" | sha256sum | cut -d' ' -f1)
+              if [[ "$actual" != "$expected" ]]; then
                 echo "::error::APK signing certificate differs from the F-Droid pin"
                 exit 1
               fi
