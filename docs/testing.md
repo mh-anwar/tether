@@ -199,8 +199,10 @@ Use the stand-ins here rather than the real adb: its server listens on localhost
 - The whole flow on the emulator, with the real window: `testing/ui/test_screen_emulator.py` (its
   docstring has the command). It resets the app, walks every setup screen on the phone and the
   computer, opens Settings from the computer, answers "Start", clicks and types in the Phone screen
-  window, rotates, toggles airplane mode, kills the app's process, stops and refuses sharing, and
-  force-stops the app, with a screenshot of each step and the reconnect times. Use
+  window, rotates, toggles airplane mode, kills the app's process, stops sharing, turns the phone
+  while Android's sharing question is open, covers the question with an app and answers the new one,
+  refuses sharing, and force-stops the app, with a screenshot of each step and the reconnect times.
+  It works with the debug build and with a release build signed as below. Use
   `adb emu redir add tcp:PORT:1765` rather than `adb forward`: the forward goes through adbd and
   survives airplane mode, so it can't test a network change. An Android 16 AVD:
   `sdkmanager "system-images;android-36;default;x86_64"`, then `avdmanager create avd -n NAME -k

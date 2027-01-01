@@ -4,7 +4,7 @@ taps, rotation, a network change, the app's process killed, sharing turned down,
 force-stopped. Screenshots of every step go to $TETHER_SHOTS (default: shots/ next to the test's
 config folder); look at them.
 
-Needs an emulator with the debug APK installed and its port 1765 reachable from this machine through
+Needs an emulator with the debug APK, or a release APK signed with the debug key, installed and its port 1765 reachable from this machine through
 the emulator's own network (so airplane mode really cuts the connection), for example:
 
     adb -s emulator-5558 emu redir add tcp:15565:1765
@@ -128,6 +128,13 @@ def consent_shown():
     return "MediaProjectionPermissionActivity" in top_activity()
 
 
+def consent_record():
+    """Which sharing question is on top: a new one is a new activity record."""
+    m = re.search(r"topResumedActivity=ActivityRecord\{(\S+) \S+ \S*MediaProjectionPermissionActivity",
+                  sh("dumpsys activity activities"))
+    return m.group(1) if m else None
+
+
 # Android 16's sharing question: "Share screen" is the lower-right button, "Cancel" left of it.
 START = (os.environ.get("EMU_START_X", "800"), os.environ.get("EMU_START_Y", "1605"))
 CANCEL = (os.environ.get("EMU_CANCEL_X", "493"), os.environ.get("EMU_CANCEL_Y", "1605"))
@@ -181,6 +188,14 @@ def window_geometry():
     return int(g["X"]), int(g["Y"]), int(g["WIDTH"]), int(g["HEIGHT"])
 
 
+def share_again(name):
+    shot = desktop_shot(name)
+    x, y, w, h = window_geometry()
+    b = button(shot, y, y + h, 0, x, x + w)
+    assert b, "no Share again button"
+    subprocess.run(["xdotool", "mousemove", str(b[0]), str(b[1]), "click", "1"], check=True)
+
+
 def sharing_is(*states, timeout=90):
     return until(f"sharing {states}", lambda: screen_status().get("sharing") in states, timeout, 1)
 
@@ -216,11 +231,12 @@ def paired_fake_phone():
     tether = Path(os.environ["TETHER_APP"]).with_name("tether")
     end = time.time() + 60
     while time.time() < end:
-        if d.find_elements(By.XPATH, "//*[text()[contains(normalize-space(.), 'Connected')]]"):
+        # Not from the header: it shows battery and signal instead of "Connected" once they arrive.
+        if any(x.get("pair") == "paired" and x.get("connected") for x in api("devices").get("ok") or []):
             return
         subprocess.run([str(tether), "accept"], capture_output=True)
         time.sleep(2)
-    text_shown("Connected")
+    raise AssertionError("the stand-in phone did not pair")
 
 
 try:
@@ -281,7 +297,9 @@ try:
 
     def accessibility_step():
         open_app_screen()
-        phone_shot("emu-phone-4-accessibility.png")
+        tap_primary("emu-phone-4-agreement.png")  # Agree, before Android's own switch
+        time.sleep(1)
+        assert "MainActivity" in top_activity(), "Agree must not open Settings by itself"
         tap_primary("emu-phone-4-accessibility.png")  # Open Accessibility
         until("Accessibility settings", lambda: "settings" in top_activity().lower())
         time.sleep(2.5)
@@ -398,7 +416,8 @@ try:
     def process_killed():
         pid = sh(f"pidof {PKG}").strip()
         assert pid, "no process"
-        sh(f"kill -9 {pid}")
+        sh(f"su 0 kill -9 {pid} || kill -9 {pid}")  # a release build's process needs root
+        until("the process to end", lambda: sh(f"pidof {PKG}").strip() != pid, 10)
         start = time.time()
         until("the app back", lambda: (p := sh(f"pidof {PKG}").strip()) and p != pid, 60, 1)
         timings["Android restarted the app after kill"] = round(time.time() - start, 1)
@@ -418,12 +437,36 @@ try:
         desktop_shot("emu-desktop-11-stopped.png")
     check("Stop sharing on the phone: the window offers Share again", stop_on_phone)
 
+    def question_survives_rotation():
+        share_again("emu-desktop-11-stopped.png")
+        until("the sharing question", consent_shown, 60)
+        for turn in (1, 0):
+            sh(f"settings put system user_rotation {turn}")
+            time.sleep(3)
+            phone_shot(f"emu-phone-13b-question-rotation-{turn}.png")
+            assert consent_shown(), "turning the phone closed the question"
+            assert screen_status().get("sharing") == "asking", screen_status()
+    check("turning the phone keeps the sharing question open", question_survives_rotation)
+
+    def covered_question_is_replaced():
+        first = until("the sharing question", consent_record, 20)
+        key("app-com.android.settings").click()
+        until("a new question over the app", lambda: consent_record() not in (None, first), 20)
+        time.sleep(2)  # the covered question closing must not answer for the new one
+        assert screen_status().get("sharing") == "asking", screen_status()
+        answer_consent(True, "emu-phone-13c-new-question.png")
+        sharing_is("on")
+        time.sleep(3)
+        desktop_shot("emu-desktop-11b-shared-after-cover.png")
+        open_app_screen()
+        tap_primary("emu-phone-13d-before-stop.png")  # Stop sharing
+        sharing_is("stopped", timeout=20)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+    check("an app covers the question: only the new question counts", covered_question_is_replaced)
+
     def share_again_then_decline():
-        shot = desktop_shot("emu-desktop-11-stopped.png")
-        x, y, w, h = window_geometry()
-        b = button(shot, y, y + h, 0, x, x + w)
-        assert b, "no Share again button"
-        subprocess.run(["xdotool", "mousemove", str(b[0]), str(b[1]), "click", "1"], check=True)
+        share_again("emu-desktop-11c-stopped.png")
         answer_consent(False, "emu-phone-14-consent-decline.png")
         sharing_is("denied", timeout=20)
         time.sleep(2)
