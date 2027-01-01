@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -223,7 +224,8 @@ def reset_phone():
     sh("settings put system user_rotation 0")
     sh("input keyevent KEYCODE_WAKEUP")
     sh("wm dismiss-keyguard")
-    sh("input keyevent KEYCODE_HOME")
+    # A delayed Home key can cover the first setup screen after it opens.
+    sh("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME", check=True)
 
 
 def paired_fake_phone():
@@ -432,7 +434,8 @@ try:
         open_app_screen()
         tap_primary("emu-phone-13-before-stop.png")  # Stop sharing
         sharing_is("stopped", timeout=20)
-        sh("input keyevent KEYCODE_HOME")
+        # Android's launcher locks the display in portrait even when user_rotation changes.
+        sh("am start -W -a android.settings.DISPLAY_SETTINGS", check=True)
         time.sleep(2)
         desktop_shot("emu-desktop-11-stopped.png")
     check("Stop sharing on the phone: the window offers Share again", stop_on_phone)
@@ -443,7 +446,10 @@ try:
         for turn in (1, 0):
             sh(f"settings put system user_rotation {turn}")
             time.sleep(3)
-            phone_shot(f"emu-phone-13b-question-rotation-{turn}.png")
+            shot = phone_shot(f"emu-phone-13b-question-rotation-{turn}.png")
+            # Read the actual dimensions from PNG's IHDR. The setting alone can be ignored.
+            width, height = struct.unpack(">II", shot.read_bytes()[16:24])
+            assert (width > height) == bool(turn), f"rotation {turn} gave {width}x{height}"
             assert consent_shown(), "turning the phone closed the question"
             assert screen_status().get("sharing") == "asking", screen_status()
     check("turning the phone keeps the sharing question open", question_survives_rotation)

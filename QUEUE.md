@@ -41,7 +41,8 @@ Status marks: `[ ]` open, `[~]` in progress (say who/which branch), `[x]` done (
   service declarations and any closed test required for production access.
 - [~] Q39 **Phone apps without wireless debugging**: the phone app is now called "Tether"
   (android/tether-screen, docs/companion-app.md) and is the default for phone apps; adb is the Advanced
-  path (#34). Verified end to end on an Android 16 emulator, the release build included. Waits on the
+  path (#34). Verified on an Android 16 emulator with a release build, including rotation during the
+  sharing question, replacing a covered question and reconnecting after refusal. Waits on the
   owner: install the signed test APK, follow the app's four steps and open an app from the
   computer. Also check on the Samsung: Restricted settings unlock, Battery > Background usage limits
   wording, sharing stopping when the phone locks. F-Droid: see Q69.
