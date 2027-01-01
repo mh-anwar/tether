@@ -175,6 +175,9 @@ testing/ui/test_agents.py`.
 
 ## Approve a Yggdrasil sign-in
 
+Starting with Tether 1.6.0 on Linux, Yggdrasil can ask for a text or authenticator code
+after it fills a password. This desktop feature needs no separate Android update.
+
 In Settings → Agents → Yggdrasil, turn on **Approve codes for Yggdrasil**.
 Leave agent access off. The separate Yggdrasil switch starts off and grants no agent access.
 Enable Two-factor codes in Features and, for texts, Messages. Connect Tether in Yggdrasil too.
