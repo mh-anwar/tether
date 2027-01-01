@@ -4,7 +4,7 @@ This page is written for AI agents (Claude Code, Codex, Cursor and others) that 
 person's Linux computer. A person can follow it too. Work through it top to bottom; each step says how
 to check it worked. Do the computer side yourself and give your user only the steps on their phone.
 
-Tether is a desktop app and a background service (`tether`, `tether-app`). The phone runs the KDE
+Tether is a desktop app and a background service (`tether-app` and `tether`, respectively). The phone runs the KDE
 Connect app from Google Play or F-Droid; the Tether app for Android is optional and adds two-factor
 codes and phone apps in windows.
 
@@ -49,35 +49,53 @@ The command is then `flatpak run --command=tether io.github.mh_anwar.Tether` ins
 it easier for your user and yourself:
 
 ```sh
-mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec flatpak run --command=tether io.github.mh_anwar.Tether "$@"\n' > ~/.local/bin/tether && chmod +x ~/.local/bin/tether
+mkdir -p ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"
+test ! -e ~/.local/bin/tether && printf '#!/bin/sh\nexec flatpak run --command=tether io.github.mh_anwar.Tether "$@"\n' > ~/.local/bin/tether && chmod +x ~/.local/bin/tether
 ```
 
-The Flatpak has no adb or scrcpy; phone apps go through the Tether app on the phone, which is the normal
-way anyway.
+The release Flatpak bundles adb and scrcpy on x86_64 only. On either architecture you can use
+the Tether app on Android for phone apps without Wireless debugging.
 
 **B. A package, x86_64 only (needs sudo)**
 
 ```sh
-url=$(curl -fsSL https://api.github.com/repos/mh-anwar/tether/releases/latest | jq -r '.assets[].browser_download_url' | grep -E '\.deb$')   # use '\.rpm$' on Fedora and openSUSE
-cd "$(mktemp -d)" && curl -fsSLO "$url" && curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS
-sudo apt install -y ./Tether_*.deb          # or: sudo dnf install -y ./Tether-*.rpm
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/mh-anwar/tether/releases
+  tag=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$base/latest")
+  version=${tag##*/v}
+  package="Tether_${version}_amd64.deb"  # Fedora or openSUSE: "Tether-${version}-1.x86_64.rpm"
+  curl -fsSLO "$base/download/v$version/$package"
+  curl -fsSLO "$base/download/v$version/SHA256SUMS"
+  sha256sum --ignore-missing -c SHA256SUMS
+  sudo apt install -y "./$package"  # Fedora: sudo dnf install "./$package"   openSUSE: sudo zypper install "./$package"
+)
 ```
 
 **C. No admin rights and no Flatpak, x86_64 only (installs into ~/.local)**
 
 ```sh
-cd "$(mktemp -d)"
-curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/tether-linux-x86_64.tar.gz
-curl -fsSLO https://github.com/mh-anwar/tether/releases/latest/download/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS
-tar xzf tether-linux-x86_64.tar.gz && ./install.sh
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/mh-anwar/tether/releases/latest/download
+  curl -fsSLO "$base/tether-linux-x86_64.tar.gz"
+  curl -fsSLO "$base/SHA256SUMS"
+  sha256sum --ignore-missing -c SHA256SUMS
+  tar xzf tether-linux-x86_64.tar.gz
+  cd tether-linux-x86_64
+  ./install.sh
+)
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 `install.sh` says if WebKitGTK 4.1 is missing (the window needs it; the command works without it). It
-installs into `~/.local/bin`, which must be on `PATH`. Arch Linux: use A or C.
+installs into `~/.local/bin`, which must also be on `PATH` in future sessions. Arch Linux: use A or C.
 
-Check: `tether --version` prints the version (`tether-app --version` works too).
+Check that `tether --version` prints the version you installed. For Flatpak you can also use
+`flatpak run --command=tether io.github.mh_anwar.Tether --version`.
 
 ## 3. Start it
 
@@ -109,7 +127,7 @@ tether devices                              # wait until the phone shows up as a
 tether pair                                 # the phone asks to accept
 ```
 
-3. Your user taps Accept on the phone. The code on the phone matches the one Tether shows.
+3. Compare the codes on both screens. Tap Accept on the phone only if they match.
 
 Check: `tether status` says the phone is connected. Battery and signal show once the phone next
 reports them, which can take a few minutes. If the phone never shows up (VPN, guest Wi-Fi), get the
