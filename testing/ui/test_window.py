@@ -577,6 +577,20 @@ try:
             " body, at: Date.now() + (i + 2) * 3600e3 })))")
         rows = ".threads .scheduled-item"
         wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, rows)) == 2)
+        # A matching suffix alone must not move these texts to another recipient's thread.
+        assert d.execute_script("""
+            const other = [{addresses: [{address: '+13025550172'}]}];
+            const contacts = state.contacts;
+            try {
+                state.contacts = [{number: '13025550172', name: 'Different recipient'}];
+                return scheduledNodes(90172, other).length === 0
+                    && scheduledRows('')[0].querySelector('.who').textContent === '(202) 555-0172'
+                    && !sameAddrs(['Dispatch'], ['Support'])
+                    && sameAddrs(['+12025550172'], [{address: '(202) 555-0172'}]);
+            } finally {
+                state.contacts = contacts;
+            }
+        """)
         if SHOTS_WANTED:
             d.save_screenshot(str(shots_dir() / "scheduled-new.png"))
 
@@ -592,11 +606,16 @@ try:
         field.send_keys("Changed note")
         d.find_element(By.CSS_SELECTOR, ".schedule-dialog [type=submit]").click()
         wait.until(lambda _: not d.find_elements(By.CSS_SELECTOR, ".schedule-dialog"))
-        for left, body in enumerate(["Changed note", "Second note"]):
-            edit(body)
-            click("Cancel scheduled text")
-            wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, rows)) == 1 - left)
-        assert d.execute_script("return api('scheduled_list')") == []
+        # The scheduled rows must also survive the inbox's empty/loading state.
+        d.execute_script("window.beforeEmptyInbox = state.threads; state.threads = new Map(); headsCache = null; renderList()")
+        try:
+            for left, body in enumerate(["Changed note", "Second note"]):
+                edit(body)
+                click("Cancel scheduled text")
+                wait.until(lambda _: len(d.find_elements(By.CSS_SELECTOR, rows)) == 1 - left)
+            assert d.execute_script("return api('scheduled_list')") == []
+        finally:
+            d.execute_script("state.threads = window.beforeEmptyInbox; delete window.beforeEmptyInbox; headsCache = null; renderList()")
     check("edit and cancel each scheduled text for a new recipient", scheduled_new_recipient)
 
     def media_seek():

@@ -9,9 +9,9 @@ Why it's built this way: [decisions.md](decisions.md), "Agents".
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `phone_status` | Paired phones: name, connected, battery, signal, what is playing | Main switch |
-| `ring_phone` | Rings the phone to find it | Main switch |
-| `media_control` | Play, pause, next, previous on the phone | Main switch |
-| `list_phone_apps`, `open_phone_app` | Phone apps in windows (needs the Apps page set up) | Main switch |
+| `ring_phone` | Rings the phone to find it | Ring my phone |
+| `media_control` | Play, pause, toggle playback, skip tracks, stop, seek or change volume | Control media |
+| `list_phone_apps`, `open_phone_app` | List and open apps through the phone already set up on the Apps page | List and open phone apps |
 | `recent_notifications` | Notifications showing on the phone | Read messages and notifications |
 | `list_conversations`, `read_conversation` | Text conversations and their newest 30 messages | Read messages and notifications |
 | `list_chats`, `read_chat` | WhatsApp, Signal and Telegram chats as Tether has them (architecture.md, "Chats from other apps") | Read messages and notifications |
@@ -31,9 +31,25 @@ paired phone, or the only connected one, is used. The tool annotations say which
 (`readOnlyHint`), which replace something (`destructiveHint`: the clipboard) and which reach other people
 (`openWorldHint`: texts).
 
+## Hands-free controls
+
+In Settings > Agents, check which permissions are selected before turning on **Let agents use my phone**.
+For example, with **Control media** on, ask an agent to pause playback, go to the two-minute mark
+(`seek` with `position_ms: 120000`) or set the media volume to 30% (`set_volume` with `volume: 30`).
+The phone's player must support seeking. A sent command does not guarantee that the player acted on it.
+
+**List and open phone apps** uses the paired Tether companion without needing wireless debugging.
+Give an exact app name or package. When names coincide, choose the package from `list_phone_apps`.
+Android still controls unlocking and screen sharing. The agent receives no screen images or input controls.
+If the companion is disabled or unpaired, the existing wireless debugging setup needs one connected
+device matching the selected phone's network address. A USB serial or a device name alone won't suffice.
+
 ## Permissions
 
 - **Let agents use my phone** (off): without it every tool is refused with a sentence that says so.
+- **Ring my phone**, **Control media** and **List and open phone apps** are independent and off by default,
+  including after an upgrade. Turning access off preserves the choices below it. You can remove
+  selected permissions while access is off, before letting an agent make any requests.
 - **Read messages and notifications**, **Send texts**, **Files and clipboard** (off), **Two-factor
   codes** (on, owner's decision 2026-12-12; still needs the first switch): each opens its row of the
   table above.
@@ -49,11 +65,17 @@ paired phone, or the only connected one, is used. The tool annotations say which
   text, with Allow and Deny. Deny, closing it, a minute without an answer, or a desktop without pop-ups
   all mean the text isn't sent, and the agent is told why.
 
-The service checks all of this on every call (`crates/tether/src/agents.rs`); `tether mcp` holds no rules.
+The service checks all of this on every call (`crates/tether/src/agents/mod.rs`); `tether mcp` holds no rules.
 A refused call tells the agent which switch to ask the user about, so agents don't retry blindly.
 
-Settings > Agents also lists the last 30 calls: when, which agent, which tool, and Allowed, Denied or
-Didn't work. What was read or sent is never kept there or logged.
+Turning off the main switch refuses new calls, cancels pending requests and stops Tether's remote
+debugging link. Turning off one permission cancels requests that depend on it. A late approval
+cannot restart a cancelled request, even after turning access back on. A question already shown on
+the phone may remain until Android dismisses it. Tether discards the answer. Actions already sent,
+open app windows, and access granted separately through Android or local adb can persist.
+
+Settings > Agents shows the pending count and the last 30 calls with the time, agent, tool
+and outcome (Allowed, Denied, Cancelled or Didn't work). It leaves out what was read or sent.
 
 ## Debugging the phone
 
@@ -111,6 +133,9 @@ if it isn't, tools answer at once that it isn't.
   carries `resultType: "complete"`; list results carry `ttlMs` and `cacheScope`.
 - Tool failures are results with `isError: true` and one readable sentence; unknown tools and bad
   argument shapes are JSON-RPC errors (-32602).
+- An MCP `notifications/cancelled` notification stops the pending tool with that request ID.
+  Losing the client's socket also cancels the request. Scripts that close stdin while reading
+  stdout have up to ten seconds for outstanding answers.
 - The agent's name for the pop-up and the activity list comes from `clientInfo` (`title`, else `name`;
   `claude-code` shows as Claude Code).
 
@@ -119,6 +144,7 @@ if it isn't, tools answer at once that it isn't.
 `crates/tether/tests/mcp_e2e.rs` runs `tether mcp` against a real daemon and the simulated phone (the
 handshake, the list, reading, a text refused by the switch, then by the pop-up that can't show, then
 sent; a two-factor code refused by its switch, then by the phone, then given, with unclear names never
-reaching the phone). The debug link is checked there with `testing/apps/ssh`, a
+reaching the phone). Separate checks cover permission changes during approval, client cancellation,
+disconnects, shutdown, media packets, and the companion refusing screen sharing. The debug link is checked there with `testing/apps/ssh`, a
 stand-in that runs the server's side on this computer. `testing/ui/test_agents.py` checks the tab in the real window: `testing/ui/wd.sh
 testing/ui/test_agents.py`.

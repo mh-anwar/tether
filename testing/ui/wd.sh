@@ -14,6 +14,20 @@ W=${TETHER_UI_DIR:-/tmp/tether-ui-$USER}
 DISPLAY_NUM=${WD_DISPLAY:-:59}
 PORT=${WD_PORT:-14444}
 TEST=${1:-$ROOT/testing/ui/test_window.py}
+# Wait for our own 96 DPI server. An existing socket can belong to a different test or desktop.
+# Check this before touching the test data or starting the daemon.
+exec {ready}< <(exec Xvfb "$DISPLAY_NUM" -displayfd 1 -dpi 96 -screen 0 1400x900x24 -nolisten tcp)
+xvfb=$!
+stop_display() {
+  kill "$xvfb" 2>/dev/null || true
+  wait "$xvfb" 2>/dev/null || true
+}
+trap stop_display EXIT
+if ! read -r -t 10 -u "$ready" display || [ ":$display" != "$DISPLAY_NUM" ]; then
+  echo "Could not start Xvfb on $DISPLAY_NUM. Check that Xvfb is installed and WD_DISPLAY is free." >&2
+  exit 1
+fi
+exec {ready}<&-
 export TOKIO_WORKER_THREADS=2 LP_NUM_THREADS=2 WEBKIT_DISABLE_COMPOSITING_MODE=1
 # Hermetic: the daemon (and the window's own daemon) listen on loopback only and neither broadcast nor
 # use mDNS, so a real KDE Connect device on the LAN can't join the run. The fake phone dials 127.0.0.1.
@@ -59,8 +73,13 @@ rm -f "$FAKE_WPCTL_STATE" "$FAKE_WPCTL_STATE.log"
 pids=()
 cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  stop_display
   # The window starts its own daemon for this data folder; stop it too.
-  for p in $(pgrep -x tether || true); do { tr "\0" "\n" < /proc/$p/environ | grep -q "XDG_DATA_HOME=$W/data" && kill "$p"; } 2>/dev/null || true; done
+  for p in $(pgrep -u "$UID" -x tether || true); do
+    if grep -Fzxq "XDG_DATA_HOME=$W/data" "/proc/$p/environ" 2>/dev/null; then
+      kill "$p" 2>/dev/null || true
+    fi
+  done
 }
 trap cleanup EXIT
 # A session bus of its own, as on GNOME without the AppIndicator extension (no tray), so the
@@ -68,7 +87,8 @@ trap cleanup EXIT
 export XDG_CURRENT_DESKTOP=GNOME
 dbus-daemon --session --nofork --print-address=3 3>"$W/bus" 2>/dev/null & pids+=($!)
 for _ in $(seq 50); do [ -s "$W/bus" ] && break; sleep 0.1; done
-export DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
+DBUS_SESSION_BUS_ADDRESS=$(head -1 "$W/bus")
+export DBUS_SESSION_BUS_ADDRESS
 "$BIN/tether" daemon > "$W/daemon.log" 2>&1 & pids+=($!)
 # Ready once its API socket is up (opened after every listener); a short margin for the tasks it
 # starts alongside, so the hermetic check below sees all their sockets.
@@ -82,13 +102,12 @@ export FAKE_MOUSEPAD_LOG=$W/mousepad.jsonl
 # The test drops packets here for the fake phone to send (untrusted text, extra notifications).
 export FAKE_PHONE_CONTROL=$W/phone-control
 rm -rf "$FAKE_PHONE_CONTROL" && mkdir -p "$FAKE_PHONE_CONTROL"
-Xvfb "$DISPLAY_NUM" -dpi 96 -screen 0 1400x900x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
-for _ in $(seq 100); do [ -S "/tmp/.X11-unix/X${DISPLAY_NUM#:}" ] && break; sleep 0.1; done
 # The phone's file server, once the service has created its key (after the first run).
 if [ -f "$W/data/tether/key.der" ] && command -v sshd >/dev/null; then
   "$ROOT/testing/phone-files/serve.sh" "$W" "$W/data" "${FAKE_SFTP_PORT:-${SFTP_PORT:-2300}}" > "$W/sftp.out" & pids+=($!)
   for _ in $(seq 50); do [ -s "$W/sftp.out" ] && break; sleep 0.1; done
-  export FAKE_SFTP=$(head -1 "$W/sftp.out")
+  FAKE_SFTP=$(head -1 "$W/sftp.out")
+  export FAKE_SFTP
 fi
 if [ "${TETHER_SKIP_PHONE:-0}" != 1 ]; then
   "$BIN/examples/fake_phone" "${TETHER_PHONE_ADDRESS:-127.0.0.1:$DAEMON_PORT}" "$W/phone" > "$W/phone.log" 2>&1 & pids+=($!)

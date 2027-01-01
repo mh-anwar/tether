@@ -14,8 +14,11 @@ pub(super) const MAX_CLIPBOARD: usize = 100_000;
 /// Which switch in Settings > Agents a tool needs, on top of the main one.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Perm {
-    /// The main switch alone: phone status, ring, media, phone apps.
+    /// The main switch alone: phone status.
     Basic,
+    Ring,
+    Media,
+    Apps,
     /// "Read messages and notifications" (texts, notifications, contacts).
     Read,
     /// "Send texts", with the optional Allow/Deny pop-up.
@@ -35,6 +38,9 @@ impl Perm {
     pub(super) fn label(self) -> &'static str {
         match self {
             Perm::Basic => "Let agents use my phone",
+            Perm::Ring => "Ring my phone",
+            Perm::Media => "Control media",
+            Perm::Apps => "List and open phone apps",
             Perm::Read => "Read messages and notifications",
             Perm::Send => "Send texts",
             Perm::Files => "Files and clipboard",
@@ -46,6 +52,9 @@ impl Perm {
     pub(super) fn allowed(self, cfg: &Config) -> bool {
         match self {
             Perm::Basic => true,
+            Perm::Ring => cfg.agents_ring,
+            Perm::Media => cfg.agents_media,
+            Perm::Apps => cfg.agents_apps,
             Perm::Read => cfg.agents_read,
             Perm::Send => cfg.agents_send,
             Perm::Files => cfg.agents_files,
@@ -83,15 +92,21 @@ pub struct Tool {
 
 impl Tool {
     /// The feature this tool is part of, when it is turned off in Settings > Features.
-    pub(super) fn feature_off(&self) -> Option<&'static str> {
+    pub(super) fn feature_off(&self, cfg: &Config) -> Option<&'static str> {
+        // A feature can be off in the saved settings before the old service has exited.
         let f = crate::config::running_features();
+        let saved = cfg.features;
         let (on, name) = match self.name {
             "list_conversations" | "read_conversation" | "list_chats" | "read_chat"
-            | "search_messages" | "send_text" | "reply_in_chat" => (f.messages, "Messages"),
-            "recent_notifications" => (f.notifications, "Notifications"),
-            "media_control" => (f.media, "Media control"),
-            "list_phone_apps" | "open_phone_app" | "debug_phone" => (f.apps, "Phone apps"),
-            "get_two_factor_code" => (f.codes, "Two-factor codes"),
+            | "search_messages" | "send_text" | "reply_in_chat" => {
+                (f.messages && saved.messages, "Messages")
+            }
+            "recent_notifications" => (f.notifications && saved.notifications, "Notifications"),
+            "media_control" => (f.media && saved.media, "Media control"),
+            "list_phone_apps" | "open_phone_app" | "debug_phone" => {
+                (f.apps && saved.apps, "Phone apps")
+            }
+            "get_two_factor_code" => (f.codes && saved.codes, "Two-factor codes"),
             _ => return None,
         };
         (!on).then_some(name)
@@ -320,18 +335,22 @@ pub fn tools() -> Vec<Tool> {
             "ring_phone",
             "Ring the phone",
             "Makes the phone ring at full volume, even on silent, so the user can find it.",
-            Perm::Basic,
+            Perm::Ring,
             Effect::Adds,
             schema(json!({}), &[]),
         ),
         t(
             "media_control",
             "Control media on the phone",
-            "Play, pause or skip what is playing on the phone (music, podcasts, videos).",
-            Perm::Basic,
+            "Play, pause, stop, skip, seek or change media volume on the phone. For seek give position_ms. For set_volume give volume.",
+            Perm::Media,
             Effect::Adds,
             schema(
-                json!({"action": {"type": "string", "enum": ["play", "pause", "play_pause", "next", "previous"]}}),
+                json!({
+                    "action": {"type": "string", "enum": ["play", "pause", "play_pause", "next", "previous", "stop", "seek", "set_volume"]},
+                    "position_ms": {"type": "integer", "minimum": 0, "description": "Required for seek. Absolute position in milliseconds from the start."},
+                    "volume": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Required for set_volume. Media volume in percent."},
+                }),
                 &["action"],
             ),
         ),
@@ -339,7 +358,7 @@ pub fn tools() -> Vec<Tool> {
             "list_phone_apps",
             "List phone apps",
             "The apps on the phone that can open in a window on this computer. Needs phone apps set up on the Apps page of the Tether window.",
-            Perm::Basic,
+            Perm::Apps,
             Effect::Reads,
             schema(json!({}), &[]),
         ),
@@ -377,11 +396,11 @@ pub fn tools() -> Vec<Tool> {
             ..t(
                 "open_phone_app",
                 "Open a phone app",
-                "Opens a phone app in its own window on this computer, by name or package.",
-                Perm::Basic,
+                "Opens a phone app in its own window on this computer, by exact name or package.",
+                Perm::Apps,
                 Effect::Adds,
                 schema(
-                    json!({"app": {"type": "string", "minLength": 1, "description": "The app's name (as list_phone_apps gives it) or its package."}}),
+                    json!({"app": {"type": "string", "minLength": 1, "description": "The app's exact name or package from list_phone_apps."}}),
                     &["app"],
                 ),
             )
@@ -391,4 +410,36 @@ pub fn tools() -> Vec<Tool> {
 
 pub fn tool(name: &str) -> Option<Tool> {
     tools().into_iter().find(|t| t.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_controls_are_independent() {
+        let mut cfg = Config {
+            agents_enabled: true,
+            ..Config::default()
+        };
+        let allowed = |cfg: &Config, name| tool(name).unwrap().perm.allowed(cfg);
+        assert!(allowed(&cfg, "phone_status"));
+        for (key, perm) in [
+            ("ring_phone", Perm::Ring),
+            ("media_control", Perm::Media),
+            ("list_phone_apps", Perm::Apps),
+            ("open_phone_app", Perm::Apps),
+        ] {
+            assert_eq!(tool(key).unwrap().perm, perm);
+            assert!(!allowed(&cfg, key));
+        }
+        cfg.agents_ring = true;
+        assert!(allowed(&cfg, "ring_phone"));
+        assert!(!allowed(&cfg, "media_control") && !allowed(&cfg, "open_phone_app"));
+        cfg.agents_media = true;
+        assert!(allowed(&cfg, "media_control") && !allowed(&cfg, "list_phone_apps"));
+        cfg.agents_apps = true;
+        assert!(allowed(&cfg, "list_phone_apps") && allowed(&cfg, "open_phone_app"));
+        assert!(!allowed(&cfg, "debug_phone"));
+    }
 }

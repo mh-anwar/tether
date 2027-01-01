@@ -30,10 +30,13 @@ pub async fn open(svc: &Service, package: Option<&str>, title: &str) -> Result<V
     if crate::screen::active(svc).await {
         return crate::screen::open(svc, package).await;
     }
+    open_adb(serial(svc).await?, package, title).await
+}
+
+pub(crate) async fn open_adb(serial: String, package: Option<&str>, title: &str) -> Result<Value> {
     if package.is_some_and(|p| !valid_package(p)) {
         bail!("not an app package name");
     }
-    let serial = serial(svc).await?;
     let prog = tool("scrcpy").ok_or_else(|| anyhow!("scrcpy isn't installed"))?;
     let own = own_windows(android_sdk(&serial).await);
     let key = if own { package } else { None };

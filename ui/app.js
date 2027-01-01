@@ -162,7 +162,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 // list is replaced. Looking through the whole list for every row made one incoming text cost a
 // quarter second on a big phone.
 const contactIndex = { src: null, names: new Map(), photos: new Map() };
-function lookupContact(map, number) {
+function lookupContact(map, number, { exact = false } = {}) {
   const d = digits(number);
   if (!d) return undefined;
   if (contactIndex.src !== state.contacts) {
@@ -174,6 +174,11 @@ function lookupContact(map, number) {
         if (c.photo && !contactIndex.photos.has(key)) contactIndex.photos.set(key, c.photo);
       }
     }
+  }
+  if (exact) {
+    const key = recipientKey(number);
+    if (!/^\d+$/.test(key)) return undefined;
+    return map.get(key) ?? (/^\d{10}$/.test(key) ? map.get(`1${key}`) : undefined);
   }
   const tail = d.slice(-9);
   return map.get(d) ?? (tail.length >= 7 ? map.get(`~${tail}`) : undefined);
@@ -284,9 +289,16 @@ function mergeMessages(list) {
   }
 }
 
+// Keep sender IDs intact and accept either national or +1 formatting for a NANP number.
+function recipientKey(v) {
+  const raw = String(v.address ?? v).trim();
+  return /^\+?[\d().\s-]+$/.test(raw) ? digits(raw).replace(/^1(?=\d{10}$)/, '') : raw;
+}
+
 function sameAddrs(a, b) {
-  const norm = (x) => (x || []).map((v) => digits(v.address ?? v).slice(-9)).sort().join('|');
-  return norm(a) === norm(b);
+  if (!a?.length || a.length !== b?.length) return false;
+  const right = b.map(recipientKey).sort();
+  return a.map(recipientKey).sort().every((value, i) => value !== '' && value === right[i]);
 }
 
 function threadMessages(id) {
@@ -3272,9 +3284,14 @@ function scheduledRows(q) {
   if (!q && (state.spamOpen || (state.appFilter && state.appFilter !== 'texts'))) return [];
   const rows = [];
   for (const s of scheduled.items) {
-    if (s.device !== state.deviceId || s.thread_id != null) continue;
-    if (allHeads().some((m) => !state.chats.has(m.thread_id) && sameAddrs(s.addresses, m.addresses))) continue;
-    const title = threadTitle(s.addresses.map((address) => ({ address })));
+    if (s.device !== state.deviceId) continue;
+    // A thread ID can outlive its history, or the phone may not have sent it yet.
+    if (s.thread_id != null ? state.threads.get(s.thread_id)?.size
+      : heads().some((m) => !state.chats.has(m.thread_id) && sameAddrs(s.addresses, m.addresses))) continue;
+    // The edit dialog identifies the actual recipient. A suffix match can name the wrong person.
+    const title = threadTitle(s.addresses.map((address) => ({
+      name: lookupContact(contactIndex.names, address, { exact: true }) ?? prettyNumber(address),
+    })));
     if (q && !title.toLowerCase().includes(q) && !s.body.toLowerCase().includes(q)) continue;
     const status = scheduledStatus(s);
     rows.push(h('button', {
@@ -3288,6 +3305,7 @@ function scheduledRows(q) {
 }
 
 function scheduledNodes(id, msgs) {
+  if (state.chats.has(id)) return [];
   const addrs = msgs[0]?.addresses || [];
   const items = scheduled.items
     .filter((s) => s.device === state.deviceId && (s.thread_id === id || (s.thread_id == null && addrs.length && sameAddrs(s.addresses, addrs))))

@@ -21,7 +21,8 @@ CFG = Path(os.environ["XDG_CONFIG_HOME"]) / "tether/config.json"
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "tether"
 SHOTS = Path(os.environ.get("TETHER_SHOTS") or Path(os.environ["XDG_CONFIG_HOME"]).parent / "shots")
 TETHER = Path(os.environ["TETHER_APP"]).parent / "tether"
-KEYS = ["agents_enabled", "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "debug_server", "agents_confirm_send"]
+CONTROLS = ["agents_ring", "agents_media", "agents_apps"]
+KEYS = ["agents_enabled", *CONTROLS, "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "debug_server", "agents_confirm_send"]
 
 # Every run starts from the defaults: agents off, nothing in the activity list.
 cfg = json.loads(CFG.read_text())
@@ -43,7 +44,7 @@ def switch(key):
 
 def flip(key):
     w.until(lambda _: d.execute_script("return !settings.saving"))
-    before = bool(json.loads(CFG.read_text()).get(key, key == "agents_confirm_send"))
+    before = bool(json.loads(CFG.read_text()).get(key, key in ("agents_confirm_send", "agents_codes")))
 
     def go(_):
         field = switch(key)
@@ -85,11 +86,16 @@ try:
     w.until(end_key)
     w.until(EC.visibility_of_element_located((By.XPATH, "//b[text()='Let agents use my phone']")))
 
-    # Off by default, and the narrower switches wait on the main one.
+    # Off by default. A saved permission can still be withdrawn while off.
     assert not switch("agents_enabled").is_selected()
-    for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm", "agents_debug", "agents_confirm_send"]:
+    access = (By.CSS_SELECTOR, "[data-key=agent-access]")
+    w.until(EC.text_to_be_present_in_element(access, "Agent access is off. No pending requests."))
+    for k in CONTROLS:
+        assert not switch(k).is_selected(), k
+    for k in [*CONTROLS, "agents_read", "agents_send", "agents_files", "agents_codes_confirm", "agents_debug", "agents_confirm_send"]:
         assert not switch(k).is_enabled(), k
     # Owner's decision, 2026-12-12: codes on, the phone's question off.
+    assert switch("agents_codes").is_enabled()
     assert switch("agents_codes").is_selected(), "two-factor codes are on by default"
     assert not switch("agents_codes_confirm").is_selected(), "asking on the phone is off by default"
     assert switch("agents_confirm_send").is_selected(), "asking before a text is on by default"
@@ -109,7 +115,12 @@ try:
     w.until(EC.visibility_of_element_located((By.XPATH, "//ul[contains(@class,'agent-activity')]//span[contains(.,'Denied')]")))
 
     flip("agents_enabled")
-    w.until(lambda _: all(switch(k).is_enabled() for k in ["agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm"]))
+    w.until(EC.text_to_be_present_in_element(access, "Agent access is on."))
+    w.until(lambda _: all(switch(k).is_enabled() for k in [*CONTROLS, "agents_read", "agents_send", "agents_files", "agents_codes", "agents_codes_confirm"]))
+    for k in CONTROLS:
+        flip(k)
+    w.until(lambda _: all(switch(k).is_selected() for k in CONTROLS))
+    assert not switch("agents_debug").is_selected(), "opening apps must not enable debugging"
     assert not switch("agents_confirm_send").is_enabled(), "asking waits on Send texts"
     flip("agents_send")
     w.until(lambda _: switch("agents_confirm_send").is_enabled())
@@ -151,7 +162,19 @@ try:
         d.save_screenshot(str(SHOTS / "agents.png"))
         d.execute_script("document.querySelector('.agent-activity').scrollIntoView({block:'end'})")
         d.save_screenshot(str(SHOTS / "agents-activity.png"))
-    print("PASSED: Agents tab switches, setup lines, keyboard reach, live activity list")
+    # The main switch overrides saved permissions without resetting them.
+    flip("agents_enabled")
+    w.until(EC.text_to_be_present_in_element(access, "Agent access is off. No pending requests."))
+    for k in CONTROLS:
+        assert switch(k).is_enabled() and switch(k).is_selected(), k
+    r = mcp(("ring_phone", {}), ("media_control", {"action": "pause"}), ("list_phone_apps", {}))
+    assert len(r) == 4, r
+    for reply in r[1:]:
+        assert "Agents are turned off" in reply["result"]["content"][0]["text"], reply
+    flip("agents_codes")
+    w.until(lambda _: not switch("agents_codes").is_enabled() and not switch("agents_codes").is_selected())
+    assert not switch("agents_enabled").is_selected()
+    print("PASSED: Agents tab permissions, global off, setup lines, keyboard reach, live activity list")
 finally:
     for k in KEYS:
         cfg.pop(k, None)

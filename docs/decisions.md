@@ -151,13 +151,15 @@
   served: `initialize` (2025-11-25 and older) and the handshake-free 2026-07-28 requests (`_meta`
   version, `server/discover`). Revisit if MCP grows features we want (elicitation, tasks).
 - **The service decides, `tether mcp` only translates.** Each tool call is one `agent_call` on the
-  local socket; permissions, the Allow/Deny pop-up and the activity list live in `agents.rs` inside
+  local socket; permissions, the Allow/Deny pop-up and the activity list live in `agents/mod.rs` inside
   the service, so a changed or buggy MCP process can't skip them. A socket connection that has made an
   agent call may make nothing else (no `settings_set` from an agent). Honest limit: any program running
   as the user can open the same socket or run `tether sms`; the switches control what Tether's agent
   tools do, they are not a sandbox against an agent that already has a shell.
-- **Off by default, four switches.** The main switch alone allows the low-risk tools (phone status, ring,
-  media, list and open phone apps). "Read messages and notifications" (texts, notifications, contacts),
+- **Off by default.** Phone status needs only the main switch. Ringing, media control and apps require
+  separate opt-ins so an agent can control playback without also opening apps. Turning access off
+  cancels pending work, including unanswered approval prompts. Re-enabling never resumes an old call.
+  "Read messages and notifications" (texts, notifications, contacts),
   "Send texts" and "Files and clipboard" are separate because they leak or act very differently.
   Contacts sit with reading: a contact list is as personal as the messages.
 - **"Ask me before an agent sends a text", on by default.** A desktop pop-up (the notify code path,
@@ -173,7 +175,7 @@
   port. Never through SSH connection sharing: the forward outlives our process there.
 - **Recipients by number or exact contact name only.** A name with several numbers, or no exact match,
   is refused with the choices, never guessed: a wrong recipient can't be unsent.
-- **Activity list: when, which agent, which tool, allowed/denied/didn't work.** Last 30 in
+- **Activity list: when, which agent, which tool, allowed/denied/cancelled/didn't work.** Last 30 in
   `data/tether/agent-activity.json` (0600), shown live in Settings > Agents. Never message text or
   clipboard contents; the log line at info has the same fields. The phone's clipboard for
   `get_phone_clipboard` is kept in memory only.

@@ -72,25 +72,38 @@ pub(super) async fn approve(
             APPROVAL_WAIT.as_millis() as u32,
         ))
         .hint(notify_rust::Hint::Resident(true));
-    let handle = match tokio::time::timeout(SHOW_WITHIN, n.show_async()).await {
-        Ok(Ok(h)) => h,
-        Ok(Err(e)) => {
-            debug!("agent approval pop-up failed: {e}");
-            return Err(Declined(NO_POPUPS).into());
+    // If the agent goes away, close the question even when the server is still showing it.
+    // Only the caller can act on an answer. The cleanup task never has access to the phone.
+    let (mut answer, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        if answer.is_closed() {
+            return;
         }
-        Err(_) => {
-            debug!("agent approval pop-up: the notification server doesn't answer");
-            return Err(Declined(NO_POPUPS).into());
+        let handle = match tokio::time::timeout(SHOW_WITHIN, n.show_async()).await {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                debug!("agent approval pop-up failed: {e}");
+                return;
+            }
+            Err(_) => {
+                debug!("agent approval pop-up: the notification server doesn't answer");
+                return;
+            }
+        };
+        let mut allowed = None;
+        let wait = handle.wait_for_action_async(|r| {
+            allowed = Some(matches!(r, NotificationResponse::Action(a) if a == "allow"));
+        });
+        let result = tokio::select! {
+            _ = answer.closed() => None,
+            result = tokio::time::timeout(APPROVAL_WAIT, wait) => Some(result),
+        };
+        if let Some(result) = result {
+            let _ = answer.send(result.map(|()| allowed).map_err(|_| Declined(TIMED_OUT)));
         }
-    };
-    let mut allowed = None;
-    let wait = handle.wait_for_action_async(|r| {
-        allowed = Some(matches!(r, NotificationResponse::Action(a) if a == "allow"));
-    });
-    if tokio::time::timeout(APPROVAL_WAIT, wait).await.is_err() {
         let _ = tokio::time::timeout(SHOW_WITHIN, handle.close_async()).await;
-        return Err(Declined(TIMED_OUT).into());
-    }
+    });
+    let allowed = rx.await.map_err(|_| Declined(NO_POPUPS))??;
     match allowed {
         Some(true) => Ok(()),
         Some(false) => Err(Declined(DENIED).into()),

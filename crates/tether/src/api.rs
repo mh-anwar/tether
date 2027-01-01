@@ -94,7 +94,13 @@ async fn handle_conn(service: Service, stream: UnixStream) {
     // bug or a changed copy there can't reach settings or the other methods, and it gets no more
     // events: they carry texts and notifications whatever Settings > Agents allows.
     let mut agent = false;
-    while let Ok(Some(line)) = request_line(&mut reader).await {
+    let mut agent_calls = tokio::task::JoinSet::new();
+    loop {
+        let line = tokio::select! {
+            _ = tx.closed() => break,
+            line = request_line(&mut reader) => line,
+        };
+        let Ok(Some(line)) = line else { break };
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
@@ -119,14 +125,24 @@ async fn handle_conn(service: Service, stream: UnixStream) {
         }
         let (service, tx) = (service.clone(), tx.clone());
         // Each request runs on its own so a slow file transfer doesn't block the rest.
-        tokio::spawn(async move {
+        let request = async move {
             let reply = match call(&service, &method, &params).await {
                 Ok(result) => json!({"id": id, "result": result}),
                 Err(e) => json!({"id": id, "error": human_error(&e)}),
             };
             let _ = tx.send(reply).await;
-        });
+        };
+        if agent {
+            // Each MCP tool owns its socket. A timeout, cancellation or client exit closes
+            // it, so a later answer to a pending prompt must no longer run the tool.
+            while agent_calls.try_join_next().is_some() {}
+            agent_calls.spawn(request);
+        } else {
+            // Desktop work such as an update can outlive the caller.
+            tokio::spawn(request);
+        }
     }
+    agent_calls.shutdown().await;
     forward.abort();
     forward_ui.abort();
     drop(tx);
@@ -228,6 +244,7 @@ fn received_file(path: &str) -> Result<std::path::PathBuf> {
 /// Stops the service after the reply has gone out, so the window knows it was heard; the window
 /// then starts a fresh copy (after an update, or to pick up changed settings).
 pub(crate) fn exit_soon() {
+    crate::agents::shutdown();
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let _ = std::fs::remove_file(crate::socket_path());

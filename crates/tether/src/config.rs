@@ -48,9 +48,12 @@ pub struct Config {
     /// on the emulator (decisions.md).
     pub screen_companion: bool,
     /// AI agents (MCP clients) may use the phone through `tether mcp`; the switches below narrow
-    /// what they may do. Off by default, as are the switches below except codes; see agents.rs and
-    /// docs/agents.md.
+    /// what they may do. Access and individual permissions default to off except for codes.
+    /// See agents/mod.rs and docs/agents.md.
     pub agents_enabled: bool,
+    pub agents_ring: bool,
+    pub agents_media: bool,
+    pub agents_apps: bool,
     pub agents_read: bool,
     pub agents_send: bool,
     pub agents_files: bool,
@@ -184,6 +187,9 @@ impl Default for Config {
             tray_note_dismissed: false,
             screen_companion: true,
             agents_enabled: false,
+            agents_ring: false,
+            agents_media: false,
+            agents_apps: false,
             agents_read: false,
             agents_send: false,
             agents_files: false,
@@ -341,7 +347,7 @@ fn config_path() -> Result<PathBuf> {
 /// What the Settings screen shows. `downloads_dir` is the folder in use, set or not.
 pub fn settings() -> Result<Value> {
     let cfg = Config::load()?;
-    Ok(json!({
+    let mut settings = json!({
         "commands": cfg.commands,
         "allow_commands": cfg.allow_commands,
         "allow_input": cfg.allow_input,
@@ -371,19 +377,28 @@ pub fn settings() -> Result<Value> {
         "filter_spam": cfg.filter_spam,
         "chats": cfg.chats,
         "screen_paired": cfg.data_dir.join("screen.json").exists(),
-        "agents_enabled": cfg.agents_enabled,
-        "agents_read": cfg.agents_read,
-        "agents_send": cfg.agents_send,
-        "agents_files": cfg.agents_files,
-        "agents_codes": cfg.agents_codes,
-        "agents_codes_confirm": cfg.agents_codes_confirm,
-        "agents_debug": cfg.agents_debug,
         "debug_server": cfg.debug_server,
-        "agents_confirm_send": cfg.agents_confirm_send,
         "features": cfg.features,
         "keep_running": cfg.keep_running,
         "version": env!("CARGO_PKG_VERSION"),
-    }))
+    });
+    // Keep the flat API without exceeding json!'s macro recursion limit.
+    for (key, on) in [
+        ("agents_enabled", cfg.agents_enabled),
+        ("agents_ring", cfg.agents_ring),
+        ("agents_media", cfg.agents_media),
+        ("agents_apps", cfg.agents_apps),
+        ("agents_read", cfg.agents_read),
+        ("agents_send", cfg.agents_send),
+        ("agents_files", cfg.agents_files),
+        ("agents_codes", cfg.agents_codes),
+        ("agents_codes_confirm", cfg.agents_codes_confirm),
+        ("agents_debug", cfg.agents_debug),
+        ("agents_confirm_send", cfg.agents_confirm_send),
+    ] {
+        settings[key] = json!(on);
+    }
+    Ok(settings)
 }
 
 /// Saves the given settings into config.json, leaving every other key as it was. Returns whether
@@ -504,6 +519,9 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
             | "mute_media"
             | "screen_companion"
             | "agents_enabled"
+            | "agents_ring"
+            | "agents_media"
+            | "agents_apps"
             | "agents_read"
             | "agents_send"
             | "agents_files"
@@ -551,7 +569,9 @@ pub fn save_settings(changes: &Value) -> Result<bool> {
         Some(false) => crate::autostart::disable()?,
         None => {}
     }
-    write_atomic(&path, &serde_json::to_vec_pretty(&file)?)?;
+    crate::agents::save_permissions(changes, || {
+        write_atomic(&path, &serde_json::to_vec_pretty(&file)?)
+    })?;
     Ok(restart)
 }
 
@@ -645,6 +665,20 @@ mod tests {
         assert!(problems.is_empty() && !cfg.link_previews);
         let (cfg, problems) = parse(br#"{"link_previews":"sometimes"}"#, path);
         assert!(cfg.link_previews && problems.len() == 1);
+    }
+
+    #[test]
+    fn agent_controls_need_opt_in_even_on_upgrade() {
+        let path = std::path::Path::new("/x/config.json");
+        let (cfg, problems) = parse(br#"{"agents_enabled":true}"#, path);
+        assert!(problems.is_empty() && cfg.agents_enabled);
+        assert!(!cfg.agents_ring && !cfg.agents_media && !cfg.agents_apps);
+        let (cfg, problems) = parse(
+            br#"{"agents_ring":true,"agents_media":true,"agents_apps":true}"#,
+            path,
+        );
+        assert!(problems.is_empty() && !cfg.agents_enabled);
+        assert!(cfg.agents_ring && cfg.agents_media && cfg.agents_apps);
     }
 
     #[test]

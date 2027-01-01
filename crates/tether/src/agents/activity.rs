@@ -16,6 +16,7 @@ use crate::config::Config;
 pub(super) enum Outcome {
     Allowed,
     Denied,
+    Cancelled,
     /// Allowed, but it didn't work (phone away, bad arguments).
     Failed,
 }

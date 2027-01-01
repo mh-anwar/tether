@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tether_core::Service;
@@ -701,14 +701,47 @@ pub(crate) async fn debug_connection(svc: &Service) -> Result<Value> {
     Ok(v)
 }
 
+/// An agent named a paired phone. Never fall back to a different device or an emulator.
+pub(crate) async fn agent_serial(svc: &Service, device: &str) -> Result<String> {
+    let ip = svc
+        .devices()
+        .into_iter()
+        .find(|d| d.id == device && d.connected)
+        .and_then(|d| d.address)
+        .and_then(|a| {
+            a.parse::<SocketAddr>()
+                .map(|s| s.ip())
+                .or_else(|_| a.parse::<IpAddr>())
+                .ok()
+        })
+        .context("The selected phone isn't connected.")?;
+    let (_, out) = adb(&["devices", "-l"], Duration::from_secs(15)).await?;
+    let mut matches = parse_devices(&out).into_iter().filter(|d| {
+        d.online
+            && d.serial
+                .parse::<SocketAddr>()
+                .is_ok_and(|addr| addr.ip() == ip)
+    });
+    let dev = matches
+        .next()
+        .context("Can't identify this phone for apps. Check the Apps page in Tether.")?;
+    if matches.next().is_some() {
+        bail!("Several devices match this phone. Check the Apps page in Tether.");
+    }
+    Ok(dev.serial)
+}
+
 pub async fn list(svc: &Service) -> Result<Value> {
     if crate::screen::active(svc).await {
         return crate::screen::list(svc).await;
     }
-    let serial = serial(svc).await?;
+    Ok(serde_json::to_value(list_adb(serial(svc).await?).await?)?)
+}
+
+pub(crate) async fn list_adb(serial: String) -> Result<Vec<PhoneApp>> {
     if let Some((s, apps)) = &state().apps {
         if *s == serial {
-            return Ok(serde_json::to_value(apps)?);
+            return Ok(apps.clone());
         }
     }
     let prog = tool("scrcpy").ok_or_else(|| anyhow!("scrcpy isn't installed"))?;
@@ -727,7 +760,7 @@ pub async fn list(svc: &Service) -> Result<Value> {
         bail!("{}", windows::scrcpy_error(&out));
     }
     state().apps = Some((serial, apps.clone()));
-    Ok(serde_json::to_value(apps)?)
+    Ok(apps)
 }
 
 fn sdk_cache() -> std::sync::MutexGuard<'static, Option<(String, u32)>> {

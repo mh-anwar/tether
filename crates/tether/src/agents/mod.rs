@@ -6,7 +6,10 @@
 
 mod activity;
 mod approval;
+mod pending;
 mod tools;
+
+pub(crate) use pending::{save_permissions, shutdown};
 
 use std::{
     collections::HashMap,
@@ -40,12 +43,8 @@ pub async fn call(svc: &Service, p: &Value) -> Result<Value> {
         Some(a @ Value::Object(_)) => a.clone(),
         Some(_) => bail!("The arguments must be an object."),
     };
-    let cfg = Config::load()?;
-    if let Some((note, why)) = refused(&tool, &cfg) {
-        record(&tool, &client, Outcome::Denied, Some(note));
-        bail!(why);
-    }
-    match run(svc, &tool, &args, &client, &cfg).await {
+    let (pending, cfg) = pending::Pending::start(&tool, &client)?;
+    match pending.run(run(svc, &tool, &args, &client, &cfg)).await? {
         Ok(v) => {
             record(&tool, &client, Outcome::Allowed, None);
             Ok(v)
@@ -76,7 +75,7 @@ fn refused(tool: &Tool, cfg: &Config) -> Option<(String, String)> {
             format!("\"{label}\" is off for agents in Tether. The user can turn it on in the Tether window, Settings > Agents."),
         ));
     }
-    let name = tool.feature_off()?;
+    let name = tool.feature_off(cfg)?;
     Some((
         format!("\"{name}\" is turned off"),
         format!("\"{name}\" is turned off in Tether. The user can turn it on in the Tether window, Settings > Features."),
@@ -293,72 +292,118 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
             ok("The phone is ringing. The user stops it on the phone.".into())
         }
         "media_control" => {
-            let (act, done) = match text(a, "action")? {
-                "play" => ("Play", "Playing"),
-                "pause" => ("Pause", "Paused"),
-                "play_pause" => ("PlayPause", "Toggled play and pause in"),
-                "next" => ("Next", "Skipped to the next track in"),
-                "previous" => ("Previous", "Back to the previous track in"),
-                _ => bail!("action must be play, pause, play_pause, next or previous."),
-            };
             let players = svc.device_data(&dev)?.media;
             let player = players
                 .values()
                 .find(|p| p.is_playing)
                 .or(players.values().next())
                 .context("Nothing is playing on the phone, and no media app is open there.")?;
-            let pkt = plugins::mpris::action(&player.name, act).context("Unknown media action")?;
+            let pkt = media_command(player, a)?;
             svc.send(&dev, pkt)?;
-            ok(format!("{done} {}.", player.name))
+            ok(format!("Sent the media request to {}.", player.name))
         }
-        "list_phone_apps" => {
-            ready_for_apps(svc).await?;
-            let list = crate::apps::list(svc).await?;
-            let apps: Vec<Value> = list
-                .as_array()
-                .map(|l| {
-                    l.iter()
-                        .map(|x| json!({"name": x["name"], "package": x["package"]}))
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(json!({"apps": apps}))
-        }
-        "open_phone_app" => {
-            ready_for_apps(svc).await?;
-            let want = text(a, "app")?;
-            let list = crate::apps::list(svc).await?;
-            let apps = list.as_array().cloned().unwrap_or_default();
-            let lw = want.to_lowercase();
-            let name_of = |x: &Value| x["name"].as_str().unwrap_or("").to_lowercase();
-            let found = apps
-                .iter()
-                .find(|x| name_of(x) == lw || x["package"] == want)
-                .or_else(|| apps.iter().find(|x| name_of(x).starts_with(&lw)))
-                .ok_or_else(|| {
-                    anyhow!("No app called \"{want}\" on the phone. list_phone_apps lists them.")
-                })?;
-            let (package, name) = (
-                found["package"].as_str().unwrap_or(""),
-                found["name"].as_str().unwrap_or(want),
-            );
-            let r = crate::apps::windows::open(svc, Some(package), name).await?;
+        "list_phone_apps" | "open_phone_app" => {
+            use crate::{apps, screen};
+            let want = (tool.name == "open_phone_app")
+                .then(|| text(a, "app"))
+                .transpose()?;
+            // List and open on the same connection, even if another phone connects meanwhile.
+            enum Target {
+                Companion(std::sync::Arc<screen::Link>),
+                Adb(String),
+            }
+            let (target, apps) = match screen::agent_link(svc, &dev).await? {
+                Some(link) => {
+                    let apps = screen::launchers(&link).await?;
+                    (Target::Companion(link), apps)
+                }
+                None => {
+                    let serial = apps::agent_serial(svc, &dev).await?;
+                    let apps = apps::list_adb(serial.clone()).await?;
+                    (Target::Adb(serial), apps)
+                }
+            };
+            let Some(want) = want else {
+                let list: Vec<_> = apps
+                    .iter()
+                    .map(|app| json!({"name": app.name, "package": app.package}))
+                    .collect();
+                return Ok(json!({"apps": list}));
+            };
+            let app = pick_app(&apps, want)?;
+            let package = Some(app.package.as_str());
+            let r = match target {
+                Target::Companion(link) => screen::open_on(svc, &link, package).await?,
+                Target::Adb(serial) => apps::windows::open_adb(serial, package, &app.name).await?,
+            };
             if r["alreadyOpen"] == true {
-                ok(format!("{name} is already open in its own window."))
+                ok(format!("{} is already open.", app.name))
+            } else if r["sharedScreen"] == true {
+                ok(format!(
+                    "Requested {} on the phone. Android may ask the user to share the screen.",
+                    app.name
+                ))
             } else {
-                ok(format!("Opening {name} in a window on this computer."))
+                ok(format!(
+                    "Opening {} in a window on this computer.",
+                    app.name
+                ))
             }
         }
         other => bail!("Tether has no tool called \"{other}\"."),
     }
 }
 
-async fn ready_for_apps(svc: &Service) -> Result<()> {
-    let st = crate::apps::status(svc).await?;
-    if st.get("device").is_none_or(Value::is_null) {
-        bail!("Phone apps aren't set up. The user sets them up once on the Apps page of the Tether window.");
+fn pick_app<'a>(
+    apps: &'a [crate::apps::PhoneApp],
+    want: &str,
+) -> Result<&'a crate::apps::PhoneApp> {
+    if let Some(app) = apps.iter().find(|app| app.package == want) {
+        return Ok(app);
     }
-    Ok(())
+    let lower = want.to_lowercase();
+    let mut matches = apps.iter().filter(|app| app.name.to_lowercase() == lower);
+    let app = matches
+        .next()
+        .context("No app has that exact name. Choose a package from list_phone_apps.")?;
+    if matches.next().is_some() {
+        bail!("Several apps have that name. Choose a package from list_phone_apps.");
+    }
+    Ok(app)
+}
+
+fn media_command(player: &plugins::mpris::Player, a: &Value) -> Result<tether_core::Packet> {
+    use plugins::mpris;
+    let action = match text(a, "action")? {
+        "play" => "Play",
+        "pause" => "Pause",
+        "play_pause" => "PlayPause",
+        "next" => "Next",
+        "previous" => "Previous",
+        "stop" => "Stop",
+        "seek" => {
+            let ms = a["position_ms"]
+                .as_i64()
+                .filter(|ms| (0..=mpris::MAX_MEDIA_MS).contains(ms))
+                .context("Give position_ms as a whole number of milliseconds from the start.")?;
+            if !player.can_seek {
+                bail!("This player doesn't allow seeking.");
+            }
+            if player.length_ms > 0 && ms > player.length_ms {
+                bail!("That position is past the end of the track.");
+            }
+            return Ok(mpris::set_position(&player.name, ms));
+        }
+        "set_volume" => {
+            let volume = a["volume"]
+                .as_i64()
+                .filter(|v| (0..=100).contains(v))
+                .context("Give volume as a whole percent from 0 to 100.")?;
+            return Ok(mpris::set_volume(&player.name, volume));
+        }
+        _ => bail!("Choose play, pause, play_pause, next, previous, stop, seek or set_volume."),
+    };
+    mpris::action(&player.name, action).context("Unknown media action")
 }
 
 fn text<'a>(a: &'a Value, key: &str) -> Result<&'a str> {
@@ -595,7 +640,9 @@ pub async fn watch(service: Service) {
 /// The API method `agents_status`, for Settings > Agents: the setup lines and recent activity.
 pub fn status() -> Result<Value> {
     let activity = activity::recent();
-    Ok(json!({"setup": setup()?, "activity": activity, "debug": crate::debuglink::status()}))
+    Ok(
+        json!({"pending": pending::count(), "setup": setup()?, "activity": activity, "debug": crate::debuglink::status()}),
+    )
 }
 
 /// The command that starts `tether mcp` on this install, and the lines to paste into each agent.
@@ -702,6 +749,56 @@ mod tests {
             send.wait > APPROVAL_WAIT,
             "the MCP side waits for the pop-up"
         );
+    }
+
+    #[test]
+    fn feature_revocation_takes_effect_before_service_restart() {
+        let mut cfg = Config {
+            agents_enabled: true,
+            agents_apps: true,
+            ..Default::default()
+        };
+        let app = tool("open_phone_app").unwrap();
+        assert!(refused(&app, &cfg).is_none());
+        cfg.features.apps = false;
+        assert!(refused(&app, &cfg).is_some());
+    }
+
+    #[test]
+    fn choosing_an_app_never_guesses() {
+        let app = |package: &str| crate::apps::PhoneApp {
+            package: package.into(),
+            name: "Maps".into(),
+            system: false,
+        };
+        let apps = [app("org.example.maps"), app("org.example.maps2")];
+        assert!(pick_app(&apps, "maps").is_err());
+        assert!(pick_app(&apps, "Map").is_err());
+        assert_eq!(pick_app(&apps, "org.example.maps2").unwrap(), &apps[1]);
+        assert_eq!(pick_app(&apps[..1], "MAPS").unwrap(), &apps[0]);
+    }
+
+    #[test]
+    fn invalid_media_parameters_never_become_commands() {
+        let mut player = plugins::mpris::Player {
+            can_seek: true,
+            length_ms: 30000,
+            ..Default::default()
+        };
+        for args in [
+            json!({"action": "set_volume"}),
+            json!({"action": "set_volume", "volume": -1}),
+            json!({"action": "set_volume", "volume": 101}),
+            json!({"action": "set_volume", "volume": 0.5}),
+            json!({"action": "seek"}),
+            json!({"action": "seek", "position_ms": -1}),
+            json!({"action": "seek", "position_ms": 30001}),
+            json!({"action": "other"}),
+        ] {
+            assert!(media_command(&player, &args).is_err(), "{args}");
+        }
+        player.can_seek = false;
+        assert!(media_command(&player, &json!({"action": "seek", "position_ms": 1})).is_err());
     }
 
     #[test]

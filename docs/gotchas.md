@@ -358,9 +358,10 @@ Traps that already cost time. Add new ones here with the symptom first.
   timeout firing. Take one guard and read both fields.
 - **The Phone screen window says the app "isn't answering" right after `adb root`**: restarting adbd
   drops every `adb forward`. Set the forward again; the daemon reconnects by itself within a few seconds.
-- **The window waits on "tap Start now" but the phone shows no dialog**: an app opened on top of
-  Android's sharing dialog closes it unanswered (ConsentActivity is `noHistory`). The phone now reports
-  an unanswered dialog as turned down, and asks again when the computer is the one that opened the app.
+- **The window waits on "tap Start now" after the phone answered**: Android can discard the
+  [result of a `noHistory` activity](https://developer.android.com/guide/topics/manifest/activity-element#nohist).
+  Keep ConsentActivity alive for the answer. A covered or unseen request expires with its notification
+  after two minutes. When the computer opens another app, only the replacement dialog can start sharing.
 - **A click on "Share again" tapped the phone instead**: the picture's pointer handler captured clicks
   on the status card above an old picture. Input now goes to the phone only while the picture is live.
 - **A Python test script "never becomes ready" or fails with `No module named ...`**: it was started with a

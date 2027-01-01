@@ -1,12 +1,21 @@
 // Settings > Agents: what AI agents (Claude Code, Codex, other MCP apps) may do with the phone
 // through `tether mcp`, how to connect one, and what they asked for lately. The service enforces
-// the switches (crates/tether/src/agents.rs); this page only shows and sets them.
-const agents = { status: null, error: '', loading: false };
+// the switches (crates/tether/src/agents/mod.rs); this page only shows and sets them.
+const agents = { status: null, error: '', generation: 0, service: undefined };
 
 async function loadAgents() {
-  agents.loading = true;
-  try { agents.status = await api('agents_status'); agents.error = ''; } catch (e) { agents.error = e.message || String(e); }
-  agents.loading = false;
+  // A call can finish while its first status update is still on the way.
+  const generation = ++agents.generation;
+  try {
+    const status = await api('agents_status');
+    if (generation !== agents.generation) return;
+    agents.status = status;
+    agents.error = '';
+  } catch (e) {
+    if (generation !== agents.generation) return;
+    agents.status = null;
+    agents.error = e.message || String(e);
+  }
   if (state.view === 'settings' && settings.tab === 'agents') renderSettings();
 }
 
@@ -18,26 +27,43 @@ function dependentSwitch(key, label, hint, off) {
 }
 
 function agentsPanel(s) {
-  if (!agents.status && !agents.loading && !agents.error) loadAgents();
+  // A restarted service has a new identity snapshot and no requests from the old one.
+  if (agents.service !== state.me) { agents.service = state.me; loadAgents(); }
   const on = !!s.agents_enabled;
+  // Let people withdraw a saved grant before switching access back on.
+  const permission = (key, label, hint, available = true) =>
+    dependentSwitch(key, label, hint, !s[key] && (!on || !available));
+  const pending = agents.status?.pending;
+  const requests = pending == null ? (agents.error ? "Couldn't check pending requests." : 'Checking pending requests…')
+    : pending === 0 ? 'No pending requests.' : pending === 1 ? '1 pending request.' : `${pending} pending requests.`;
+  let access = 'When on, agents like Claude Code and Codex can check phone status and use the permissions selected below.';
+  if (s.agents_codes && featureOn('codes')) access += ' This includes two-factor codes.';
+  if (s.agents_debug && featureOn('apps')) access += ' Debugging gives agents full control of your phone.';
   return [
-    group('', 'AI agents on this computer, like Claude Code or Codex, can use your phone through Tether. You choose what they may do.',
+    group('', access,
       settingSwitch('agents_enabled', 'Let agents use my phone',
-        on ? 'They can see its battery and signal, ring it, control what it plays and open its apps.' : "Off: agents can't reach your phone.")),
-    group('What agents can do', on ? '' : 'Turn on "Let agents use my phone" first.',
-      dependentSwitch('agents_read', 'Read messages and notifications', 'Texts, notifications, contacts, and WhatsApp, Signal and Telegram chats.', !on),
-      dependentSwitch('agents_send', 'Send texts', 'From your phone, to any number. Also replies in WhatsApp, Signal and Telegram chats.', !on),
+        "Turning this off blocks new requests and cancels pending ones. It can't undo actions already sent to the phone."),
+      h('p', { class: 'sub', role: 'status', 'data-key': 'agent-access', text: `Agent access is ${on ? 'on' : 'off'}. ${requests}` })),
+    group('What agents can do', on ? '' : 'You can remove permissions while access is off. Turn access on to add permissions.',
+      permission('agents_ring', 'Ring my phone', 'Ring at full volume, even when the phone is on silent.'),
+      permission('agents_media', 'Control media', featureOn('media')
+        ? 'Play, pause, stop, skip, seek and change media volume.' : 'Media control is turned off in Features.', featureOn('media')),
+      permission('agents_apps', 'List and open phone apps', featureOn('apps')
+        ? 'See available apps and open them in windows on this computer. Set this up on the Apps page.'
+        : 'Phone apps are turned off in Features.', featureOn('apps')),
+      permission('agents_read', 'Read messages and notifications', 'Texts, notifications, contacts, and WhatsApp, Signal and Telegram chats.'),
+      permission('agents_send', 'Send texts', 'From your phone, to any number. Also replies in WhatsApp, Signal and Telegram chats.'),
       dependentSwitch('agents_confirm_send', 'Ask me before an agent sends a text',
         'A pop-up on this computer shows the text or reply with Allow and Deny. No answer within a minute counts as Deny.', !on || !s.agents_send),
-      dependentSwitch('agents_files', 'Files and clipboard', "Send files and links to your phone, read and set its clipboard.", !on),
-      featureOn('codes')
-        ? dependentSwitch('agents_codes', 'Two-factor codes', 'Sign-in codes from the authenticator in the Tether app on your phone.', !on)
-        : dependentSwitch('agents_codes', 'Two-factor codes', 'Two-factor codes are turned off in Features.', true),
+      permission('agents_files', 'Files and clipboard', 'Send files and links to your phone, read and set its clipboard.'),
+      permission('agents_codes', 'Two-factor codes', featureOn('codes')
+        ? 'Sign-in codes from the authenticator in the Tether app on your phone.'
+        : 'Two-factor codes are turned off in Features.', featureOn('codes')),
       dependentSwitch('agents_codes_confirm', 'Ask on my phone before an agent gets a code',
         'Your phone shows which account and waits for your yes. No answer within a minute counts as no.', !on || !s.agents_codes || !featureOn('codes')),
-      dependentSwitch('agents_debug', 'Debug my phone', featureOn('apps')
+      permission('agents_debug', 'Debug my phone', featureOn('apps')
         ? 'For building and testing Android apps. This gives full control of your phone, whatever the switches above say. Needs wireless debugging, set up on the Apps page. While this is on, Tether turns it back on when Android switches it off.'
-        : 'Phone apps are turned off in Features.', !on || !featureOn('apps')),
+        : 'Phone apps are turned off in Features.', featureOn('apps')),
       on && s.agents_debug && featureOn('apps') && agents.status?.debug.available ? debugServer(s) : null),
     agentSetup(),
     agentActivity()];
@@ -79,7 +105,7 @@ function agentSetup() {
   return group('Connect an agent', st?.setup.flatpak ? 'These start Tether through Flatpak, the way it is installed here.' : '', ...rows);
 }
 
-const OUTCOMES = { allowed: 'Allowed', denied: 'Denied', failed: "Didn't work" };
+const OUTCOMES = { allowed: 'Allowed', denied: 'Denied', cancelled: 'Cancelled', failed: "Didn't work" };
 
 function agentActivity() {
   const st = agents.status;

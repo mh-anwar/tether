@@ -2,19 +2,20 @@
 //! (Claude Code, Codex, Claude Desktop, Cursor) can use the phone. JSON-RPC 2.0, one message per
 //! line (MCP's stdio transport). It holds no rules of its own: each tool call goes to the running
 //! service as `agent_call`, which checks Settings > Agents, asks the user when needed and keeps the
-//! activity list (agents.rs).
+//! activity list (agents/mod.rs).
 //!
 //! Both eras of the protocol are served from the same process: 2025-11-25 and earlier start with
 //! `initialize`; 2026-07-28 drops the handshake and sends the version and client in each request's
 //! `_meta` (modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 
-use std::sync::{Arc, Mutex};
+use std::{collections::HashMap, os::fd::AsRawFd, time::Duration};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::mpsc,
+    task::AbortHandle,
 };
 
 use crate::{agents, client::Client};
@@ -26,7 +27,7 @@ const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
 const INSTRUCTIONS: &str = "Tether connects this computer to the user's Android phone (through KDE Connect). \
 The tools read and act on that phone: its status, notifications, text messages, contacts, clipboard, files, media and apps, and debug_phone opens it to adb for app development. \
 The user decides in the Tether window (Settings > Agents) what agents may do; when a tool says a switch is off, tell the user \
-which one instead of retrying. Texts may need the user's approval in a pop-up on this computer; a denied text was not sent.";
+which one instead of retrying. Do not retry a cancelled request unless the user asks. Texts may need the user's approval in a pop-up on this computer; a denied text was not sent.";
 
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT: &str = "io.modelcontextprotocol/clientInfo";
@@ -44,15 +45,17 @@ pub async fn run() -> Result<()> {
             }
         }
     });
-    let client = Arc::new(Mutex::new(None::<String>));
+    let mut client = None;
     let mut running = tokio::task::JoinSet::new();
+    let mut calls = HashMap::<Value, AbortHandle>::new();
     let mut stdin = BufReader::new(tokio::io::stdin());
     let mut line = Vec::new();
     loop {
         line.clear();
         // Bytes, not text: `lines()` fails for good on one line that isn't UTF-8.
-        if stdin.read_until(b'\n', &mut line).await? == 0 {
-            break;
+        tokio::select! {
+            _ = out.closed() => break,
+            read = stdin.read_until(b'\n', &mut line) => if read? == 0 { break },
         }
         if line.trim_ascii().is_empty() {
             continue;
@@ -72,25 +75,97 @@ pub async fn run() -> Result<()> {
                 continue;
             }
         };
-        // A tool call can wait a minute on the user's answer; the rest keep flowing meanwhile.
-        let (out, client) = (out.clone(), client.clone());
-        running.spawn(async move {
-            if let Some(reply) = handle(msg, &client).await {
+        while running.try_join_next().is_some() {}
+        calls.retain(|_, task| !task.is_finished());
+        if cancel(&msg, &mut calls) {
+            continue;
+        }
+        // Process the handshake before attributing a call from the next line. Only tools
+        // wait on the service, so keep those concurrent and snapshot the client's name.
+        if msg["method"] != "tools/call" {
+            if let Some(reply) = handle(msg, &mut client).await {
                 let _ = out.send(reply);
             }
-        });
-        while running.try_join_next().is_some() {}
+            continue;
+        }
+        let Some(id) = msg.get("id").cloned() else {
+            continue;
+        };
+        if !id.is_string() && !id.is_i64() && !id.is_u64() {
+            let _ = out.send(error(
+                Value::Null,
+                -32600,
+                "Use a string or integer request id.",
+            ));
+            continue;
+        }
+        let std::collections::hash_map::Entry::Vacant(entry) = calls.entry(id) else {
+            let _ = out.send(error(
+                Value::Null,
+                -32600,
+                "That request id is already in use.",
+            ));
+            continue;
+        };
+        // Register before reading another line. A cancellation can arrive even before
+        // the request gets its first poll.
+        let (out, mut client) = (out.clone(), client.clone());
+        entry.insert(running.spawn(async move {
+            if let Some(reply) = handle(msg, &mut client).await {
+                let _ = out.send(reply);
+            }
+        }));
     }
     // Input ended. A client that writes its requests and closes stdin (a script, `echo ... |`)
     // still reads the answers, so finish what's in flight, briefly.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while running.join_next().await.is_some() {}
-    })
-    .await;
+    tokio::select! {
+        _ = out.closed() => (),
+        _ = output_grace() => (),
+        _ = async { while running.join_next().await.is_some() {} } => (),
+    }
     running.shutdown().await;
     drop(out);
     let _ = writer.await;
     Ok(())
+}
+
+/// EOF on stdin alone is normal for scripts. If stdout lost its reader too, cancel
+/// immediately, even when no tool has answered yet to trigger a broken pipe on write.
+async fn output_grace() {
+    let output = std::io::stdout();
+    // Only during the ten-second grace period, while there are outstanding calls.
+    for _ in 0..40 {
+        if reader_gone(&output) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+fn reader_gone(output: &impl AsRawFd) -> bool {
+    // With no requested events, poll reports only errors and hangups.
+    let mut fd = libc::pollfd {
+        fd: output.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd, still owned by output. A zero timeout never blocks.
+    unsafe { libc::poll(&mut fd, 1, 0) > 0 }
+}
+
+/// A cancellation notification has no reply. Dropping the tool future closes its dedicated
+/// connection to the daemon, including when it was waiting for approval.
+fn cancel(msg: &Value, calls: &mut HashMap<Value, AbortHandle>) -> bool {
+    if msg.get("id").is_some() || msg["method"] != "notifications/cancelled" {
+        return false;
+    }
+    if let Some(task) = msg["params"]
+        .get("requestId")
+        .and_then(|id| calls.remove(id))
+    {
+        task.abort();
+    }
+    true
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -104,7 +179,7 @@ fn reply(id: Value, mut result: Value) -> Value {
 }
 
 /// Answers one message; `None` for notifications and anything that isn't a request.
-async fn handle(msg: Value, client: &Mutex<Option<String>>) -> Option<Value> {
+async fn handle(msg: Value, client: &mut Option<String>) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str)?;
     // No id: a notification (`notifications/initialized`, `notifications/cancelled`), no answer.
     let id = msg.get("id").cloned()?;
@@ -172,7 +247,7 @@ async fn handle(msg: Value, client: &Mutex<Option<String>>) -> Option<Value> {
                 a @ Value::Object(_) => a.clone(),
                 _ => return Some(error(id, -32602, "The arguments must be an object.")),
             };
-            let who = client.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let who = client.clone();
             // Failures are tool results the model reads (isError), not protocol errors.
             let result = match call(&tool, args, who).await {
                 Ok(v) => {
@@ -214,13 +289,13 @@ fn server_info() -> Value {
 }
 
 /// Remembers who the agent is, for the approval pop-up and the activity list.
-fn set_client(client: &Mutex<Option<String>>, info: &Value) {
+fn set_client(client: &mut Option<String>, info: &Value) {
     let name = info["title"]
         .as_str()
         .or(info["name"].as_str())
         .map(friendly_name);
     if let Some(n) = name.filter(|n| !n.is_empty()) {
-        *client.lock().unwrap_or_else(|e| e.into_inner()) = Some(n);
+        *client = Some(n);
     }
 }
 
@@ -237,16 +312,18 @@ fn friendly_name(n: &str) -> String {
 }
 
 async fn call(tool: &agents::Tool, arguments: Value, client: Option<String>) -> Result<Value> {
-    let mut c = Client::connect().await.map_err(|_| {
-        anyhow!("Tether isn't running on this computer. The user can open the Tether app, or run `tether daemon`, then try again.")
-    })?;
-    let params = json!({"tool": tool.name, "arguments": arguments, "client": client});
-    // The service answers each tool within its own limits; this only stops a hung service from
-    // hanging the agent.
-    let limit = tool.wait + std::time::Duration::from_secs(10);
-    tokio::time::timeout(limit, c.call_slow("agent_call", params))
-        .await
-        .map_err(|_| anyhow!("Tether didn't answer within {} seconds.", limit.as_secs()))?
+    // Keep the socket inside the timeout so cancellation and timeouts both disconnect the
+    // service, even if it stopped accepting connections.
+    let limit = tool.wait + Duration::from_secs(10);
+    tokio::time::timeout(limit, async {
+        let mut c = Client::connect().await.map_err(|_| {
+            anyhow!("Tether isn't running on this computer. The user can open the Tether app, or run `tether daemon`, then try again.")
+        })?;
+        let params = json!({"tool": tool.name, "arguments": arguments, "client": client});
+        c.call_slow("agent_call", params).await
+    })
+    .await
+    .map_err(|_| anyhow!("Tether didn't answer within {} seconds. Check the phone before retrying.", limit.as_secs()))?
 }
 
 #[cfg(test)]
@@ -254,7 +331,39 @@ mod tests {
     use super::*;
 
     async fn ask(msg: Value) -> Option<Value> {
-        handle(msg, &Mutex::new(None)).await
+        handle(msg, &mut None).await
+    }
+
+    #[test]
+    fn only_a_live_reader_gets_the_grace_period() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        assert!(!reader_gone(&writer));
+        drop(reader);
+        assert!(reader_gone(&writer));
+    }
+
+    #[tokio::test]
+    async fn cancellation_targets_only_the_matching_tool() {
+        let mut running = tokio::task::JoinSet::new();
+        let mut calls = HashMap::from([
+            (json!("1"), running.spawn(std::future::pending::<()>())),
+            (json!(1), running.spawn(std::future::pending::<()>())),
+        ]);
+        let mut msg = json!({"jsonrpc":"2.0", "method":"notifications/cancelled", "params":{"requestId":"1"}});
+        assert!(cancel(&msg, &mut calls));
+        let cancelled = tokio::time::timeout(Duration::from_secs(1), running.join_next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(cancelled.is_cancelled());
+        assert!(cancel(&msg, &mut calls), "late duplicate is harmless");
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[&json!(1)].is_finished());
+        msg["params"]["requestId"] = json!(1);
+        msg["id"] = json!(2);
+        assert!(!cancel(&msg, &mut calls), "a request is not a notification");
+        assert_eq!(calls.len(), 1);
     }
 
     #[tokio::test]

@@ -624,6 +624,222 @@ fn tempfile_dir() -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
+#[tokio::test]
+async fn hands_free_controls_use_the_paired_companion_and_respect_screen_consent() -> Result<()> {
+    use tether_core::sim::screen::{Consent, FakeScreen};
+    let screen = FakeScreen::start("127.0.0.1:0".parse()?).await?;
+    screen.set_consent(Consent::Deny);
+    let addr = screen.addr().to_string();
+    let window = tempfile_dir()?;
+    let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/screen/window");
+    let d = start_daemon_configured(
+        false,
+        &[
+            ("TETHER_SCREEN_ADDR", addr.as_ref()),
+            ("TETHER_TEST_SCREEN_POKE_MS", "100".as_ref()),
+            ("TETHER_APP_BIN", bin.as_os_str()),
+            ("FAKE_WINDOW_DIR", window.as_os_str()),
+            ("TETHER_ADB", "/nonexistent".as_ref()),
+            ("TETHER_SCRCPY", "/nonexistent".as_ref()),
+        ],
+        json!({"agents_enabled": true}),
+    )
+    .await?;
+    let sim = d.paired().await?;
+    d.call("screen_pair", json!({"device": sim.identity().device_id}))
+        .await?;
+    let link = sim
+        .wait_for("kdeconnect.share.request", json!({}), 0, WAIT)
+        .await?;
+    assert!(screen.accept_link(link.packet.body["url"].as_str().unwrap_or("")));
+    d.until("apps_status", json!({}), |s| {
+        s["screen"]["connected"] == true
+    })
+    .await?;
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+    for tool in [
+        "list_phone_apps",
+        "open_phone_app",
+        "media_control",
+        "ring_phone",
+    ] {
+        assert!(error_text(&m.tool(tool, json!({})).await?).contains("is off"));
+    }
+    set(&d, json!({"agents_apps": true})).await?;
+    let list = m.tool("list_phone_apps", json!({})).await?;
+    assert_eq!(
+        ok(&list)["apps"][1],
+        json!({"name":"Maps", "package":"org.example.maps"})
+    );
+    assert!(
+        error_text(&m.tool("open_phone_app", json!({"app":"Ma"})).await?).contains("exact name")
+    );
+    assert!(screen.launched().is_empty());
+    ok(&m.tool("open_phone_app", json!({"app":"Maps"})).await?);
+    d.until("apps_status", json!({}), |s| {
+        s["screen"]["sharing"] == "denied"
+    })
+    .await?;
+    assert_eq!(screen.launched(), ["org.example.maps"]);
+    assert!(!screen.sharing() && screen.input().is_empty());
+    set(&d, json!({"agents_apps": false, "agents_media": true})).await?;
+    assert!(error_text(&m.tool("list_phone_apps", json!({})).await?).contains("is off"));
+    for (args, sent) in [
+        (
+            json!({"action":"set_volume","volume":23}),
+            json!({"setVolume":23}),
+        ),
+        (
+            json!({"action":"seek","position_ms":2500}),
+            json!({"SetPosition":2500}),
+        ),
+        (json!({"action":"stop"}), json!({"action":"Stop"})),
+    ] {
+        let before = sim.received().len();
+        ok(&m.tool("media_control", args).await?);
+        sim.wait_for("kdeconnect.mpris.request", sent, before, WAIT)
+            .await?;
+    }
+    assert!(error_text(&m.tool("ring_phone", json!({})).await?).contains("is off"));
+    set(&d, json!({"agents_ring": true})).await?;
+    let before = sim.received().len();
+    ok(&m.tool("ring_phone", json!({})).await?);
+    sim.wait_for("kdeconnect.findmyphone.request", json!({}), before, WAIT)
+        .await?;
+    drop(d);
+    std::fs::remove_dir_all(window)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn hands_free_app_window_stays_on_the_selected_device() -> Result<()> {
+    let dir = tempfile_dir()?;
+    std::fs::write(dir.join("paired"), "")?;
+    std::fs::write(dir.join("connected"), "")?;
+    let (adb, scrcpy) = (stand_in("adb"), stand_in("scrcpy"));
+    let d = start_daemon_configured(
+        false,
+        &[
+            ("FAKE_APPS_DIR", dir.as_os_str()),
+            ("TETHER_ADB", adb.as_os_str()),
+            ("TETHER_SCRCPY", scrcpy.as_os_str()),
+            ("TETHER_TEST_SCRCPY_WAIT_MS", "150".as_ref()),
+        ],
+        json!({"agents_enabled": true, "agents_apps": true}),
+    )
+    .await?;
+    let sim = d.paired().await?;
+    let mut m = Mcp::start(&d.dir)?;
+    initialize(&mut m).await?;
+    let r = m
+        .tool(
+            "open_phone_app",
+            json!({"app":"Clock","phone":"Another phone"}),
+        )
+        .await?;
+    assert_eq!(r["isError"], true);
+    let r = m
+        .tool(
+            "open_phone_app",
+            json!({"app":"Clock","phone":sim.identity().device_id}),
+        )
+        .await?;
+    ok(&r);
+    let calls = std::fs::read_to_string(dir.join("calls.log"))?;
+    let launches = calls
+        .lines()
+        .filter(|s| s.contains("--start-app="))
+        .collect::<Vec<_>>();
+    assert_eq!(launches.len(), 1);
+    assert!(
+        launches[0].contains("-s 127.0.0.1:37199")
+            && launches[0].contains("--start-app=com.sec.android.app.clockpackage")
+    );
+    drop(d);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// A late Allow must have no effect, even if access was already turned back on.
+#[tokio::test]
+async fn pending_agent_approval_ends_on_revoke_cancel_disconnect_or_shutdown() -> Result<()> {
+    let Some(desktop) = Desktop::start(Notifier::Works).await? else {
+        return Ok(());
+    };
+    let d = start_daemon_configured(
+        false,
+        &[("DBUS_SESSION_BUS_ADDRESS", desktop.address.as_ref())],
+        json!({"agents_enabled": true, "agents_send": true}),
+    )
+    .await?;
+    let sim = d.paired().await?;
+    for (i, cause) in [
+        "agents_send",
+        "agents_enabled",
+        "cancel",
+        "disconnect",
+        "shutdown",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut m = Mcp::start(&d.dir)?;
+        initialize(&mut m).await?;
+        let skip = desktop.count();
+        m.send(json!({"jsonrpc":"2.0","id":"outgoing","method":"tools/call",
+            "params":{"name":"send_text","arguments":{"to":["+15550100"],"message":"Do not send"}}})).await?;
+        let question = desktop
+            .pop_up(skip, |p| p.summary.contains("wants to send a text"))
+            .await?;
+        // Changing an unrelated switch must not dismiss a legitimate question.
+        set(&d, json!({"agents_media": i % 2 == 0})).await?;
+        assert_eq!(d.call("agents_status", json!({})).await?["pending"], 1);
+        match cause {
+            "cancel" => {
+                m.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"outgoing"}})).await?;
+                assert!(m.rpc("ping", json!({})).await?["result"].is_object());
+            }
+            "disconnect" => {
+                m.child.kill().await?;
+            }
+            _ => {
+                if cause == "shutdown" {
+                    d.call("shutdown", json!({})).await?;
+                } else {
+                    set(&d, json!({(cause):false})).await?;
+                    set(&d, json!({(cause):true})).await?;
+                    desktop.click(question.id, "allow").await?;
+                }
+                let line = tokio::time::timeout(Duration::from_secs(3), m.lines.next_line())
+                    .await??
+                    .ok_or("agent disconnected")?;
+                let reply: Value = serde_json::from_str(&line)?;
+                assert_eq!(reply["id"], "outgoing");
+                assert!(
+                    error_text(&reply["result"]).contains("cancelled"),
+                    "{reply}"
+                );
+            }
+        }
+        if cause != "shutdown" {
+            let status = d
+                .until("agents_status", json!({}), |s| {
+                    s["pending"] == 0 && s["activity"].as_array().is_some_and(|a| a.len() == i + 1)
+                })
+                .await?;
+            assert_eq!(status["activity"][0]["outcome"], "cancelled");
+            assert!(!status.to_string().contains("Do not send"));
+            desktop.click(question.id, "allow").await?;
+        }
+    }
+    assert!(!sim
+        .received()
+        .iter()
+        .any(|p| p.packet.kind == "kdeconnect.sms.request"));
+    Ok(())
+}
+
 /// The Allow/Deny pop-up on a desktop that has one.
 #[tokio::test]
 async fn a_person_allows_or_denies_a_text_on_the_desktop() -> Result<()> {
@@ -743,14 +959,20 @@ async fn tools_of_features_turned_off_say_so() -> Result<()> {
             ("TETHER_SCRCPY", scrcpy.as_os_str()),
         ],
         json!({"agents_enabled": true, "agents_read": true, "agents_send": true, "agents_debug": true,
-            "agents_confirm_send": false,
-            "features": {"apps": false, "codes": false, "messages": false, "notifications": false}}),
+            "agents_confirm_send": false, "agents_apps": true, "agents_media": true,
+            "features": {"apps": false, "media": false, "codes": false, "messages": false, "notifications": false}}),
     )
     .await?;
-    let _sim = d.paired().await?;
+    // paired() waits for a media request that this daemon must never make.
+    let sim = d.sim().await?;
+    sim.pair().await?;
+    d.pair_state(&sim, "requested_by_peer").await?;
+    d.device_call(&sim, "accept", json!({})).await?;
+    d.pair_state(&sim, "paired").await?;
     let mut m = Mcp::start(&d.dir)?;
     initialize(&mut m).await?;
     for (tool, args, feature) in [
+        ("media_control", json!({"action": "play"}), "Media control"),
         ("list_phone_apps", json!({}), "Phone apps"),
         ("open_phone_app", json!({"app": "Clock"}), "Phone apps"),
         ("debug_phone", json!({}), "Phone apps"),

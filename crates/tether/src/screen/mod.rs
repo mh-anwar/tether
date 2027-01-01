@@ -114,10 +114,17 @@ impl Link {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         v["id"] = json!(id);
         let (tx, rx) = oneshot::channel();
+        // Dropping a cancelled agent call must also discard its slot for a late phone reply.
+        struct Waiting<'a>(&'a Link, u64);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                lock(&self.0.waiters).remove(&self.1);
+            }
+        }
         lock(&self.waiters).insert(id, tx);
+        let _waiting = Waiting(self, id);
         self.send(v);
         let reply = tokio::time::timeout(wait, rx).await;
-        lock(&self.waiters).remove(&id);
         reply
             .map_err(|_| anyhow!("The Tether app on your phone didn't answer in time."))?
             .map_err(|_| anyhow!("The connection to the Tether app on your phone was lost."))
@@ -578,8 +585,23 @@ fn icon_file(svc: &Service, package: &str) -> PathBuf {
     icon_dir(svc).join(format!("screen-{package}.png"))
 }
 
-pub async fn list(svc: &Service) -> Result<Value> {
+/// Keep the connection selected for an agent through listing and launch. A reconnect
+/// or a new pairing must never redirect that launch to a different phone.
+pub(crate) async fn agent_link(svc: &Service, device: &str) -> Result<Option<Arc<Link>>> {
+    if !enabled() || pairing(svc).is_none() {
+        return Ok(None);
+    }
     let l = link(svc).await?;
+    if l.phone != device {
+        bail!("The Tether app is paired with a different phone. Check the Apps page.");
+    }
+    if !l.hello.has("screen") {
+        bail!(SCREEN_OFF);
+    }
+    Ok(Some(l))
+}
+
+pub(crate) async fn launchers(l: &Link) -> Result<Vec<PhoneApp>> {
     let reply = l
         .request(json!({"type": "apps"}), Duration::from_secs(20))
         .await?;
@@ -599,6 +621,12 @@ pub async fn list(svc: &Service) -> Result<Value> {
         })
         .unwrap_or_default();
     apps.sort_by_key(|a| a.name.to_lowercase());
+    Ok(apps)
+}
+
+pub async fn list(svc: &Service) -> Result<Value> {
+    let l = link(svc).await?;
+    let apps = launchers(&l).await?;
     fetch_icons(svc, &l, &apps).await;
     let out: Vec<Value> = apps
         .iter()
@@ -671,10 +699,14 @@ fn decode_base64(s: &str) -> Option<Vec<u8>> {
 /// Starts an app on the phone (when `package` is given) and makes sure the Phone screen window is
 /// open. Every app shares that one window: Tether Screen can only share the phone's own display.
 pub async fn open(svc: &Service, package: Option<&str>) -> Result<Value> {
+    let l = link(svc).await?;
+    open_on(svc, &l, package).await
+}
+
+pub(crate) async fn open_on(svc: &Service, l: &Link, package: Option<&str>) -> Result<Value> {
     if package.is_some_and(|p| !crate::apps::valid_package(p)) {
         bail!("not an app package name");
     }
-    let l = link(svc).await?;
     if let Some(pkg) = package {
         l.request(
             json!({"type": "launch", "package": pkg}),
@@ -682,7 +714,7 @@ pub async fn open(svc: &Service, package: Option<&str>) -> Result<Value> {
         )
         .await?;
     }
-    let opened = crate::apps::windows::open_screen_window(&l.phone, || spawn_window(svc, &l))?;
+    let opened = crate::apps::windows::open_screen_window(&l.phone, || spawn_window(svc, l))?;
     Ok(
         json!({"opened": true, "alreadyOpen": !opened && package.is_none(), "sharedScreen": package.is_some()}),
     )

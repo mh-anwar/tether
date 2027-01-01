@@ -88,6 +88,7 @@ pub async fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
     }
+    crate::agents::shutdown();
     let _ = std::fs::remove_file(path);
     Ok(())
 }
