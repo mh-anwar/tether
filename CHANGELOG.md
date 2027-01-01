@@ -12,6 +12,13 @@ Screenshots can expose private messages and sign-in codes to your agent and its 
 Screen control can send a message or make a purchase without another prompt. The confirmation
 for sending texts covers the messaging tools only.
 
+## Approve a sign-in code for Yggdrasil
+
+On native Linux, [connect Yggdrasil](docs/agents.md#approve-a-yggdrasil-sign-in) to use a
+text or authenticator code after the password step. This starts off. Check the site and
+agent in Tether and approve each request separately. You can leave agent access off.
+This feature needs no new Android build and is unavailable in Flatpak.
+
 ## What changes when you update from 1.5.0
 
 - **Review your agent permissions.** Ringing the phone, controlling media and listing or opening
