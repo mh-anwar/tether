@@ -6,7 +6,10 @@ mod support;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
 use support::{start_daemon_configured, start_daemon_with, Daemon, Desktop, Notifier, WAIT};
-use tether_core::sim::Result;
+use tether_core::sim::{
+    screen::{Consent, FakeScreen},
+    Result, Simulator,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout},
@@ -76,7 +79,7 @@ impl Mcp {
             .await?;
         assert!(r.get("error").is_none(), "{name}: {r}");
         let result = r["result"].clone();
-        eprintln!("{name} -> {result}");
+        eprintln!("{name} -> isError={}", result["isError"]);
         Ok(result)
     }
 }
@@ -345,7 +348,7 @@ async fn initialize(m: &mut Mcp) -> Result<()> {
 
 #[tokio::test]
 async fn agents_get_two_factor_codes_only_with_their_switch_and_the_phones_yes() -> Result<()> {
-    use tether_core::{otp, sim::screen::FakeScreen};
+    use tether_core::otp;
     let screen = FakeScreen::start("127.0.0.1:0".parse()?).await?;
     let addr = screen.addr().to_string();
     let none = std::path::Path::new("/nonexistent");
@@ -624,11 +627,11 @@ fn tempfile_dir() -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-#[tokio::test]
-async fn hands_free_controls_use_the_paired_companion_and_respect_screen_consent() -> Result<()> {
-    use tether_core::sim::screen::{Consent, FakeScreen};
+async fn screen_agent(
+    consent: Consent,
+) -> Result<(Daemon, Mcp, FakeScreen, Simulator, std::path::PathBuf)> {
     let screen = FakeScreen::start("127.0.0.1:0".parse()?).await?;
-    screen.set_consent(Consent::Deny);
+    screen.set_consent(consent);
     let addr = screen.addr().to_string();
     let window = tempfile_dir()?;
     let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/screen/window");
@@ -658,7 +661,97 @@ async fn hands_free_controls_use_the_paired_companion_and_respect_screen_consent
     .await?;
     let mut m = Mcp::start(&d.dir)?;
     initialize(&mut m).await?;
+    Ok((d, m, screen, sim, window))
+}
+
+#[tokio::test]
+async fn screen_tools_wait_for_consent_and_never_replay_input() -> Result<()> {
+    let (d, mut m, screen, _sim, window) = screen_agent(Consent::Wait).await?;
+    set(&d, json!({"agents_screen":true})).await?;
+    let shot = "phone_screenshot";
+    assert_eq!(ok(&m.tool(shot, json!({})).await?)["waiting"], true);
+    d.until("apps_status", json!({}), |s| {
+        s["screen"]["sharing"] == "asking"
+    })
+    .await?;
+    let tap = json!({"x":0.1,"y":0.2});
+    assert!(error_text(&m.tool("phone_tap", tap.clone()).await?).contains("is off"));
+    set(&d, json!({"agents_input":true})).await?;
+    assert_eq!(
+        ok(&m.tool("phone_tap", tap.clone()).await?)["waiting"],
+        true
+    );
+    screen.grant();
+    let image = tokio::time::timeout(WAIT, async {
+        loop {
+            let r = m.tool(shot, json!({})).await?;
+            if ok(&r)["waiting"] != true {
+                break Result::Ok(r);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    assert!(image.get("structuredContent").is_none());
+    let part = &image["content"][0];
+    assert_eq!(part["type"], "image");
+    assert_eq!(part["mimeType"], "image/jpeg");
+    let data = part["data"].as_str().ok_or("missing image")?;
+    assert!(data.starts_with("/9j/"));
+    assert!(screen.input().is_empty());
+    // The window accepts other keys too, but this tool only offers Back and Home.
+    assert!(
+        error_text(&m.tool("phone_key", json!({"key":"enter"})).await?).contains("back or home")
+    );
+    for (tool, args) in [
+        ("phone_tap", tap.clone()),
+        ("phone_swipe", json!({"x1":0.2,"y1":0.3,"x2":0.4,"y2":0.5})),
+        ("phone_type", json!({"text":"sample draft"})),
+        ("phone_key", json!({"key":"back"})),
+        ("phone_key", json!({"key":"home"})),
+    ] {
+        assert_eq!(ok(&m.tool(tool, args).await?)["sent"], true);
+    }
+    tokio::time::timeout(WAIT, async {
+        while screen.input().len() < 5 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    assert_eq!(
+        screen.input(),
+        [
+            json!({"type":"tap","x":0.1,"y":0.2}),
+            json!({"type":"swipe","x1":0.2,"y1":0.3,"x2":0.4,"y2":0.5,"ms":300}),
+            json!({"type":"text","text":"sample draft"}),
+            json!({"type":"key","key":"back"}),
+            json!({"type":"key","key":"home"}),
+        ]
+    );
+    let saved = std::fs::read_to_string(d.dir.join("data/tether/agent-activity.json"))?;
+    assert!(!saved.contains("sample draft") && !saved.contains(data));
+    set(&d, json!({"agents_input":false})).await?;
+    assert!(error_text(&m.tool("phone_tap", tap).await?).contains("is off"));
+    screen.stop_sharing();
+    d.until("apps_status", json!({}), |s| {
+        s["screen"]["sharing"] == "stopped"
+    })
+    .await?;
+    assert!(error_text(&m.tool(shot, json!({})).await?).contains("stopped"));
+    drop(d);
+    std::fs::remove_dir_all(window)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn hands_free_controls_use_the_paired_companion_and_respect_screen_consent() -> Result<()> {
+    let (d, mut m, screen, sim, window) = screen_agent(Consent::Deny).await?;
     for tool in [
+        "phone_screenshot",
+        "phone_tap",
+        "phone_swipe",
+        "phone_type",
+        "phone_key",
         "list_phone_apps",
         "open_phone_app",
         "media_control",
@@ -959,7 +1052,7 @@ async fn tools_of_features_turned_off_say_so() -> Result<()> {
             ("TETHER_SCRCPY", scrcpy.as_os_str()),
         ],
         json!({"agents_enabled": true, "agents_read": true, "agents_send": true, "agents_debug": true,
-            "agents_confirm_send": false, "agents_apps": true, "agents_media": true,
+            "agents_confirm_send": false, "agents_apps": true, "agents_media": true, "agents_screen":true, "agents_input":true,
             "features": {"apps": false, "media": false, "codes": false, "messages": false, "notifications": false}}),
     )
     .await?;
@@ -976,6 +1069,8 @@ async fn tools_of_features_turned_off_say_so() -> Result<()> {
         ("list_phone_apps", json!({}), "Phone apps"),
         ("open_phone_app", json!({"app": "Clock"}), "Phone apps"),
         ("debug_phone", json!({}), "Phone apps"),
+        ("phone_screenshot", json!({}), "Phone apps"),
+        ("phone_key", json!({"key":"home"}), "Phone apps"),
         (
             "get_two_factor_code",
             json!({"account": "x"}),

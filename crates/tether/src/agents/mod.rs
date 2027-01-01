@@ -136,6 +136,9 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
     let dev = pick_phone(svc, a.get("phone").and_then(Value::as_str))?;
     let ok = |done: String| Ok(json!({"done": true, "message": done}));
     match tool.name {
+        "phone_screenshot" | "phone_tap" | "phone_swipe" | "phone_type" | "phone_key" => {
+            phone_screen(svc, &dev, tool.name, a).await
+        }
         "recent_notifications" => {
             let mut list: Vec<_> = svc.device_data(&dev)?.notifications.into_values().collect();
             list.sort_by_key(|n| std::cmp::Reverse(n.time));
@@ -352,6 +355,38 @@ async fn run(svc: &Service, tool: &Tool, a: &Value, client: &str, cfg: &Config) 
         }
         other => bail!("Tether has no tool called \"{other}\"."),
     }
+}
+
+async fn phone_screen(svc: &Service, dev: &str, name: &str, args: &Value) -> Result<Value> {
+    use crate::screen;
+    let link = screen::agent_link(svc, dev)
+        .await?
+        .context("Set up the Tether companion on the Apps page to use Phone screen.")?;
+    let Some(frame) = link.shared_frame() else {
+        match link.sharing().as_str() {
+            "denied" | "stopped" => bail!("Screen sharing was declined or stopped. Ask the user to share again in Phone screen."),
+            _ if !link.watching() && name == "phone_screenshot" => {
+                screen::open_on(svc, &link, None).await?;
+            }
+            _ if !link.watching() => bail!("Open Phone screen and start sharing first. No input was sent."),
+            _ => {}
+        }
+        return Ok(
+            json!({"waiting":true, "message":"Waiting for the phone to share its screen. Answer Android's question on the phone if shown, then retry. No input was sent."}),
+        );
+    };
+    let kind = match name {
+        "phone_screenshot" => return Ok(json!({"jpeg": crate::codes::base64(&frame)})),
+        "phone_tap" => "tap",
+        "phone_swipe" => "swipe",
+        "phone_type" => "text",
+        "phone_key" if matches!(args["key"].as_str(), Some("back" | "home")) => "key",
+        _ => bail!("Choose back or home."),
+    };
+    let mut input = args.clone();
+    input["type"] = json!(kind);
+    link.agent_input(&input).await?;
+    Ok(json!({"sent": true}))
 }
 
 fn pick_app<'a>(

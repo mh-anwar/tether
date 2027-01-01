@@ -190,6 +190,10 @@ frame kind without changing the rest.
 window drops frames instead of building a delay. The screen window follows the orientation of the
 incoming picture on rotation. Only that window has permission to resize itself.
 
+Agents with screen access use this same window and latest frame. The daemon checks each request
+against Settings > Agents, and the companion still decides whether sharing is active. No extra
+stream, Android permission or protocol message is needed. See [Agents](agents.md#phone-screen).
+
 ## Input
 
 Through the accessibility service, so no Developer options:

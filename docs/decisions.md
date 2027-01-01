@@ -162,6 +162,10 @@
   "Read messages and notifications" (texts, notifications, contacts),
   "Send texts" and "Files and clipboard" are separate because they leak or act very differently.
   Contacts sit with reading: a contact list is as personal as the messages.
+- **Separate viewing from input.** An agent that describes a screen can work without permission
+  to tap anything. All screen tools use the visible Phone screen session so Android can ask for sharing
+  and the user can end it from the window. Waiting for consent returns immediately and never
+  schedules an action against a future screen.
 - **"Ask me before an agent sends a text", on by default.** A desktop pop-up (the notify code path,
   notify-rust) shows who wants to send what to whom, with Allow and Deny. Deny, closing it, no answer
   in 60 s, or no notification server at all means not sent; the agent is told which. The pop-up shows

@@ -250,6 +250,10 @@ async fn handle(msg: Value, client: &mut Option<String>) -> Option<Value> {
             let who = client.clone();
             // Failures are tool results the model reads (isError), not protocol errors.
             let result = match call(&tool, args, who).await {
+                Ok(mut v) if tool.name == "phone_screenshot" && v["jpeg"].is_string() => json!({
+                    "content": [{"type":"image","mimeType":"image/jpeg","data":v["jpeg"].take()}],
+                    "isError": false,
+                }),
                 Ok(v) => {
                     let mut r = json!({
                         "content": [{"type": "text", "text": v.to_string()}],

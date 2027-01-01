@@ -71,13 +71,19 @@ pub fn enabled() -> bool {
         || crate::apps::adb_unavailable()
 }
 
+enum Outgoing {
+    Message(Value),
+    // Only request a turn. The pending agent call retains the input until the writer is ready.
+    AgentTurn(oneshot::Sender<oneshot::Sender<Value>>),
+}
+
 /// One connection to the phone app.
 pub(crate) struct Link {
-    out: mpsc::UnboundedSender<Value>,
+    out: mpsc::UnboundedSender<Outgoing>,
     waiters: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     next_id: AtomicU64,
     alive: AtomicBool,
-    frames: watch::Receiver<Frame>,
+    frames: Mutex<watch::Receiver<Frame>>,
     /// off, asking, on, denied, stopped.
     sharing: watch::Receiver<String>,
     /// Windows showing the stream; sharing runs while there is at least one.
@@ -92,7 +98,7 @@ impl Link {
     }
 
     fn send(&self, v: Value) {
-        let _ = self.out.send(v);
+        let _ = self.out.send(Outgoing::Message(v));
     }
 
     /// A request whose answer must say `ok`; its `error` otherwise.
@@ -131,7 +137,7 @@ impl Link {
     }
 
     pub(crate) fn frames(&self) -> watch::Receiver<Frame> {
-        self.frames.clone()
+        lock(&self.frames).clone()
     }
 
     pub(crate) fn sharing(&self) -> String {
@@ -140,7 +146,11 @@ impl Link {
 
     /// A window started watching: ask the phone to share (it asks "Start now" if needed).
     pub(crate) fn watch(&self) {
+        let mut frames = lock(&self.frames);
         if self.watchers.fetch_add(1, Ordering::Relaxed) == 0 {
+            // Android can keep a projection alive briefly after the last window closed.
+            // Require a frame delivered to this window before accepting agent requests.
+            frames.mark_unchanged();
             self.share(true);
         }
     }
@@ -153,6 +163,40 @@ impl Link {
 
     pub(crate) fn share(&self, on: bool) {
         self.send(json!({"type": "stream", "on": on, "maxSize": 1600}));
+    }
+
+    pub(crate) fn watching(&self) -> bool {
+        self.watchers.load(Ordering::Relaxed) != 0
+    }
+
+    pub(crate) fn shared_frame(&self) -> Frame {
+        let frames = self.frames();
+        if !self.watching() || self.sharing() != "on" || !frames.has_changed().ok()? {
+            return None;
+        }
+        let frame = frames.borrow();
+        frame.clone()
+    }
+
+    pub(crate) async fn agent_input(&self, input: &Value) -> Result<()> {
+        let message = sanitize_input(input).ok_or_else(|| anyhow!("Invalid phone input."))?;
+        let mut session = self.sharing.clone();
+        session.borrow_and_update();
+        let (turn, ready) = oneshot::channel();
+        let lost = || anyhow!("The Phone screen connection ended.");
+        self.out
+            .send(Outgoing::AgentTurn(turn))
+            .map_err(|_| lost())?;
+        let send = tokio::time::timeout(Duration::from_secs(2), ready)
+            .await
+            .map_err(|_| anyhow!("Phone screen is busy. No input was sent."))?
+            .map_err(|_| lost())?;
+        // Pending::run serializes this handoff with permission changes. Dropping a
+        // cancelled call skips its turn, even if access is turned back on immediately.
+        if self.shared_frame().is_none() || session.has_changed().unwrap_or(true) {
+            bail!("Screen sharing changed. No input was sent.");
+        }
+        send.send(message).map_err(|_| lost())
     }
 
     /// Input from the window, checked here so the phone only ever gets well-formed messages.
@@ -393,7 +437,7 @@ where
         waiters: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         alive: AtomicBool::new(true),
-        frames,
+        frames: Mutex::new(frames),
         sharing,
         watchers: AtomicUsize::new(0),
         hello,
@@ -413,11 +457,20 @@ where
     link
 }
 
-async fn write_loop<W: AsyncWrite + Unpin>(mut wr: W, mut rx: mpsc::UnboundedReceiver<Value>) {
+async fn write_loop<W: AsyncWrite + Unpin>(mut wr: W, mut rx: mpsc::UnboundedReceiver<Outgoing>) {
     let mut ping = tokio::time::interval(PING);
     loop {
         let v = tokio::select! {
-            v = rx.recv() => match v { Some(v) => v, None => break },
+            v = rx.recv() => match v {
+                Some(Outgoing::Message(v)) => v,
+                Some(Outgoing::AgentTurn(turn)) => {
+                    let (send, input) = oneshot::channel();
+                    if turn.send(send).is_err() { continue; }
+                    let Ok(v) = input.await else { continue };
+                    v
+                }
+                None => break,
+            },
             _ = ping.tick() => json!({"type": "ping", "id": 0}),
         };
         if screen::write_json(&mut wr, &v).await.is_err() {
@@ -469,11 +522,8 @@ async fn read_loop<R: AsyncRead + Unpin>(
                             sharing.send_replace(s.to_string());
                         }
                     }
-                    "error" => warn!(
-                        "tether screen: {} {}",
-                        v["code"].as_str().unwrap_or(""),
-                        v["message"].as_str().unwrap_or("")
-                    ),
+                    // Phone errors may echo text from the focused field.
+                    "error" => warn!("tether screen: the phone reported an error"),
                     _ => {}
                 }
             }
