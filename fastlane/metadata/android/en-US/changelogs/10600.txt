@@ -1,0 +1,3 @@
+When you share your screen with Tether on Linux, you can now let an AI agent view it or control it. Each permission starts off. Choose them separately in Settings → Agents on the computer.
+
+After updating, open Tether and agree to phone control again, or skip it for codes alone. Sharing handles rotation and reconnecting more reliably. Tether checks imported backups more carefully and cancels pending code requests when you turn off computer access to codes.

@@ -20,10 +20,12 @@ and your AI agent can use it too. Works with the KDE Connect app on the phone, o
 
 Click a picture to see it full size.
 
+[What changed in 1.6.0](CHANGELOG.md)
+
 ## Highlights
 
 - **Your AI agent can use your phone.** Claude Code, Codex, Cursor and other agents can read your texts,
-  send one (you approve each), find a contact, send a file or fetch a sign-in code, only as far as you
+  send one (with confirmation by default), find a contact, send a file or fetch a sign-in code, only as far as you
   allow in Settings.
 - **Texts on the computer**, with photos, link previews, search, a spam filter and names from your contacts.
 - **WhatsApp, Signal and Telegram chats** in the same list, as they arrive on your phone, with replies.
@@ -56,15 +58,16 @@ The repository is built and signed by the release workflow ([details](docs/flatp
 Or download a package from the [Releases page](../../releases/latest) (x86_64):
 
 - Ubuntu, Debian, Mint, Pop!_OS: `sudo apt install ./Tether_*.deb`
-- Fedora, openSUSE: `sudo dnf install ./Tether-*.rpm`
+- Fedora: `sudo dnf install ./Tether-*.rpm`
+- openSUSE: `sudo zypper install ./Tether-*.rpm`
 - Other distributions: `chmod +x Tether_*.AppImage` and run it.
 - Flatpak file: `flatpak install --user ./Tether-x86_64.flatpak` (needs Flathub's GNOME runtime; it
   doesn't update by itself, so the repository above is the better choice).
-- Without admin rights: unpack the `.tar.gz` and run `./install.sh` (installs into `~/.local`;
+- Without admin rights: unpack the `.tar.gz`, enter `tether-linux-x86_64` and run `./install.sh` (installs into `~/.local`;
   `./install.sh --remove` uninstalls). This needs WebKitGTK 4.1 from your distribution.
 
 Open Tether from the app menu. It starts at login from then on; you can turn that off in Settings.
-Tether checks for updates once a day. The AppImage and the `.tar.gz` install update themselves; for
+Tether checks for updates once a day. You can install updates from the window for the AppImage and tarball. For
 `.deb` and `.rpm` the window offers to download the new package. The Flatpak from the repository
 updates through your software store or `flatpak update`.
 
@@ -72,7 +75,7 @@ updates through your software store or `flatpak update`.
 
 1. Install KDE Connect on the phone and open it. The phone and computer must be on the same network.
 2. Open Tether and click Pair next to your phone.
-3. Accept on the phone. Both screens show the same code.
+3. Compare the codes on the phone and computer. Accept on the phone only if they match.
 
 Then open Settings > Devices in Tether. It lists each feature and what to enable for it in the KDE Connect
 app (for example notification access, SMS and contacts permissions, or "Filesystem expose" for the Files
@@ -113,6 +116,23 @@ page).
 - AI agents (Claude Code, Codex, Claude Desktop, Cursor) can use the phone through `tether mcp`, only
   as far as you allow in Settings > Agents. With "Debug my phone" on, they can also test Android apps on it
   over adb, even from a server. See [docs/agents.md](docs/agents.md).
+
+## Use Claude Code or Codex
+
+1. [Install Tether and pair your phone](INSTALL.md). For screenshots or touch controls, also
+   set up the Android Tether app from **Apps** and leave **Phone apps** enabled in Features.
+2. Open **Settings → Agents → Connect an agent**. Copy the command for **Claude Code** or
+   **Codex** and run it once on this computer. Start a new session in that client.
+3. Review the selected permissions first. **Two-factor codes** is selected by default. Clear it if
+   you only want status, then turn on **Let agents use my phone**. Ask “How much battery does
+   my phone have?” You can check the result in the activity list.
+
+![Tether with a simulated phone showing separate permissions for apps, screenshots and touch input](docs/screenshots/agent-screen.png)
+
+For “What’s on my screen?”, turn on **View phone screen** and approve sharing on Android.
+Screenshots may reveal messages and codes to the agent and its provider. **Control phone
+screen** separately allows taps, swipes and typing, including purchases or messages without
+another prompt. Both switches start off. [All tools and permissions](docs/agents.md)
 
 ## Command line (for agents and scripts)
 

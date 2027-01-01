@@ -2,8 +2,8 @@
 
 The Android application ID is `app.tether.screen`. The [recipe](app.tether.screen.yml) mirrors the
 latest published release when this draft was prepared, **1.5.0**. It supplies the signing certificate
-pin to Android CI. The listing fixes and [10501 notes](../../fastlane/metadata/android/en-US/changelogs/10501.txt)
-are for **1.5.1**. Wait for a tagged release containing them and its signed `tether-android.apk`
+pin to Android CI. The listing fixes and [10600 notes](../../fastlane/metadata/android/en-US/changelogs/10600.txt)
+are for **1.6.0**. Wait for a tagged release containing them and its signed `tether-android.apk`
 before generating submission metadata. Never submit the older draft or a test artifact.
 
 ## Before requesting inclusion
@@ -46,7 +46,7 @@ The script reads the tagged files and resolves an annotated tag to its full comm
 doesn't contact GitHub, sign anything or establish reproducibility.
 
 ```sh
-python3 docs/fdroid/recipe.py v1.5.1
+python3 docs/fdroid/recipe.py v1.6.0
 ```
 
 Only after that succeeds, review the printed YAML and put it in a clean fdroiddata branch as
