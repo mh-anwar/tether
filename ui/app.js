@@ -2651,7 +2651,8 @@ async function start() {
   try { await api('identity'); state.daemon = true; loadAll(); } catch { render(); }
 }
 
-start();
+// Startup listeners use handlers from the scripts after app.js.
+document.addEventListener('DOMContentLoaded', start, { once: true });
 
 // ---------- Phone tools ----------
 const files = { device: null, path: '', roots: [], entries: [], loading: false, error: '', sort: 'name', reverse: false, generation: 0 };
